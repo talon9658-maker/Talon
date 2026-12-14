@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"talon/internal/app"
+	"talon/internal/storage"
 	"talon/web"
 )
 
@@ -27,6 +28,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if config.RestoreFrom != "" {
+		if err := storage.RestoreBackup(ctx, config.RestoreFrom, config.DataDir); err != nil {
+			return err
+		}
+		fmt.Printf("备份已恢复至 %s\n", config.DataDir)
+		return nil
+	}
 	assets, err := fs.Sub(web.Assets, "dist")
 	if err != nil {
 		return fmt.Errorf("读取内嵌工作台: %w", err)
@@ -35,7 +45,5 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	return server.Run(ctx)
 }

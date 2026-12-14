@@ -8,8 +8,10 @@ import (
 )
 
 type Config struct {
-	Listen  string
-	DataDir string
+	Listen        string
+	DataDir       string
+	MarketEnabled bool
+	RestoreFrom   string
 }
 
 func ParseConfig(args []string) (Config, error) {
@@ -17,12 +19,16 @@ func ParseConfig(args []string) (Config, error) {
 	flags := flag.NewFlagSet("talon", flag.ContinueOnError)
 	flags.StringVar(&config.Listen, "listen", "127.0.0.1:18760", "本机监听地址")
 	flags.StringVar(&config.DataDir, "data-dir", "./data", "应用数据目录")
+	flags.StringVar(&config.RestoreFrom, "restore-from", "", "从备份恢复至新数据目录并退出")
+	var offline bool
+	flags.BoolVar(&offline, "offline", false, "使用本地目录，暂停外部采集")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
 	}
 	if flags.NArg() != 0 {
 		return Config{}, fmt.Errorf("不支持位置参数 %q，请用 -help 查看选项", flags.Arg(0))
 	}
+	config.MarketEnabled = !offline
 	return config, config.validate()
 }
 

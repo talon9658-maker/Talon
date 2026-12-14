@@ -1,0 +1,117 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"strconv"
+	"talon/internal/market"
+	"time"
+)
+
+func (store *Store) SaveTradeMinute(ctx context.Context, id int64, row market.TradeMinute) error {
+	payload, err := json.Marshal(row)
+	if err != nil {
+		return err
+	}
+	return transact(ctx, store.db, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO trade_minute VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, id, row.OpenAt, row.AvailableAt, row.Status, string(payload))
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM trade_minute WHERE instrument_id=? AND open_at<?`, id, row.OpenAt-int64(3*24*time.Hour/time.Millisecond))
+		return err
+	})
+}
+
+type RadarHour struct {
+	OpenAt   int64
+	LargeNet *float64
+	Width    *float64
+	POC      *float64
+	BinWidth string
+}
+
+func (store *Store) SaveTradeHour(ctx context.Context, id, from, to, asOf int64) error {
+	rows, err := store.TradeMinutes(ctx, id, from, to, asOf)
+	if err != nil {
+		return err
+	}
+	summary := market.SummarizeTrades(rows, from, to)
+	if summary.Status != "OK" {
+		return nil
+	}
+	var net *float64
+	if summary.LargeNet != "" {
+		if value, err := strconv.ParseFloat(summary.LargeNet, 64); err == nil {
+			net = &value
+		}
+	}
+	return transact(ctx, store.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO trade_hour(instrument_id,open_at,available_at,large_net,width,poc,bin_width) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, id, from, asOf, net, summary.W70, summary.POC, summary.BinWidth); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM trade_hour WHERE instrument_id=? AND open_at<?`, id, from-int64(32*24*time.Hour/time.Millisecond))
+		return err
+	})
+}
+
+func (store *Store) RadarHours(ctx context.Context, id, from, to, asOf int64) ([]RadarHour, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT open_at,large_net,width,poc,bin_width FROM trade_hour WHERE instrument_id=? AND open_at>=? AND open_at<? AND available_at<=? ORDER BY open_at`, id, from, to, asOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]RadarHour, 0)
+	for rows.Next() {
+		var row RadarHour
+		if err := rows.Scan(&row.OpenAt, &row.LargeNet, &row.Width, &row.POC, &row.BinWidth); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (store *Store) TradeMinutes(ctx context.Context, id, from, to, asOf int64) ([]market.TradeMinute, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT payload FROM trade_minute WHERE instrument_id=? AND open_at>=? AND open_at<? AND available_at<=? ORDER BY open_at`, id, from, to, asOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]market.TradeMinute, 0)
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		var row market.TradeMinute
+		if err := json.Unmarshal([]byte(payload), &row); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (store *Store) TradeSession(ctx context.Context, id, from, to, asOf int64) (string, bool, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT open_at,status,json_extract(payload,'$.net') FROM trade_minute
+		WHERE instrument_id=? AND open_at>=? AND open_at<? AND available_at<=? ORDER BY open_at`, id, from, to, asOf)
+	if err != nil {
+		return "", false, err
+	}
+	defer rows.Close()
+	var minutes []market.TradeMinute
+	for rows.Next() {
+		var row market.TradeMinute
+		if err := rows.Scan(&row.OpenAt, &row.Status, &row.Net); err != nil {
+			return "", false, err
+		}
+		minutes = append(minutes, row)
+	}
+	if err := rows.Err(); err != nil {
+		return "", false, err
+	}
+	net, ok := market.SessionCVD(minutes, from, to)
+	return net, ok, nil
+}

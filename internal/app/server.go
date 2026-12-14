@@ -10,20 +10,35 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/gofrs/flock"
+
+	"talon/internal/ingest"
+	"talon/internal/market"
+	"talon/internal/notify"
+	"talon/internal/storage"
 )
 
 type Server struct {
-	listener net.Listener
-	server   *http.Server
-	lock     *flock.Flock
-	logger   *slog.Logger
+	listener      net.Listener
+	server        *http.Server
+	lock          *flock.Flock
+	logger        *slog.Logger
+	store         *storage.Store
+	quotes        *market.Quotes
+	depth         *market.DepthCache
+	marketEnabled bool
+	channels      []notify.Channel
 }
 
 func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 	if err := config.validate(); err != nil {
+		return nil, err
+	}
+	channels, err := notificationChannels(config.MarketEnabled)
+	if err != nil {
 		return nil, err
 	}
 	if _, err := fs.Stat(assets, "index.html"); err != nil {
@@ -47,12 +62,33 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("监听 %s: %w，请检查端口或使用 -listen", config.Listen, err), lock.Close())
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	store, err := storage.Open(ctx, filepath.Join(config.DataDir, "talon.db"))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("打开应用数据库: %w", err), listener.Close(), lock.Close())
+	}
+	quotes := market.NewQuotes()
+	depth := market.NewDepthCache()
+	store.AttachDepthCache(depth)
+	store.ConfigureExternalTargets(externalTargets(channels))
+	if !config.MarketEnabled {
+		for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
+			quotes.CatalogStatus(kind, "paused", "", time.Time{})
+			quotes.StreamStatus(kind, "paused", "")
+		}
+	}
 	return &Server{
-		listener: listener,
-		lock:     lock,
-		logger:   logger,
+		listener:      listener,
+		lock:          lock,
+		logger:        logger,
+		store:         store,
+		quotes:        quotes,
+		depth:         depth,
+		marketEnabled: config.MarketEnabled,
+		channels:      channels,
 		server: &http.Server{
-			Handler:           newHandler(listener.Addr().String(), assets),
+			Handler:           newHandler(listener.Addr().String(), assets, store, quotes, depth, config.MarketEnabled, channels),
 			ReadHeaderTimeout: 5 * time.Second,
 			WriteTimeout:      15 * time.Second,
 			IdleTimeout:       60 * time.Second,
@@ -74,7 +110,24 @@ func (instance *Server) Addr() string {
 }
 
 func (instance *Server) Run(ctx context.Context) (err error) {
-	defer func() { err = errors.Join(err, instance.lock.Close()) }()
+	defer func() { err = errors.Join(err, instance.store.Close(), instance.lock.Close()) }()
+	workerCtx, cancelWorkers := context.WithCancel(ctx)
+	instance.server.BaseContext = func(net.Listener) context.Context { return workerCtx }
+	workersDone := make(chan struct{})
+	go func() {
+		defer close(workersDone)
+		var workers sync.WaitGroup
+		workers.Go(func() { ingest.RunArchive(workerCtx, instance.store, instance.logger) })
+		workers.Go(func() { runStrategySchedule(workerCtx, instance.store, instance.logger) })
+		workers.Go(func() { ingest.RunCalendar(workerCtx, instance.store, instance.logger, instance.marketEnabled) })
+		if instance.marketEnabled {
+			workers.Go(func() { runNotifications(workerCtx, instance.store, instance.channels, instance.logger) })
+			workers.Go(func() { ingest.Run(workerCtx, instance.store, instance.quotes, instance.depth, instance.logger) })
+			workers.Go(func() { ingest.RunNews(workerCtx, instance.store, instance.logger) })
+		}
+		workers.Wait()
+	}()
+	defer func() { cancelWorkers(); <-workersDone }()
 	instance.logger.Info("TALON 已启动", "url", "http://"+instance.Addr())
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- instance.server.Serve(instance.listener) }()

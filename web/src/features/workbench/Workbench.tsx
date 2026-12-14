@@ -1,6 +1,16 @@
-import { Button } from 'antd';
-import { useEffect, useState } from 'react';
+import { Button, Segmented } from 'antd';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { loadHealth, type Health } from '../../shared/api/health';
+import type { Kind } from '../../shared/api/market';
+import { MarketTable } from './MarketTable';
+import { AnomalyFeed } from './AnomalyFeed';
+import { BrowserNotificationListener } from './StrategyNotifications';
+
+const NewsDesk = lazy(() => import('./NewsDesk'));
+const CalendarDesk = lazy(() => import('./CalendarDesk'));
+const RadarDesk = lazy(() => import('./RadarDesk'));
+const StrategyPreview = lazy(() => import('./StrategyPreview'));
+const SystemDesk = lazy(() => import('./SystemDesk'));
 
 type HealthState =
   | { kind: 'loading' }
@@ -16,6 +26,8 @@ const formatTime = new Intl.DateTimeFormat('zh-CN', {
 export function Workbench() {
   const [status, setStatus] = useState<HealthState>({ kind: 'loading' });
   const [check, setCheck] = useState(0);
+  const [kind, setKind] = useState<Kind>('SPOT');
+  const [page, setPage] = useState<'market' | 'news' | 'calendar' | 'radar' | 'strategy' | 'system'>('market');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -37,6 +49,7 @@ export function Workbench() {
 
   return (
     <div className="workbench">
+      <BrowserNotificationListener />
       <header className="topbar">
         <a className="wordmark" href="/" aria-label="TALON 工作台">
           <span className="wordmark-icon" aria-hidden="true">T</span>
@@ -49,7 +62,8 @@ export function Workbench() {
 
       <main>
         <header className="page-heading">
-          <h1>工作台</h1>
+          <h1>{{market:'工作台',news:'新闻中心',calendar:'事件日历',radar:'市场雷达',strategy:'策略与告警',system:'系统'}[page]}</h1>
+          <Segmented<'market' | 'news' | 'calendar' | 'radar' | 'strategy' | 'system'> value={page} options={[{ label: '市场', value: 'market' }, { label: '雷达', value: 'radar' }, { label: '新闻', value: 'news' }, { label: '日历', value: 'calendar' }, { label: '策略', value: 'strategy' }, { label: '系统', value: 'system' }]} onChange={setPage} />
           <Button
             loading={status.kind === 'loading'}
             onClick={() => { setStatus({ kind: 'loading' }); setCheck((current) => current + 1); }}
@@ -58,14 +72,15 @@ export function Workbench() {
           </Button>
         </header>
 
-        <section className="panel" aria-labelledby="market-heading">
-          <div className="panel-heading"><h2 id="market-heading">市场行情</h2></div>
-          <div className="market-state">
-            <p>{status.kind === 'online' ? '行情源尚未接入' : label}</p>
-            {status.kind === 'offline' && <span>请确认 TALON 后端正在运行，然后重新检查连接。</span>}
+        {page === 'market' ? <><section className="panel" aria-labelledby="market-heading">
+          <div className="panel-heading">
+            <h2 id="market-heading">市场行情</h2>
+            <Segmented<Kind> value={kind} options={[{ label: '现货', value: 'SPOT' }, { label: 'USDT 永续', value: 'USDT_PERP' }]} onChange={setKind} />
           </div>
+          <MarketTable key={kind} kind={kind} />
         </section>
 
+        <AnomalyFeed /></> : <Suspense fallback={<p className="detail-empty">正在加载</p>}>{page === 'news' ? <NewsDesk /> : page === 'calendar' ? <CalendarDesk /> : page === 'radar' ? <RadarDesk /> : page === 'strategy' ? <StrategyPreview /> : <SystemDesk />}</Suspense>}
         <dl className="metadata">
           <div><dt>构建版本</dt><dd>{status.kind === 'online' ? status.data.version : '—'}</dd></div>
           <div><dt>最近检查 · 北京时间</dt><dd>{status.kind === 'online' ? formatTime.format(status.data.as_of) : '—'}</dd></div>

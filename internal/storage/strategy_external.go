@@ -1,0 +1,118 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"strconv"
+	"talon/internal/notify"
+	"time"
+)
+
+type ExternalTarget struct{ Channel, Profile string }
+
+func (store *Store) ConfigureExternalTargets(targets []ExternalTarget) {
+	store.externalTargets = slices.Clone(targets)
+}
+
+func (store *Store) queueExternal(ctx context.Context, tx *sql.Tx, signal, now, expires int64, suppressed bool) error {
+	status := "pending"
+	if suppressed {
+		status = "muted"
+	}
+	for _, target := range store.externalTargets {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO strategy_external(signal_id,channel,profile,status,next_at,expires_at) VALUES(?,?,?,?,?,?)`, signal, target.Channel, target.Profile, status, now, expires); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type ExternalDelivery struct {
+	ID        int64
+	SignalID  int64
+	Profile   string
+	Attempts  int
+	ExpiresAt int64
+	Message   notify.Message
+}
+
+func (store *Store) RecoverExternal(ctx context.Context) error {
+	_, err := store.db.ExecContext(ctx, `UPDATE strategy_external SET status='uncertain',last_status='interrupted_send' WHERE status='sending'`)
+	return err
+}
+
+func (store *Store) ClaimExternal(ctx context.Context, now int64, configured []ExternalTarget) (ExternalDelivery, error) {
+	var job ExternalDelivery
+	err := transact(ctx, store.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE strategy_external SET status='expired',last_status='notification_expired' WHERE status='pending' AND expires_at<=?`, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE strategy_external AS d SET status='muted',last_status='strategy_muted' WHERE status='pending' AND EXISTS(
+			SELECT 1 FROM strategy_signal s JOIN strategy_rule r ON r.id=s.rule_id WHERE s.id=d.signal_id AND r.muted_until>?)`, now); err != nil {
+			return err
+		}
+		var channel string
+		err := tx.QueryRowContext(ctx, `SELECT d.id,d.channel,d.profile,d.attempts,d.expires_at,s.id,r.name,i.symbol,s.cutoff_at,s.version
+			FROM strategy_external d JOIN strategy_signal s ON s.id=d.signal_id JOIN strategy_rule r ON r.id=s.rule_id JOIN instrument i ON i.id=s.instrument_id
+			WHERE d.status='pending' AND d.next_at<=? ORDER BY d.next_at,d.id LIMIT 1`, now).
+			Scan(&job.ID, &channel, &job.Profile, &job.Attempts, &job.ExpiresAt, &job.SignalID, &job.Message.Title, &job.Message.Symbol, &job.Message.CutoffAt, &job.Message.Version)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(configured, ExternalTarget{channel, job.Profile}) {
+			_, err := tx.ExecContext(ctx, `UPDATE strategy_external SET status='unconfigured',last_status='endpoint_changed' WHERE id=?`, job.ID)
+			job = ExternalDelivery{}
+			return err
+		}
+		job.Attempts++
+		job.Message.ID = "talon-strategy-" + strconv.FormatInt(job.ID, 10)
+		_, err = tx.ExecContext(ctx, `UPDATE strategy_external SET status='sending',attempts=? WHERE id=?`, job.Attempts, job.ID)
+		return err
+	})
+	return job, err
+}
+
+func (store *Store) FinishExternal(ctx context.Context, job ExternalDelivery, result notify.Result, now time.Time) error {
+	status, reason := result.Status, result.Reason
+	next := now.UnixMilli()
+	if status == "retry" {
+		status = "pending"
+		next = max(now.Add(time.Duration(job.Attempts)*30*time.Second).UnixMilli(), result.RetryAt.UnixMilli())
+		if job.Attempts >= 4 {
+			status, reason = "failed", "retry_limit"
+		} else if next >= job.ExpiresAt {
+			status, reason = "expired", "retry_after_expiry"
+		}
+	}
+	_, err := store.db.ExecContext(ctx, `UPDATE strategy_external SET status=?,next_at=?,last_status=? WHERE id=? AND status='sending'`, status, next, reason, job.ID)
+	return err
+}
+
+type ExternalStatus struct {
+	Channel  string `json:"channel"`
+	Status   string `json:"status"`
+	Attempts int    `json:"attempts"`
+	Reason   string `json:"reason"`
+}
+
+func (store *Store) ExternalStatuses(ctx context.Context, signal int64) ([]ExternalStatus, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT channel,status,attempts,last_status FROM strategy_external WHERE signal_id=? ORDER BY channel,id`, signal)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]ExternalStatus, 0)
+	for rows.Next() {
+		var status ExternalStatus
+		if err := rows.Scan(&status.Channel, &status.Status, &status.Attempts, &status.Reason); err != nil {
+			return nil, err
+		}
+		result = append(result, status)
+	}
+	return result, rows.Err()
+}

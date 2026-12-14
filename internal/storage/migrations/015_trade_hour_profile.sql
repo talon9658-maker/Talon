@@ -1,0 +1,2 @@
+ALTER TABLE trade_hour ADD COLUMN poc REAL;
+ALTER TABLE trade_hour ADD COLUMN bin_width TEXT NOT NULL DEFAULT '';

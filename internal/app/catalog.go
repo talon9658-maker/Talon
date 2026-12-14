@@ -1,0 +1,94 @@
+package app
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+
+	"talon/internal/market"
+	"talon/internal/storage"
+)
+
+func registerCatalog(mux *http.ServeMux, store *storage.Store) {
+	mux.HandleFunc("GET /api/v1/instruments", func(writer http.ResponseWriter, request *http.Request) {
+		params := request.URL.Query()
+		kind := market.Kind(params.Get("kind"))
+		if kind != "" && kind != market.Spot && kind != market.Perpetual {
+			apiError(writer, 400, "invalid_kind", "市场类型无效")
+			return
+		}
+		limit, after, err := pageParams(params.Get("limit"), params.Get("cursor"))
+		if err != nil {
+			apiError(writer, 400, "invalid_page", "分页参数无效")
+			return
+		}
+		items, err := store.Instruments(request.Context(), kind, after, limit+1)
+		if err != nil {
+			apiError(writer, 500, "catalog_read_failed", "读取交易目录失败")
+			return
+		}
+		var next *string
+		if len(items) > limit {
+			items = items[:limit]
+			next = &items[limit-1].ID
+		}
+		writeJSON(writer, 200, struct {
+			Data []market.Instrument `json:"data"`
+			Next *string             `json:"next_cursor"`
+		}{items, next})
+	})
+	mux.HandleFunc("PUT /api/v1/watch/{asset_id}", func(writer http.ResponseWriter, request *http.Request) {
+		var payload struct {
+			Watched  *bool `json:"watched"`
+			Revision *int  `json:"revision"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 4096))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil || payload.Watched == nil || payload.Revision == nil || *payload.Revision < 0 || decoder.Decode(new(any)) != io.EOF {
+			apiError(writer, 400, "invalid_watch", "需提供布尔 watched 和非负 revision")
+			return
+		}
+		result, err := store.SetWatch(request.Context(), request.PathValue("asset_id"), *payload.Watched, *payload.Revision)
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
+			apiError(writer, 404, "asset_not_found", "资产不存在")
+		case errors.Is(err, storage.ErrConflict):
+			apiError(writer, 409, "revision_conflict", "自选状态已变更，请刷新")
+		case err != nil:
+			apiError(writer, 500, "watch_write_failed", "保存自选失败")
+		default:
+			writeJSON(writer, 200, result)
+		}
+	})
+}
+
+func pageParams(limitText, cursor string) (int, int64, error) {
+	limit, after := 50, int64(0)
+	var err error
+	if limitText != "" {
+		limit, err = strconv.Atoi(limitText)
+		if err != nil || limit < 1 || limit > 500 {
+			return 0, 0, errors.New("limit out of range")
+		}
+	}
+	if cursor != "" {
+		after, err = strconv.ParseInt(cursor, 10, 64)
+		if err != nil || after < 1 {
+			return 0, 0, errors.New("invalid cursor")
+		}
+	}
+	return limit, after, nil
+}
+
+func apiError(writer http.ResponseWriter, status int, code, message string) {
+	writeJSON(writer, status, map[string]string{"code": code, "message": message})
+}
+
+func writeJSON(writer http.ResponseWriter, status int, data any) {
+	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	writer.Header().Set("Cache-Control", "no-store")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(data)
+}

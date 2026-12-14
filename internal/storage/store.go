@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -11,9 +12,12 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"talon/internal/market"
 )
 
 //go:embed migrations/*.sql
@@ -25,21 +29,21 @@ var (
 )
 
 type Store struct {
-	db *sql.DB
+	db              *sql.DB
+	dataDir         string
+	archiveMu       sync.RWMutex
+	depth           *market.DepthCache
+	externalTargets []ExternalTarget
 }
+
+func (store *Store) AttachDepthCache(cache *market.DepthCache) { store.depth = cache }
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	uriPath := filepath.ToSlash(absolute)
-	if !strings.HasPrefix(uriPath, "/") {
-		uriPath = "/" + uriPath
-	}
-	query := url.Values{"_pragma": {"busy_timeout(3000)", "foreign_keys(ON)", "synchronous(FULL)", "cache_size(-8192)"}}
-	dsn := (&url.URL{Scheme: "file", Path: uriPath, RawQuery: query.Encode()}).String()
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", sqliteURI(absolute, ""))
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +59,19 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := migrate(ctx, db, migrations); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dataDir: filepath.Dir(absolute)}, nil
+}
+
+func sqliteURI(path, mode string) string {
+	uriPath := filepath.ToSlash(path)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	query := url.Values{"_pragma": {"busy_timeout(3000)", "foreign_keys(ON)", "synchronous(FULL)", "cache_size(-8192)"}}
+	if mode != "" {
+		query.Set("mode", mode)
+	}
+	return (&url.URL{Scheme: "file", Path: uriPath, RawQuery: query.Encode()}).String()
 }
 
 func (store *Store) Close() error { return store.db.Close() }
@@ -71,38 +87,59 @@ func migrate(ctx context.Context, db *sql.DB, scripts fs.FS) error {
 		return err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT version, sha256 FROM schema_migration ORDER BY version`)
-	if err != nil { return err }
-	var applied []struct { name, digest string }
+	if err != nil {
+		return err
+	}
+	var applied []struct{ name, digest string }
 	for rows.Next() {
 		var name, digest string
-		if err := rows.Scan(&name, &digest); err != nil { rows.Close(); return err }
-		applied = append(applied, struct { name, digest string }{name, digest})
+		if err := rows.Scan(&name, &digest); err != nil {
+			rows.Close()
+			return err
+		}
+		applied = append(applied, struct{ name, digest string }{name, digest})
 	}
-	if err := rows.Err(); err != nil { return err }
-	if len(applied) > len(entries) { return errors.New("database schema is newer than this TALON build") }
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(applied) > len(entries) {
+		return errors.New("database schema is newer than this TALON build")
+	}
 	for index, name := range entries {
 		body, err := fs.ReadFile(scripts, name)
-		if err != nil { return err }
-		digest := fmt.Sprintf("%x", sha256.Sum256(body))
+		if err != nil {
+			return err
+		}
+		canonical := bytes.ReplaceAll(body, []byte("\r\n"), []byte("\n"))
+		digest := fmt.Sprintf("%x", sha256.Sum256(canonical))
 		if index < len(applied) {
-			if known := applied[index]; known.name != name || known.digest != digest {
+			windowsDigest := fmt.Sprintf("%x", sha256.Sum256(bytes.ReplaceAll(canonical, []byte("\n"), []byte("\r\n"))))
+			if known := applied[index]; known.name != name || (known.digest != digest && known.digest != windowsDigest) {
 				return fmt.Errorf("migration history mismatch: %s", name)
 			}
 			continue
 		}
 		if err := transact(ctx, db, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, string(body)); err != nil { return err }
+			if _, err := tx.ExecContext(ctx, string(canonical)); err != nil {
+				return err
+			}
 			_, err := tx.ExecContext(ctx, `INSERT INTO schema_migration VALUES(?,?,?)`, name, digest, time.Now().UnixMilli())
 			return err
-		}); err != nil { return fmt.Errorf("migration %s: %w", name, err) }
+		}); err != nil {
+			return fmt.Errorf("migration %s: %w", name, err)
+		}
 	}
 	return nil
 }
 
 func transact(ctx context.Context, db *sql.DB, work func(*sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer tx.Rollback()
-	if err := work(tx); err != nil { return err }
+	if err := work(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }

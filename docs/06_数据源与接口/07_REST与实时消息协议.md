@@ -10,6 +10,34 @@
 | GET `/assets`、`/instruments` | q、kind、status、cursor、limit | 稳定 ID、规则版本、精度、上市期、监控状态 |
 | GET `/quotes` | ids 或筛选器、sort、cursor | 行情、来源时间、质量、快照游标与有效市场数 |
 | GET `/bars`、`/features` | instrument_id、from、to、interval、指标 IDs | 闭合与预览、覆盖区间、版本、缺口及下一页 |
+| POST `/bars/backfill` | instrument_id、from、to、interval | 本机按需补采至多 500 桶，成功返回新缓存与显式缺口 |
+| GET `/derivatives` | instrument_id（USDT 永续） | 最近 120 个 OI 数量与费率采样、采样时刻及质量 |
+| GET `/anomalies` | 当前无参数 | 最近 100 条触发与恢复记录、阈值、基线、来源市场和规则版本 |
+| GET `/anomaly-episodes` | 当前无参数 | 最近 30 个资产级事件，包含窗口、方向和原子证据 |
+| GET `/news-events` | category、as_of | 最近 40 个事件与指定时点可见的出处版本 |
+| GET `/news-sources` | 当前无参数 | 已接入来源及最后成功、下次采集时间和失败状态 |
+| POST `/news-events/manual` | `title`、`url`、`category`、`published_at` | 保存可追溯的手动新闻，未知发布时间为 `0` |
+| GET `/news-alerts` | 当前无参数 | 最近的去重站内情报提醒 |
+| GET `/anomaly-episodes/{id}/news` | 异动聚合 ID | 触发当时三个回看窗口的新闻证据及覆盖状态 |
+| GET `/calendar`、`/calendar-reminders` | 日历可传 `as_of` | 日历修订视图及最近站内提醒 |
+| PUT `/calendar/{key}` | 来源地区日期与时间、IANA 时区、`revision`、指标值及重要度 | 以版本校验创建、修订、取消手工事件 |
+| GET `/trade-flow` | `instrument_id`、`window`（1h/4h/24h）、`as_of` | 采集覆盖、净额、UTC 日 CVD、价格箱及价值区域 |
+| GET `/depth`、`/contract-analysis` | `instrument_id` | 新鲜盘口、覆盖带、基差、OI 数量变化、持仓比和同窗成交背离 |
+| GET `/radar` | 当前无参数 | L3+ 排序样本、分数、因子覆盖及 M02/M07 证据 |
+| GET `/anomalies/{id}/analysis` | 原子触发 ID | 当时冻结的成交、永续与盘口特征，有缺项时保留空字段 |
+| POST `/strategies/preview` | `tree`、可选 `instrument_ids` 和 `as_of` | 只读条件求值，最多 20 个交易对，每个节点返回真、假或未知及指标证据 |
+| GET `/strategy-templates`、`/strategies` | 当前无参数 | 首批模板与当前策略版本 |
+| POST `/strategies`、PUT `/strategies/{id}` | 名称、条件树、修订号及生命周期动作 | 保存不可变版本，编辑或恢复创建新草稿 |
+| GET `/strategies/{id}/versions` | 策略 ID | 历史定义、SHA-256 和创建时间 |
+| PUT `/strategies/{id}/mute/{minutes}` | `0` 解除静默，`1`–`1440` 分钟 | 只控制站内发送 |
+| GET `/strategy-signals`、`/strategy-signals/{id}/tracks` | 可指定单条信号查看到期任务 | 命中时点、版本、冻结证据、送达及追踪覆盖 |
+| PUT `/strategy-alerts/{id}/ack` | 站内提醒 ID | 幂等确认 |
+| GET `/notification-channels`、`/strategy-signals/{id}/deliveries` | 可查询指定信号的外部投递 | 配置状态、投递结果及尝试次数 |
+| GET `/strategy-review` | 当前无参数 | 按策略版本、模式与期限汇总复盘覆盖、收益及基准 |
+| GET/PUT `/strategy-signals/{id}/feedback` | 信号 ID、标记、备注 | 独立保存人工评估 |
+| GET `/system`、POST `/system/backups` | 本地操作 | 运行资源、空间保护状态及一致性备份结果 |
+| GET `/monitor-pool` | 当前无参数 | 各资产申请等级、容量分配、人工锁定及两市场采样目标数 |
+| PUT `/monitor-pool/{asset_id}/{level}` | `2`–`4` 固定等级，`1` 取消人工固定 | 返回人工等级，其他来源的采集申请继续有效 |
 | PUT `/watch/{asset_id}` | pool、pinned、monitor_status、revision | 生效池、等待原因、最新 revision |
 | GET `/radars/{kind}`、`/episodes` | as_of、window、scope、cursor | 排名、分母、指标解释、成员引用 |
 | GET `/news-events`、`/calendar` | asset_id、category、from、to | 版本、出处、发布时间、可用时间、覆盖状态 |

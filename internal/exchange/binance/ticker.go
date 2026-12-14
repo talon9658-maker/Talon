@@ -1,0 +1,123 @@
+package binance
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"talon/internal/market"
+)
+
+func (client Client) Snapshot(ctx context.Context) ([]market.Ticker, error) {
+	var raw []struct {
+		Symbol string `json:"symbol"`
+		Last   string `json:"lastPrice"`
+		Change string `json:"priceChangePercent"`
+		Volume string `json:"quoteVolume"`
+		Close  int64  `json:"closeTime"`
+	}
+	if err := client.get(ctx, "/ticker/24hr", &raw); err != nil {
+		return nil, err
+	}
+	items := make([]market.Ticker, 0, len(raw))
+	for _, item := range raw {
+		if row, valid := ticker(item.Symbol, item.Last, item.Change, item.Volume, item.Close); valid {
+			items = append(items, row)
+		}
+	}
+	if len(items) == 0 {
+		return nil, errors.New("Binance returned no valid tickers")
+	}
+	return items, nil
+}
+
+func (client Client) Stream(ctx context.Context, update func([]market.Ticker)) error {
+	return client.readStream(ctx, client.Endpoint.Stream, func(data []byte) error {
+		rows, err := streamTickers(data)
+		if err != nil {
+			return err
+		}
+		if len(rows) > 0 {
+			update(rows)
+		}
+		return nil
+	})
+}
+
+func (client Client) readStream(ctx context.Context, address string, receive func([]byte) error) error {
+	dialCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	conn, response, err := websocket.Dial(dialCtx, address, &websocket.DialOptions{HTTPClient: client.HTTP})
+	cancel()
+	if err != nil {
+		if response != nil && response.StatusCode != http.StatusSwitchingProtocols {
+			return responseError(response)
+		}
+		return err
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(8 << 20)
+	for {
+		readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		format, data, err := conn.Read(readCtx)
+		cancel()
+		if err != nil {
+			return err
+		}
+		if format != websocket.MessageText {
+			continue
+		}
+		if err := receive(data); err != nil {
+			return err
+		}
+	}
+}
+
+func streamTickers(data []byte) ([]market.Ticker, error) {
+	var raw []struct {
+		Type   string `json:"e"`
+		Symbol string `json:"s"`
+		Last   string `json:"c"`
+		Change string `json:"P"`
+		Volume string `json:"q"`
+		Close  int64  `json:"C"`
+		Event  int64  `json:"E"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	items := make([]market.Ticker, 0, len(raw))
+	for _, item := range raw {
+		if item.Type != "24hrTicker" {
+			continue
+		}
+		stamp := item.Event
+		if stamp == 0 {
+			stamp = item.Close
+		}
+		if row, valid := ticker(item.Symbol, item.Last, item.Change, item.Volume, stamp); valid {
+			items = append(items, row)
+		}
+	}
+	return items, nil
+}
+
+func ticker(symbol, last, percent, volume string, stamp int64) (market.Ticker, bool) {
+	if !token.MatchString(symbol) || positiveDecimal(last) == "" || !decimal.MatchString(volume) || stamp <= 0 || stamp > time.Now().Add(time.Minute).UnixMilli() {
+		return market.Ticker{}, false
+	}
+	if !decimal.MatchString(strings.TrimPrefix(percent, "-")) {
+		return market.Ticker{}, false
+	}
+	ratio, valid := new(big.Rat).SetString(percent)
+	if !valid {
+		return market.Ticker{}, false
+	}
+	ratio.Quo(ratio, big.NewRat(100, 1))
+	return market.Ticker{Symbol: symbol, Last: normalizeDecimal(last), Change24h: ratio.FloatString(26), QuoteVolume: normalizeDecimal(volume), ObservedAt: stamp}, true
+}
