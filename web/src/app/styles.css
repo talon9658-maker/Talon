@@ -1,0 +1,74 @@
+:root {
+  font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #eaecef;
+  background: #0b0e11;
+  font-synthesis: none;
+}
+
+body { margin: 0; }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 64px;
+  padding: 0 clamp(1.25rem, 4vw, 4rem);
+  border-bottom: 1px solid #252c35;
+  background: #11151a;
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: .75rem;
+  color: inherit;
+  text-decoration: none;
+  font-weight: 750;
+  letter-spacing: .15em;
+}
+
+.wordmark:hover { color: #fff; }
+.wordmark-icon {
+  display: grid;
+  width: 30px;
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid #355784;
+  border-radius: 6px;
+  background: #172b45;
+  color: #a7cbff;
+  letter-spacing: 0;
+}
+
+.connection { color: #b5bfcd; font-size: .8125rem; }
+.connection > span {
+  display: inline-block;
+  width: .5rem;
+  aspect-ratio: 1;
+  margin-right: .5rem;
+  border-radius: 50%;
+  background: #f0b90b;
+}
+.connection[data-state="online"] > span { background: #0ecb81; }
+.connection[data-state="offline"] > span { background: #f6465d; }
+
+.workbench main {
+  width: min(1200px, calc(100% - 2.5rem));
+  margin: 0 auto;
+  padding: clamp(2rem, 6vw, 5rem) 0;
+}
+
+.page-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.page-heading h1 { margin: 0; font-size: clamp(1.75rem, 4vw, 2.5rem); font-weight: 670; }
+
+.panel { margin-top: 2rem; border: 1px solid #2b3139; border-radius: 12px; background: #161a1e; }
+.panel-heading { padding: 1.125rem 1.5rem; border-bottom: 1px solid #2b3139; }
+.panel-heading h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.market-state { min-height: 210px; padding: 1.25rem; display: grid; align-content: center; text-align: center; }
+.market-state p { margin: 0; color: #cbd3de; }
+.market-state span { margin-top: .625rem; color: #a6b0bf; font-size: .875rem; }
+
+.metadata { display: flex; flex-wrap: wrap; gap: 1rem 2rem; margin: 1.25rem 0 0; }
+.metadata div { display: flex; align-items: baseline; gap: .5rem; font-size: .8125rem; }
+.metadata dt { color: #a6b0bf; }
+.metadata dd { margin: 0; font-variant-numeric: tabular-nums; }

@@ -1,0 +1,93 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"talon/internal/market"
+)
+
+func (store *Store) SaveCatalog(ctx context.Context, venue string, kind market.Kind, listings []market.Listing, observed time.Time) error {
+	if len(listings) == 0 { return errors.New("empty catalog snapshot") }
+	return transact(ctx, store.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO venue(code) VALUES(?) ON CONFLICT DO NOTHING`, venue); err != nil { return err }
+		var venueID int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM venue WHERE code=?`, venue).Scan(&venueID); err != nil { return err }
+		stamp := observed.UnixMilli()
+		result, err := tx.ExecContext(ctx, `INSERT INTO catalog_watermark VALUES(?,?,?)
+			ON CONFLICT(venue_id,kind) DO UPDATE SET refreshed_at=excluded.refreshed_at
+			WHERE excluded.refreshed_at>catalog_watermark.refreshed_at`, venueID, kind, stamp)
+		if err != nil { return err }
+		changed, err := result.RowsAffected()
+		if err != nil || changed == 0 { return err }
+		seen := make(map[string]struct{}, len(listings))
+		for _, listing := range listings {
+			if _, exists := seen[listing.Symbol]; exists { return fmt.Errorf("duplicate listing %q", listing.Symbol) }
+			seen[listing.Symbol] = struct{}{}
+			if err := saveListing(ctx, tx, venueID, kind, listing, stamp); err != nil { return fmt.Errorf("listing %s: %w", listing.Symbol, err) }
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE instrument SET status='UNKNOWN'
+			WHERE venue_id=? AND kind=? AND last_seen_at<? AND status NOT IN ('UNKNOWN','DELISTED')`, venueID, kind, stamp)
+		return err
+	})
+}
+
+func saveListing(ctx context.Context, tx *sql.Tx, venueID int64, kind market.Kind, listing market.Listing, stamp int64) error {
+	if listing.AssetKey == "" || listing.Symbol == "" || listing.Ticker == "" || listing.Tick == "" || listing.Step == "" || listing.Multiplier == "" {
+		return errors.New("incomplete listing")
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO asset(asset_key,ticker) VALUES(?,?) ON CONFLICT DO NOTHING`, listing.AssetKey, listing.Ticker); err != nil { return err }
+	var assetID, instrumentID, storedAssetID int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM asset WHERE asset_key=?`, listing.AssetKey).Scan(&assetID); err != nil { return err }
+	err := tx.QueryRowContext(ctx, `INSERT INTO instrument(venue_id,asset_id,kind,symbol,status,first_seen_at,last_seen_at)
+		VALUES(?,?,?,?,?,?,?) ON CONFLICT(venue_id,kind,symbol) DO UPDATE SET status=excluded.status,last_seen_at=excluded.last_seen_at
+		RETURNING id,asset_id`, venueID, assetID, kind, listing.Symbol, listing.Status, stamp, stamp).Scan(&instrumentID, &storedAssetID)
+	if err != nil { return err }
+	if storedAssetID != assetID { return errors.New("listing reuses a symbol for a different asset") }
+	var version int
+	var tick, step, multiplier string
+	err = tx.QueryRowContext(ctx, `SELECT version,tick,step,multiplier FROM instrument_rule WHERE instrument_id=? ORDER BY version DESC LIMIT 1`, instrumentID).Scan(&version,&tick,&step,&multiplier)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) { return err }
+	if tick == listing.Tick && step == listing.Step && multiplier == listing.Multiplier { return nil }
+	_, err = tx.ExecContext(ctx, `INSERT INTO instrument_rule VALUES(?,?,?,?,?,?)`, instrumentID, version+1, listing.Tick, listing.Step, listing.Multiplier, stamp)
+	return err
+}
+
+func (store *Store) Instruments(ctx context.Context, kind market.Kind, after int64, limit int) ([]market.Instrument, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT i.id,a.id,i.kind,i.symbol,a.ticker,i.status,r.tick,r.step,r.multiplier,r.version,
+		COALESCE(w.watched,0),COALESCE(w.revision,0)
+		FROM instrument i JOIN asset a ON a.id=i.asset_id
+		JOIN instrument_rule r ON r.instrument_id=i.id AND r.version=(SELECT MAX(version) FROM instrument_rule WHERE instrument_id=i.id)
+		LEFT JOIN watch w ON w.asset_id=a.id
+		WHERE (?='' OR i.kind=?) AND i.id>? ORDER BY i.id LIMIT ?`, kind, kind, after, limit)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	items := make([]market.Instrument, 0)
+	for rows.Next() {
+		var item market.Instrument
+		if err := rows.Scan(&item.ID,&item.AssetID,&item.Kind,&item.Symbol,&item.Ticker,&item.Status,&item.Tick,&item.Step,&item.Multiplier,&item.RuleVersion,&item.Watched,&item.WatchRevision); err != nil { return nil, err }
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (store *Store) SetWatch(ctx context.Context, assetID string, watched bool, revision int) (market.Watch, error) {
+	id, err := strconv.ParseInt(assetID, 10, 64)
+	if err != nil || id <= 0 { return market.Watch{}, ErrNotFound }
+	var response market.Watch
+	err = transact(ctx, store.db, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(w.watched,0),COALESCE(w.revision,0) FROM asset a LEFT JOIN watch w ON w.asset_id=a.id WHERE a.id=?`, id).Scan(&response.Watched,&response.Revision)
+		if errors.Is(err, sql.ErrNoRows) { return ErrNotFound }
+		if err != nil { return err }
+		if response.Revision != revision { return ErrConflict }
+		if response.Watched == watched { return nil }
+		response = market.Watch{Watched: watched, Revision: revision + 1}
+		_, err = tx.ExecContext(ctx, `INSERT INTO watch VALUES(?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET watched=excluded.watched,revision=excluded.revision,updated_at=excluded.updated_at`, id, response.Watched, response.Revision, time.Now().UnixMilli())
+		return err
+	})
+	return response, err
+}

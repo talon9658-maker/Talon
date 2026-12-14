@@ -1,0 +1,99 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/gofrs/flock"
+)
+
+type Server struct {
+	listener net.Listener
+	server   *http.Server
+	lock     *flock.Flock
+	logger   *slog.Logger
+}
+
+func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
+	if err := config.validate(); err != nil {
+		return nil, err
+	}
+	if _, err := fs.Stat(assets, "index.html"); err != nil {
+		return nil, fmt.Errorf("读取内嵌工作台入口: %w", err)
+	}
+	if err := os.MkdirAll(config.DataDir, 0700); err != nil {
+		return nil, fmt.Errorf("创建数据目录 %q: %w，请检查写权限或使用 -data-dir", config.DataDir, err)
+	}
+	lock := flock.New(filepath.Join(config.DataDir, "talon.lock"), flock.SetFlag(os.O_CREATE|os.O_RDWR))
+	locked, err := lock.TryLock()
+	if err != nil {
+		return nil, fmt.Errorf("锁定数据目录 %q: %w，请检查写权限或使用 -data-dir", config.DataDir, err)
+	}
+	if !locked {
+		return nil, fmt.Errorf("数据目录 %q 已被其他 TALON 实例使用，请退出该实例或使用 -data-dir", config.DataDir)
+	}
+	if err := checkWritable(config.DataDir); err != nil {
+		return nil, errors.Join(fmt.Errorf("数据目录 %q 不可写: %w，请检查写权限或使用 -data-dir", config.DataDir, err), lock.Close())
+	}
+	listener, err := net.Listen("tcp", config.Listen)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("监听 %s: %w，请检查端口或使用 -listen", config.Listen, err), lock.Close())
+	}
+	return &Server{
+		listener: listener,
+		lock:     lock,
+		logger:   logger,
+		server: &http.Server{
+			Handler:           newHandler(listener.Addr().String(), assets),
+			ReadHeaderTimeout: 5 * time.Second,
+			WriteTimeout:      15 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		},
+	}, nil
+}
+
+func checkWritable(directory string) error {
+	probe, err := os.CreateTemp(directory, ".talon-write-check-*")
+	if err != nil {
+		return err
+	}
+	closeErr := probe.Close()
+	return errors.Join(closeErr, os.Remove(probe.Name()))
+}
+
+func (instance *Server) Addr() string {
+	return instance.listener.Addr().String()
+}
+
+func (instance *Server) Run(ctx context.Context) (err error) {
+	defer func() { err = errors.Join(err, instance.lock.Close()) }()
+	instance.logger.Info("TALON 已启动", "url", "http://"+instance.Addr())
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- instance.server.Serve(instance.listener) }()
+	select {
+	case err = <-serveDone:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shutdownErr := instance.server.Shutdown(shutdownCtx)
+		if shutdownErr != nil {
+			shutdownErr = errors.Join(shutdownErr, instance.server.Close())
+		}
+		if serveErr := <-serveDone; !errors.Is(serveErr, http.ErrServerClosed) {
+			return errors.Join(shutdownErr, serveErr)
+		}
+		return shutdownErr
+	}
+}
