@@ -76,13 +76,31 @@ func TestQuoteSubscriptionAndWatchRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var first quoteFeed
-	if err := wsjson.Read(ctx, conn, &first); err != nil || first.Op != "snapshot" || first.Seq != 1 || len(first.Data) != 1 || first.Data[0].Last != "100" {
+	if err := wsjson.Read(ctx, conn, &first); err != nil || first.Op != "snapshot" || first.Seq != 1 || len(first.Data) != 1 || first.Data[0].Last != "100" || !first.QuoteFresh || first.Source.QuoteAt != now.UnixMilli() {
 		t.Fatalf("snapshot: %+v %v", first, err)
 	}
-	server.quotes.Apply(market.Spot, []market.Ticker{{Symbol: listing.Symbol, Last: "105", ObservedAt: now.Add(time.Millisecond).UnixMilli()}}, now, true)
+	received := now.Add(time.Millisecond)
+	server.quotes.Apply(market.Spot, []market.Ticker{{Symbol: listing.Symbol, Last: "105", ObservedAt: received.UnixMilli()}}, received, true)
 	var second quoteFeed
-	if err := wsjson.Read(ctx, conn, &second); err != nil || second.Op != "delta" || second.Epoch != first.Epoch || second.PrevSeq != first.Seq || second.Seq != 2 || len(second.Data) != 1 || second.Data[0].Last != "105" {
+	if err := wsjson.Read(ctx, conn, &second); err != nil || second.Op != "delta" || second.Epoch != first.Epoch || second.PrevSeq != first.Seq || second.Seq != 2 || len(second.Data) != 1 || second.Data[0].Last != "105" || !second.QuoteFresh || second.Source.QuoteAt != received.UnixMilli() {
 		t.Fatalf("delta: %+v %v", second, err)
+	}
+	readSystem := func() systemStatus {
+		t.Helper()
+		response, err := client.Get(url + "/api/v1/system")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var metrics systemStatus
+		if err := json.NewDecoder(response.Body).Decode(&metrics); err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("system metrics: %d %+v %v", response.StatusCode, metrics, err)
+		}
+		return metrics
+	}
+	metrics := readSystem()
+	if metrics.WebSocket.Connections != 1 || metrics.WebSocket.Subscribed != 1 || metrics.QuotePipeline[market.Spot].LatencySamples != 2 || metrics.QuotePipeline[market.Perpetual].P99Millis != nil {
+		t.Fatalf("active subscription and ticker metrics: %+v", metrics)
 	}
 	if err := wsjson.Write(ctx, conn, feedCommand{Op: "unsubscribe", Subscription: "spot"}); err != nil {
 		t.Fatal(err)
@@ -93,6 +111,9 @@ func TestQuoteSubscriptionAndWatchRestart(t *testing.T) {
 	var pong map[string]string
 	if err := wsjson.Read(ctx, conn, &pong); err != nil || pong["op"] != "pong" {
 		t.Fatalf("pong: %v %v", pong, err)
+	}
+	if metrics := readSystem(); metrics.WebSocket.Connections != 1 || metrics.WebSocket.Subscribed != 0 {
+		t.Fatalf("unsubscribe should stop display work: %+v", metrics.WebSocket)
 	}
 	conn.CloseNow()
 	stop()

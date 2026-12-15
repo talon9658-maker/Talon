@@ -46,7 +46,11 @@ func (store *Store) RecordStrategyEvaluation(ctx context.Context, rule StrategyR
 			streak = 0
 		}
 		if evidence.Truth == strategy.False && open.Valid {
-			if _, err := tx.ExecContext(ctx, `UPDATE strategy_signal SET recovered_at=? WHERE id=? AND recovered_at IS NULL`, calculatedAt, open.Int64); err != nil {
+			body, err := json.Marshal(evidence)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE strategy_signal SET recovered_at=?,recovered_cutoff_at=?,recovery_evidence=? WHERE id=? AND recovered_at IS NULL`, calculatedAt, cutoff, string(body), open.Int64); err != nil {
 				return err
 			}
 			open = sql.NullInt64{}
@@ -103,7 +107,9 @@ func (store *Store) RecordStrategyEvaluation(ctx context.Context, rule StrategyR
 }
 
 func promoteOnStrategy(ctx context.Context, tx *sql.Tx, id, now int64) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO monitor_demand SELECT asset_id,'strategy',3,?,? FROM instrument WHERE id=?
+	_, err := tx.ExecContext(ctx, `INSERT INTO monitor_demand SELECT i.asset_id,'strategy',3,?1,?2 FROM instrument i WHERE i.id=?3
+		AND NOT EXISTS(SELECT 1 FROM monitor_demand d WHERE d.asset_id=i.asset_id AND (d.source='manual' OR d.level>=3 AND (d.expires_at=0 OR d.expires_at>?1)))
+		AND NOT EXISTS(SELECT 1 FROM news_monitor_request n WHERE n.asset_id=i.asset_id AND n.requested_at<=?1 AND n.expires_at>?1)
 		ON CONFLICT(asset_id,source) DO UPDATE SET requested_at=excluded.requested_at,expires_at=excluded.expires_at
 		WHERE monitor_demand.expires_at<=excluded.requested_at`, now, now+int64(2*time.Hour/time.Millisecond), id)
 	return err
@@ -128,24 +134,26 @@ func (store *Store) DeliverStrategyAlerts(ctx context.Context, now int64) error 
 }
 
 type StrategySignal struct {
-	ID             string            `json:"id"`
-	RuleID         string            `json:"rule_id"`
-	Name           string            `json:"name"`
-	Symbol         string            `json:"symbol"`
-	Version        int               `json:"version"`
-	Digest         string            `json:"sha256"`
-	Mode           string            `json:"mode"`
-	CutoffAt       int64             `json:"cutoff_at"`
-	EvaluatedAt    int64             `json:"evaluated_at"`
-	RecoveredAt    *int64            `json:"recovered_at"`
-	AlertID        *string           `json:"alert_id"`
-	AcknowledgedAt *int64            `json:"acknowledged_at"`
-	Delivery       string            `json:"delivery"`
-	Evidence       strategy.Evidence `json:"evidence"`
+	ID               string             `json:"id"`
+	RuleID           string             `json:"rule_id"`
+	Name             string             `json:"name"`
+	Symbol           string             `json:"symbol"`
+	Version          int                `json:"version"`
+	Digest           string             `json:"sha256"`
+	Mode             string             `json:"mode"`
+	CutoffAt         int64              `json:"cutoff_at"`
+	EvaluatedAt      int64              `json:"evaluated_at"`
+	RecoveredAt      *int64             `json:"recovered_at"`
+	RecoveredCutoff  *int64             `json:"recovered_cutoff_at"`
+	RecoveryEvidence *strategy.Evidence `json:"recovery_evidence"`
+	AlertID          *string            `json:"alert_id"`
+	AcknowledgedAt   *int64             `json:"acknowledged_at"`
+	Delivery         string             `json:"delivery"`
+	Evidence         strategy.Evidence  `json:"evidence"`
 }
 
 func (store *Store) StrategySignals(ctx context.Context, now int64) ([]StrategySignal, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT s.id,r.id,r.name,i.symbol,s.version,v.sha256,s.mode,s.cutoff_at,s.evaluated_at,s.recovered_at,a.id,a.acknowledged_at,
+	rows, err := store.db.QueryContext(ctx, `SELECT s.id,r.id,r.name,i.symbol,s.version,v.sha256,s.mode,s.cutoff_at,s.evaluated_at,s.recovered_at,s.recovered_cutoff_at,s.recovery_evidence,a.id,a.acknowledged_at,
 		CASE WHEN a.id IS NOT NULL THEN 'delivered' WHEN o.suppressed_at IS NOT NULL THEN 'muted' WHEN o.expires_at<? THEN 'expired' WHEN o.id IS NOT NULL THEN 'pending' ELSE 'observation' END,s.evidence
 		FROM strategy_signal s JOIN strategy_rule r ON r.id=s.rule_id JOIN instrument i ON i.id=s.instrument_id
 		JOIN strategy_version v ON (v.rule_id,v.version)=(s.rule_id,s.version)
@@ -158,11 +166,17 @@ func (store *Store) StrategySignals(ctx context.Context, now int64) ([]StrategyS
 	for rows.Next() {
 		var signal StrategySignal
 		var raw string
-		if err := rows.Scan(&signal.ID, &signal.RuleID, &signal.Name, &signal.Symbol, &signal.Version, &signal.Digest, &signal.Mode, &signal.CutoffAt, &signal.EvaluatedAt, &signal.RecoveredAt, &signal.AlertID, &signal.AcknowledgedAt, &signal.Delivery, &raw); err != nil {
+		var recovery sql.NullString
+		if err := rows.Scan(&signal.ID, &signal.RuleID, &signal.Name, &signal.Symbol, &signal.Version, &signal.Digest, &signal.Mode, &signal.CutoffAt, &signal.EvaluatedAt, &signal.RecoveredAt, &signal.RecoveredCutoff, &recovery, &signal.AlertID, &signal.AcknowledgedAt, &signal.Delivery, &raw); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(raw), &signal.Evidence); err != nil {
 			return nil, err
+		}
+		if recovery.Valid {
+			if err := json.Unmarshal([]byte(recovery.String), &signal.RecoveryEvidence); err != nil {
+				return nil, err
+			}
 		}
 		result = append(result, signal)
 	}

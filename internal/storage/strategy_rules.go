@@ -117,6 +117,14 @@ func addStrategyVersion(ctx context.Context, tx *sql.Tx, id int64, version int, 
 	return err
 }
 
+func insertStrategyDraft(ctx context.Context, tx *sql.Tx, name string, tree strategy.Tree, now int64) (int64, error) {
+	var id int64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO strategy_rule(name,state,revision,version,changed_at) VALUES(?,'draft',1,1,?) RETURNING id`, strings.TrimSpace(name), now).Scan(&id); err != nil {
+		return 0, err
+	}
+	return id, addStrategyVersion(ctx, tx, id, 1, tree, now)
+}
+
 func (store *Store) ChangeStrategy(ctx context.Context, id int64, change RuleChange, now int64) (StrategyRule, error) {
 	var result StrategyRule
 	err := transact(ctx, store.db, func(tx *sql.Tx) error {
@@ -127,10 +135,9 @@ func (store *Store) ChangeStrategy(ctx context.Context, id int64, change RuleCha
 			if err := strategy.Validate(*change.Tree); err != nil {
 				return err
 			}
-			if err := tx.QueryRowContext(ctx, `INSERT INTO strategy_rule(name,state,revision,version,changed_at) VALUES(?,'draft',1,1,?) RETURNING id`, strings.TrimSpace(change.Name), now).Scan(&id); err != nil {
-				return err
-			}
-			if err := addStrategyVersion(ctx, tx, id, 1, *change.Tree, now); err != nil {
+			var err error
+			id, err = insertStrategyDraft(ctx, tx, change.Name, *change.Tree, now)
+			if err != nil {
 				return err
 			}
 		} else {

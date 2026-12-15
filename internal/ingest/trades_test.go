@@ -1,0 +1,76 @@
+package ingest
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"talon/internal/exchange/binance"
+	"talon/internal/market"
+	"talon/internal/storage"
+)
+
+func TestTradeCollectorRestoresCheckpointFromSQLiteOnFirstFrame(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	base := time.Now().Truncate(time.Hour).Add(-time.Hour).UnixMilli()
+	listing := market.Listing{AssetKey: "binance:BTC", Ticker: "BTC", Symbol: "BTCUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"}
+	if err := store.SaveCatalog(ctx, "binance", market.Spot, []market.Listing{listing}, time.UnixMilli(base)); err != nil {
+		t.Fatal(err)
+	}
+	const hour, minute = int64(3600000), int64(60000)
+	for offset := int64(24); offset > 0; offset-- {
+		sample := market.TradeAmountHour{OpenAt: base - offset*hour, Count: 300, Bins: map[int]int64{30: 300}}
+		row := market.TradeMinute{OpenAt: sample.OpenAt + hour - minute, AvailableAt: sample.OpenAt + hour + 1, Status: "OK"}
+		if err := store.SaveTradeProgress(ctx, 1, row, &sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		conn, err := websocket.Accept(writer, request, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		for index := int64(0); index < 3; index++ {
+			data := map[string]any{"e": "aggTrade", "s": "BTCUSDT", "a": index + 10, "T": base + index*minute + 1000, "p": "100", "q": "2", "m": false}
+			if err := wsjson.Write(ctx, conn, map[string]any{"data": data}); err != nil {
+				return
+			}
+		}
+		<-ctx.Done()
+	}))
+	defer server.Close()
+	target := storage.BarTarget{ID: 1, Symbol: "BTCUSDT", Tick: "0.01"}
+	client := binance.Client{HTTP: server.Client(), Endpoint: binance.Endpoint{Combined: "ws" + strings.TrimPrefix(server.URL, "http")}}
+	stop := startTradeCollector(ctx, market.Spot, client, store, slog.New(slog.NewTextHandler(io.Discard, nil)), []storage.BarTarget{target}, map[string]*tradeCollectorState{target.Symbol: {target: target}})
+	defer func() { cancel(); stop() }()
+	for ctx.Err() == nil {
+		rows, err := store.TradeMinutes(ctx, 1, base, base+2*minute, time.Now().UnixMilli())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 2 {
+			if rows[0].Status != "GAP" || rows[1].Status != "OK" || rows[1].LargeBuy != "200" || rows[1].ThresholdVersion != 1 {
+				t.Fatalf("resumed classification: %+v", rows)
+			}
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatal("no resumed trade minutes")
+}

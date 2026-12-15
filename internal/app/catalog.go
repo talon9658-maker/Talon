@@ -62,6 +62,42 @@ func registerCatalog(mux *http.ServeMux, store *storage.Store) {
 			writeJSON(writer, 200, result)
 		}
 	})
+	mux.HandleFunc("PUT /api/v1/watch-batch", func(writer http.ResponseWriter, request *http.Request) {
+		var payload struct {
+			Watched *bool `json:"watched"`
+			Items   []struct {
+				AssetID  string `json:"asset_id"`
+				Revision *int   `json:"revision"`
+			} `json:"items"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 8192))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil || payload.Watched == nil || len(payload.Items) == 0 || len(payload.Items) > storage.MaxWatchBatch || decoder.Decode(new(any)) != io.EOF {
+			apiError(writer, 400, "invalid_watch_batch", "请提交自选状态及 1–50 个不重复的标的和修订号")
+			return
+		}
+		targets := make([]storage.WatchTarget, 0, len(payload.Items))
+		for _, item := range payload.Items {
+			if item.Revision == nil {
+				apiError(writer, 400, "invalid_watch_batch", "所有标的都需要修订号")
+				return
+			}
+			targets = append(targets, storage.WatchTarget{AssetID: item.AssetID, Revision: *item.Revision})
+		}
+		result, err := store.SetWatchBatch(request.Context(), *payload.Watched, targets)
+		switch {
+		case errors.Is(err, storage.ErrInvalidWatchBatch):
+			apiError(writer, 400, "invalid_watch_batch", "资产标识或修订号无效，或批次中包含重复标的")
+		case errors.Is(err, storage.ErrNotFound):
+			apiError(writer, 404, "asset_not_found", "部分资产不存在，未保存该批次")
+		case errors.Is(err, storage.ErrConflict):
+			apiError(writer, 409, "revision_conflict", "部分自选已变更，未保存该批次。请刷新后重新选择")
+		case err != nil:
+			apiError(writer, 500, "watch_write_failed", "保存自选批次失败")
+		default:
+			writeJSON(writer, 200, map[string]any{"data": result})
+		}
+	})
 }
 
 func pageParams(limitText, cursor string) (int, int64, error) {

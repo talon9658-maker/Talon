@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, type UTCTimestamp,
 } from 'lightweight-charts';
-import { barWindow, derivatives, intervalMs, monitorPool, setMonitor, type Bar, type Feature, type Instrument, type Interval, type Kind, type Monitor } from '../../shared/api/market';
+import { barWindow, derivatives, intervalMs, monitorPool, setMonitor, type Bar, type ChartInstrument, type Feature, type Interval, type Kind, type Monitor } from '../../shared/api/market';
 import { TradeFlow } from './TradeFlow';
+import { NewsHeatPanel } from './NewsHeatPanel';
 import { OrderBook } from './OrderBook';
 
 const barIntervals: Interval[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
@@ -14,7 +15,7 @@ const timestamp = (millis: number) => Math.floor(millis / 1000) as UTCTimestamp;
 
 type History = { bars: Bar[]; features: Feature[]; missing: number; at: number };
 
-export default function InstrumentDetail({ item, kind, onClose }: { item: Instrument; kind: Kind; onClose: () => void }) {
+export default function InstrumentDetail({ item, kind, onClose, historical }: { item: ChartInstrument; kind: Kind; onClose: () => void; historical?: { asOf: number; observedAt: number } }) {
   const [interval, setInterval] = useState<Interval>('1m');
   const [history, setHistory] = useState<History>();
   const [busy, setBusy] = useState(false);
@@ -29,6 +30,7 @@ export default function InstrumentDetail({ item, kind, onClose }: { item: Instru
   const mount = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (historical) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
     void monitorPool(signal).then(
@@ -36,7 +38,7 @@ export default function InstrumentDetail({ item, kind, onClose }: { item: Instru
       () => { if (!controller.signal.aborted) setMonitorError('读取监控池失败'); },
     );
     return () => controller.abort();
-  }, [item.asset_id]);
+  }, [item.asset_id, historical]);
 
   async function changeMonitor(level: number) {
     setMonitorError('');
@@ -51,7 +53,7 @@ export default function InstrumentDetail({ item, kind, onClose }: { item: Instru
   }
 
   useEffect(() => {
-    if (kind !== 'USDT_PERP') return;
+    if (historical || kind !== 'USDT_PERP') return;
     const controller = new AbortController();
     const read = () => {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
@@ -63,20 +65,21 @@ export default function InstrumentDetail({ item, kind, onClose }: { item: Instru
     read();
     const timer = window.setInterval(read, 30000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [item, kind]);
+  }, [item, kind, historical]);
 
   useEffect(() => {
     const controller = new AbortController();
     const step = intervalMs[interval];
-    const to = Math.floor(Date.now() / step) * step + step;
-    const from = to - 120 * step;
+    const anchor = historical?.observedAt ?? Date.now();
+    const to = Math.floor(anchor / step) * step + step;
+    const from = Math.max(step, to - 120 * step);
     const read = async (backfill: boolean) => {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(14000)]);
       try {
-        if (backfill) await barWindow<Bar>('bars/backfill', item, interval, from, to, signal);
+        if (backfill && !historical) await barWindow<Bar>('bars/backfill', item, interval, from, to, signal);
         const [bars, features] = await Promise.all([
-          barWindow<Bar>('bars', item, interval, from, to, signal),
-          barWindow<Feature>('features', item, interval, from, to, signal),
+          barWindow<Bar>('bars', item, interval, from, to, signal, historical?.asOf),
+          barWindow<Feature>('features', item, interval, from, to, signal, historical?.asOf),
         ]);
         if (controller.signal.aborted) return;
         setHistory({ bars: bars.data, features: features.data, missing: bars.gaps.reduce((total, gap) => total + (gap.to - gap.from) / step, 0), at: bars.as_of });
@@ -89,7 +92,7 @@ export default function InstrumentDetail({ item, kind, onClose }: { item: Instru
     };
     void read(reload.backfill);
     return () => controller.abort();
-  }, [item, interval, reload]);
+  }, [item, interval, reload, historical]);
 
   useEffect(() => {
     if (!mount.current || !history?.bars.length) return;
@@ -134,23 +137,25 @@ export default function InstrumentDetail({ item, kind, onClose }: { item: Instru
   const number = (value: number | null | undefined) => value == null ? '—' : displayNumber.format(value);
   const sample = contract?.data[0];
 
-  return <Drawer open onClose={onClose} title={`${item.symbol} · ${kind === 'SPOT' ? '现货' : 'USDT 永续'}`} size="large">
-    <div className="detail-toolbar">
+  return <Drawer open onClose={onClose} title={`${item.symbol} · ${kind === 'SPOT' ? '现货' : 'USDT 永续'}${historical ? ' · 历史切片' : ''}`} size="large">
+    {historical && <p className="detail-note">事件观测：北京时间 {beijingDate.format(historical.observedAt)} · 仅显示 {beijingDate.format(historical.asOf)} 前已可用的闭合行情，不补采或展示实时数据。</p>}
+    {!historical && <div className="detail-toolbar">
       <Select<number> aria-label="人工监控等级" value={allocation?.manual_level || 1} loading={savingMonitor} disabled={savingMonitor || allocation === undefined} onChange={(level) => void changeMonitor(level)}
         options={[{ label: '自动分配', value: 1 }, ...[2, 3, 4].map((level) => ({ label: `固定 L${level}`, value: level }))]} />
-      {allocation !== undefined && <span className="detail-note">监控池分配 L{allocation?.assigned ?? 1}{allocation && allocation.assigned < allocation.requested ? ` · L${allocation.requested} 等待容量` : ''}</span>}
+      {allocation !== undefined && <span className="detail-note">监控池分配 L{allocation?.assigned ?? 1}{allocation && allocation.assigned < allocation.requested ? ` · L${allocation.requested} 等待容量` : ''}{allocation?.sources.includes('news') ? ' · 新闻临时申请' : ''}</span>}
       {monitorError && <span role="alert" className="detail-error">{monitorError}</span>}
-    </div>
+    </div>}
     <div className="detail-toolbar">
       <Segmented<Interval> value={interval} options={barIntervals} onChange={(value) => {
         setHistory(undefined); setError(''); setBusy(false); setInterval(value); setReload((current) => ({ number: current.number + 1, backfill: false }));
       }} />
-      <Button loading={busy} onClick={() => { setBusy(true); setReload((current) => ({ number: current.number + 1, backfill: true })); }}>补采区间</Button>
+      {!historical && <Button loading={busy} onClick={() => { setBusy(true); setReload((current) => ({ number: current.number + 1, backfill: true })); }}>补采区间</Button>}
       <Button disabled={busy} onClick={() => setReload((current) => ({ number: current.number + 1, backfill: false }))}>刷新缓存</Button>
     </div>
     {error && <p role="alert" className="detail-error">{error}</p>}
     {!history?.bars.length && !error && <p className="detail-empty">{history ? '这个区间还没有已缓存的 K 线。' : '正在读取历史行情。'}</p>}
     <div ref={mount} aria-label="K 线与成交额" />
+    {!!history?.bars.length && <p className="detail-note">TradingView Lightweight Charts™ · Copyright © 2025 <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView, Inc.</a></p>}
     {history && <>
       <p className="detail-note">{history.bars.length} 根 K 线 · {history.missing} 根闭合桶缺失 · 北京时间 {beijingDate.format(history.at)}{lastBar && !lastBar.closed ? ' · 灰色 K 线未收盘' : ''}</p>
       <label className="indicator-switch"><Switch checked={showAverages} onChange={setShowAverages} size="small" /> MA20 / EMA20</label>
@@ -160,9 +165,9 @@ export default function InstrumentDetail({ item, kind, onClose }: { item: Instru
         <div><dt>成交额倍数</dt><dd>{number(last?.volume_ratio20)}</dd></div>
       </dl>
     </>}
-    <TradeFlow instrumentID={item.id} />
-    <OrderBook instrumentID={item.id} kind={kind} />
-    {kind === 'USDT_PERP' && <section aria-label="永续合约采样">
+    <NewsHeatPanel key={`${item.asset_id}:${historical?.asOf ?? 'current'}`} assetID={item.asset_id} asOf={historical?.asOf} />
+    {!historical && <><TradeFlow instrumentID={item.id} /><OrderBook instrumentID={item.id} kind={kind} /></>}
+    {!historical && kind === 'USDT_PERP' && <section aria-label="永续合约采样">
       <h3>永续合约采样</h3>
       <p className="detail-note">{contractError || (contract?.quality === 'OK' ? '样本新鲜' : contract?.quality === 'STALE' ? '样本已过期' : '等待样本，自选交易对优先采集。')}</p>
       <dl className="metadata indicator-values">

@@ -23,6 +23,7 @@ import (
 
 type Server struct {
 	listener      net.Listener
+	httpAddress   string
 	server        *http.Server
 	lock          *flock.Flock
 	logger        *slog.Logger
@@ -47,13 +48,9 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 	if err := os.MkdirAll(config.DataDir, 0700); err != nil {
 		return nil, fmt.Errorf("创建数据目录 %q: %w，请检查写权限或使用 -data-dir", config.DataDir, err)
 	}
-	lock := flock.New(filepath.Join(config.DataDir, "talon.lock"), flock.SetFlag(os.O_CREATE|os.O_RDWR))
-	locked, err := lock.TryLock()
+	lock, err := lockDataDirectory(config.DataDir)
 	if err != nil {
-		return nil, fmt.Errorf("锁定数据目录 %q: %w，请检查写权限或使用 -data-dir", config.DataDir, err)
-	}
-	if !locked {
-		return nil, fmt.Errorf("数据目录 %q 已被其他 TALON 实例使用，请退出该实例或使用 -data-dir", config.DataDir)
+		return nil, err
 	}
 	if err := checkWritable(config.DataDir); err != nil {
 		return nil, errors.Join(fmt.Errorf("数据目录 %q 不可写: %w，请检查写权限或使用 -data-dir", config.DataDir, err), lock.Close())
@@ -64,14 +61,21 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	store, err := storage.Open(ctx, filepath.Join(config.DataDir, "talon.db"))
+	store, err := storage.OpenCurrent(ctx, filepath.Join(config.DataDir, "talon.db"))
 	if err != nil {
+		if errors.Is(err, storage.ErrUpgradeRequired) {
+			err = fmt.Errorf("请用 -upgrade-from %q -data-dir <全新目录> 先创建旧版恢复点并升级: %w", config.DataDir, err)
+		}
 		return nil, errors.Join(fmt.Errorf("打开应用数据库: %w", err), listener.Close(), lock.Close())
 	}
 	quotes := market.NewQuotes()
 	depth := market.NewDepthCache()
 	store.AttachDepthCache(depth)
 	store.ConfigureExternalTargets(externalTargets(channels))
+	httpAddress := listener.Addr().String()
+	if config.ContainerHost != "" {
+		httpAddress = config.ContainerHost
+	}
 	if !config.MarketEnabled {
 		for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
 			quotes.CatalogStatus(kind, "paused", "", time.Time{})
@@ -80,6 +84,7 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 	}
 	return &Server{
 		listener:      listener,
+		httpAddress:   httpAddress,
 		lock:          lock,
 		logger:        logger,
 		store:         store,
@@ -88,12 +93,24 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 		marketEnabled: config.MarketEnabled,
 		channels:      channels,
 		server: &http.Server{
-			Handler:           newHandler(listener.Addr().String(), assets, store, quotes, depth, config.MarketEnabled, channels),
+			Handler:           newHandler(httpAddress, assets, store, quotes, depth, config.MarketEnabled, channels),
 			ReadHeaderTimeout: 5 * time.Second,
 			WriteTimeout:      15 * time.Second,
 			IdleTimeout:       60 * time.Second,
 		},
 	}, nil
+}
+
+func lockDataDirectory(directory string) (*flock.Flock, error) {
+	lock := flock.New(filepath.Join(directory, "talon.lock"), flock.SetFlag(os.O_CREATE|os.O_RDWR))
+	locked, err := lock.TryLock()
+	if err != nil {
+		return nil, fmt.Errorf("锁定数据目录 %q: %w，请检查写权限或使用 -data-dir", directory, err)
+	}
+	if !locked {
+		return nil, fmt.Errorf("数据目录 %q 已被其他 TALON 实例使用，请先退出该实例", directory)
+	}
+	return lock, nil
 }
 
 func checkWritable(directory string) error {
@@ -118,9 +135,12 @@ func (instance *Server) Run(ctx context.Context) (err error) {
 		defer close(workersDone)
 		var workers sync.WaitGroup
 		workers.Go(func() { ingest.RunArchive(workerCtx, instance.store, instance.logger) })
+		workers.Go(func() { ingest.RunBackupRotation(workerCtx, instance.store, instance.logger) })
+		workers.Go(func() { ingest.RunStorageSampling(workerCtx, instance.store, instance.logger) })
 		workers.Go(func() { runStrategySchedule(workerCtx, instance.store, instance.logger) })
 		workers.Go(func() { ingest.RunCalendar(workerCtx, instance.store, instance.logger, instance.marketEnabled) })
 		if instance.marketEnabled {
+			workers.Go(func() { ingest.RunAnomalyFollowups(workerCtx, instance.store, instance.logger) })
 			workers.Go(func() { runNotifications(workerCtx, instance.store, instance.channels, instance.logger) })
 			workers.Go(func() { ingest.Run(workerCtx, instance.store, instance.quotes, instance.depth, instance.logger) })
 			workers.Go(func() { ingest.RunNews(workerCtx, instance.store, instance.logger) })
@@ -128,7 +148,7 @@ func (instance *Server) Run(ctx context.Context) (err error) {
 		workers.Wait()
 	}()
 	defer func() { cancelWorkers(); <-workersDone }()
-	instance.logger.Info("TALON 已启动", "url", "http://"+instance.Addr())
+	instance.logger.Info("TALON 已启动", "url", "http://"+instance.httpAddress)
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- instance.server.Serve(instance.listener) }()
 	select {

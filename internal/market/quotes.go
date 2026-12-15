@@ -21,7 +21,19 @@ type SourceState struct {
 	StreamError  string `json:"stream_error,omitempty"`
 	CatalogAt    int64  `json:"catalog_at,omitempty"`
 	StreamAt     int64  `json:"stream_at,omitempty"`
+	ConnectedAt  int64  `json:"connected_at,omitempty"`
+	QuoteAt      int64  `json:"quote_at,omitempty"`
 	Events       uint64 `json:"events"`
+}
+
+const QuoteFreshness = 30 * time.Second
+
+func FreshQuote(state SourceState, asOf int64) bool {
+	return state.Stream == "online" && freshTimestamp(state.QuoteAt, asOf, QuoteFreshness)
+}
+
+func freshTimestamp(stamp, asOf int64, limit time.Duration) bool {
+	return stamp > 0 && stamp <= asOf && asOf-stamp <= limit.Milliseconds()
 }
 
 type Quotes struct {
@@ -31,6 +43,8 @@ type Quotes struct {
 
 type quoteBook struct {
 	state   SourceState
+	metrics QuoteStreamMetrics
+	latency quoteLatency
 	quotes  map[string]Ticker
 	allowed map[string]bool
 	live    map[string]bool
@@ -82,33 +96,59 @@ func (quotes *Quotes) StreamStatus(kind Kind, status, reason string) {
 	quotes.mu.Lock()
 	defer quotes.mu.Unlock()
 	book := quotes.markets[kind]
+	if book.state.Stream == "online" && status != "online" {
+		book.metrics.Interruptions++
+	}
 	book.state.Stream, book.state.StreamError = status, reason
 	if status != "online" {
+		book.state.ConnectedAt = 0
+		book.state.QuoteAt = 0
 		clear(book.live)
 	}
 }
 
-func (quotes *Quotes) Apply(kind Kind, rows []Ticker, at time.Time, streaming bool) {
+func (quotes *Quotes) Apply(kind Kind, rows []Ticker, at time.Time, streaming bool) bool {
 	quotes.mu.Lock()
 	defer quotes.mu.Unlock()
 	book := quotes.markets[kind]
+	stamp := at.UnixMilli()
 	if streaming {
+		if book.state.Stream != "online" || book.state.ConnectedAt == 0 {
+			book.state.ConnectedAt = stamp
+		}
 		book.state.Stream, book.state.StreamError = "online", ""
-		book.state.StreamAt = at.UnixMilli()
+		book.state.StreamAt = stamp
 		book.state.Events += uint64(len(rows))
 	}
+	acceptedFresh := false
 	for _, quote := range rows {
 		if !book.allowed[quote.Symbol] {
+			if streaming {
+				book.metrics.Unlisted++
+			}
 			continue
 		}
 		previous, exists := book.quotes[quote.Symbol]
-		if exists && quote.ObservedAt <= previous.ObservedAt {
+		if quote.ObservedAt <= 0 || quote.ObservedAt > stamp || exists && quote.ObservedAt <= previous.ObservedAt {
+			if streaming {
+				book.metrics.Stale++
+			}
 			continue
 		}
-		quote.ReceivedAt = at.UnixMilli()
+		quote.ReceivedAt = stamp
 		book.quotes[quote.Symbol] = quote
 		book.live[quote.Symbol] = streaming
+		if streaming {
+			book.metrics.Applied++
+			book.state.QuoteAt = max(book.state.QuoteAt, quote.ObservedAt)
+			acceptedFresh = acceptedFresh || freshTimestamp(quote.ObservedAt, stamp, QuoteFreshness)
+		}
 	}
+	if streaming && len(rows) > 0 {
+		now := time.Now()
+		book.latency.record(now, max(0, now.Sub(at)))
+	}
+	return acceptedFresh
 }
 
 type Quote struct {
@@ -129,7 +169,7 @@ func (quotes *Quotes) Snapshot(kind Kind, instruments []Instrument, now time.Tim
 			continue
 		}
 		quality := "STALE"
-		if book.state.Stream == "online" && book.live[instrument.Symbol] && now.UnixMilli()-value.ReceivedAt < (20*time.Second).Milliseconds() && now.UnixMilli()-value.ObservedAt < (30*time.Second).Milliseconds() && instrument.Status == "TRADING" {
+		if book.state.Stream == "online" && book.live[instrument.Symbol] && freshTimestamp(value.ReceivedAt, now.UnixMilli(), 20*time.Second) && freshTimestamp(value.ObservedAt, now.UnixMilli(), QuoteFreshness) && instrument.Status == "TRADING" {
 			quality = "OK"
 		}
 		result = append(result, Quote{InstrumentID: instrument.ID, Kind: kind, Ticker: value, Quality: quality})

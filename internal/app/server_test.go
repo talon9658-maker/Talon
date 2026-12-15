@@ -80,6 +80,9 @@ func TestRejectsInvalidStartupConfiguration(t *testing.T) {
 	if _, err := ParseConfig([]string{"-data-dir", " "}); err == nil {
 		t.Error("accepted a blank data directory")
 	}
+	if _, err := ParseConfig([]string{"-restore-from", "restore", "-upgrade-from", "upgrade"}); err == nil {
+		t.Fatal("restore and upgrade should not be accepted simultaneously")
+	}
 	path := filepath.Join(t.TempDir(), "not-a-directory")
 	if err := os.WriteFile(path, []byte("file"), 0600); err != nil {
 		t.Fatal(err)
@@ -87,6 +90,37 @@ func TestRejectsInvalidStartupConfiguration(t *testing.T) {
 	if _, err := Start(Config{Listen: "127.0.0.1:0", DataDir: path}, testAssets, slog.Default()); err == nil || !strings.Contains(err.Error(), "-data-dir") {
 		t.Fatalf("expected actionable data directory error, got %v", err)
 	}
+}
+
+func TestContainerModeRequiresExplicitLoopbackHostAndFixedPort(t *testing.T) {
+	if _, err := ParseConfig([]string{"-listen=0.0.0.0:18760", "-container-host=127.0.0.1:18761"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range []struct{ listen, host string }{
+		{"0.0.0.0:18760", "192.168.0.1:18760"}, {"0.0.0.0:18760", "localhost:18760"},
+		{"0.0.0.0:18760", "127.0.0.2:18760"}, {"0.0.0.0:0", "127.0.0.1:18760"},
+		{"0.0.0.0:18760", "127.0.0.1:0"}, {"127.0.0.1:18760", "127.0.0.1:18760"},
+	} {
+		if _, err := ParseConfig([]string{"-listen=" + pair.listen, "-container-host=" + pair.host}); err == nil {
+			t.Errorf("accepted listen %q with advertised host %q", pair.listen, pair.host)
+		}
+	}
+}
+
+func TestUpgradeRefusesExistingNestedAndLockedDirectories(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "existing")
+	_, stop := startForTest(t, Config{Listen: "127.0.0.1:0", DataDir: source})
+	for _, test := range []struct{ destination, want string }{
+		{source, "尚不存在"},
+		{filepath.Join(source, "nested"), "不能位于"},
+		{filepath.Join(root, "new"), "其他 TALON 实例"},
+	} {
+		if _, err := UpgradeData(context.Background(), source, test.destination); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Fatalf("upgrading into %q: %v", test.destination, err)
+		}
+	}
+	stop()
 }
 
 func startForTest(t *testing.T, config Config) (*Server, func()) {

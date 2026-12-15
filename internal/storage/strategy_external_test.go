@@ -39,9 +39,15 @@ func TestExternalDeliveryRetryAndCrashDoNotRedirectJob(t *testing.T) {
 	if err := store.RecordStrategyEvaluation(ctx, rule, "1", stamp, stamp, 60000, strategy.Evidence{Truth: strategy.True}, nil); err != nil {
 		t.Fatal(err)
 	}
+	if queues, err := store.QueueStatus(ctx, now); err != nil || queues != (QueueStatus{StationPending: 1, ExternalPending: 2}) {
+		t.Fatalf("initial queue counts: %+v %v", queues, err)
+	}
 	job, err := store.ClaimExternal(ctx, stamp, first)
 	if err != nil || job.Profile != "original" || job.Attempts != 1 || job.Message.ID == "" {
 		t.Fatalf("claim %+v %v", job, err)
+	}
+	if queues, err := store.QueueStatus(ctx, now.Add(6*time.Minute)); err != nil || queues != (QueueStatus{StationPending: 1, ExternalPending: 1, ExternalSending: 1, TrackingDue: 1}) {
+		t.Fatalf("queue counts with a claimed job and due tracking: %+v %v", queues, err)
 	}
 	if err := store.FinishExternal(ctx, job, notify.Result{Status: "retry", Reason: "rate_limited", RetryAt: now.Add(time.Minute)}, now); err != nil {
 		t.Fatal(err)
@@ -60,5 +66,8 @@ func TestExternalDeliveryRetryAndCrashDoNotRedirectJob(t *testing.T) {
 	rows, err := store.ExternalStatuses(ctx, job.SignalID)
 	if err != nil || len(rows) != 2 || rows[0].Status != "uncertain" || rows[1].Status != "unconfigured" {
 		t.Fatalf("delivery history %+v %v", rows, err)
+	}
+	if queues, err := store.QueueStatus(ctx, now.Add(time.Hour)); err != nil || queues != (QueueStatus{TrackingDue: 2}) {
+		t.Fatalf("expired and terminal notifications should not count: %+v %v", queues, err)
 	}
 }

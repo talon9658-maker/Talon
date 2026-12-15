@@ -66,7 +66,7 @@ func recordNewsCoverage(ctx context.Context, tx *sql.Tx, source news.Source) err
 	if _, err := tx.ExecContext(ctx, `INSERT INTO news_coverage VALUES(?,?,?,?) ON CONFLICT DO NOTHING`, source.Key, start, source.CheckedAt, source.Status == "ready"); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM news_coverage WHERE source=? AND sampled_at<?`, source.Key, source.CheckedAt-int64(7*24*time.Hour/time.Millisecond))
+	_, err = tx.ExecContext(ctx, `DELETE FROM news_coverage WHERE source=? AND sampled_at<?`, source.Key, source.CheckedAt-33*newsHeatDay)
 	return err
 }
 
@@ -130,11 +130,7 @@ func saveArticle(ctx context.Context, tx *sql.Tx, source news.Source, article ne
 	if err != nil {
 		return err
 	}
-	assessment := news.Assess(source.Key, source.Category, article.Title, article.PublishedAt, source.CheckedAt)
-	if assessment.Credibility >= 90 && assessment.Importance != nil && *assessment.Importance >= 75 && source.CheckedAt-article.PublishedAt <= int64(time.Hour/time.Millisecond) {
-		_, err = tx.ExecContext(ctx, `INSERT INTO news_alert VALUES(?,?,?,?) ON CONFLICT DO NOTHING`, event, articleID, *assessment.Importance, source.CheckedAt)
-	}
-	return err
+	return registerNewsAlert(ctx, tx, event, articleID, source, article)
 }
 
 func (store *Store) SaveManualArticle(ctx context.Context, category string, article news.Article, now int64) error {
@@ -144,17 +140,32 @@ func (store *Store) SaveManualArticle(ctx context.Context, category string, arti
 }
 
 type NewsAlert struct {
-	EventID    string `json:"event_id"`
-	Title      string `json:"title"`
-	URL        string `json:"url"`
-	Importance int    `json:"importance"`
-	EmittedAt  int64  `json:"emitted_at"`
-	Category   string `json:"category"`
-	Source     string `json:"source"`
+	EventID      string `json:"event_id"`
+	Title        string `json:"title"`
+	URL          string `json:"url"`
+	Importance   int    `json:"importance"`
+	EmittedAt    int64  `json:"emitted_at"`
+	Category     string `json:"category"`
+	Source       string `json:"source"`
+	Rule         string `json:"rule"`
+	MonitorCount int    `json:"monitor_count"`
 }
 
 func (store *Store) NewsAlerts(ctx context.Context) ([]NewsAlert, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT n.event_id,a.title,a.url,n.importance,n.emitted_at,e.category,a.source FROM news_alert n JOIN news_article a ON a.id=n.article_id JOIN news_event e ON e.id=n.event_id ORDER BY n.emitted_at DESC,n.event_id DESC LIMIT 20`)
+	rows, err := store.db.QueryContext(ctx, newsAlertSelect+` ORDER BY n.emitted_at DESC,n.event_id DESC LIMIT 20`)
+	return scanNewsAlerts(rows, err)
+}
+
+func (store *Store) OfficialPolicyAlerts(ctx context.Context, from, to int64) ([]NewsAlert, error) {
+	rows, err := store.db.QueryContext(ctx, newsAlertSelect+` WHERE n.rule_key='S022' AND n.emitted_at>? AND n.emitted_at<=? ORDER BY n.emitted_at DESC,n.event_id DESC`, from, to)
+	return scanNewsAlerts(rows, err)
+}
+
+const newsAlertSelect = `SELECT n.event_id,a.title,a.url,n.importance,n.emitted_at,e.category,a.source,n.rule_key,
+	(SELECT count(*) FROM news_monitor_request m WHERE m.event_id=n.event_id)
+	FROM news_alert n JOIN news_article a ON a.id=n.article_id JOIN news_event e ON e.id=n.event_id`
+
+func scanNewsAlerts(rows *sql.Rows, err error) ([]NewsAlert, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +173,7 @@ func (store *Store) NewsAlerts(ctx context.Context) ([]NewsAlert, error) {
 	result := make([]NewsAlert, 0)
 	for rows.Next() {
 		var item NewsAlert
-		if err := rows.Scan(&item.EventID, &item.Title, &item.URL, &item.Importance, &item.EmittedAt, &item.Category, &item.Source); err != nil {
+		if err := rows.Scan(&item.EventID, &item.Title, &item.URL, &item.Importance, &item.EmittedAt, &item.Category, &item.Source, &item.Rule, &item.MonitorCount); err != nil {
 			return nil, err
 		}
 		result = append(result, item)
@@ -179,19 +190,38 @@ type NewsArticle struct {
 }
 
 type NewsEvent struct {
-	ID               string          `json:"id"`
-	Category         string          `json:"category"`
-	FirstAvailableAt int64           `json:"first_available_at"`
-	Articles         []NewsArticle   `json:"articles"`
-	Assessment       news.Assessment `json:"assessment"`
+	ID               string               `json:"id"`
+	Category         string               `json:"category"`
+	FirstAvailableAt int64                `json:"first_available_at"`
+	Articles         []NewsArticle        `json:"articles"`
+	Assessment       news.Assessment      `json:"assessment"`
+	RevisionID       string               `json:"revision_id"`
+	DirectionReview  *NewsDirectionReview `json:"direction_review"`
 }
 
 func (store *Store) NewsEvents(ctx context.Context, category string, asOf int64, limit int) ([]NewsEvent, error) {
 	rows, err := store.db.QueryContext(ctx, `WITH newest AS (
 		SELECT e.id,e.category,e.first_available_at,MAX(a.available_at) AS latest FROM news_event e JOIN news_article a ON a.event_id=e.id
 		WHERE a.available_at<=? AND (?='' OR e.category=?) GROUP BY e.id ORDER BY latest DESC,e.id DESC LIMIT ?
-	) SELECT e.id,e.category,e.first_available_at,a.source,a.title,a.url,a.published_at,a.available_at FROM newest e JOIN news_article a ON a.event_id=e.id
-	WHERE a.available_at<=? ORDER BY e.latest DESC,e.id DESC,a.available_at DESC,a.id DESC`, asOf, category, category, limit, asOf)
+	) SELECT e.id,e.category,e.first_available_at,a.source,a.title,a.url,a.published_at,a.available_at,a.id,`+newsReviewFields+` FROM newest e JOIN news_article a ON a.event_id=e.id`+newsReviewJoin+`
+	WHERE a.available_at<=? ORDER BY e.latest DESC,e.id DESC,a.available_at DESC,a.id DESC`, asOf, category, category, limit, asOf, asOf)
+	return scanNewsEvents(rows, err, asOf)
+}
+
+func (store *Store) NewsEvent(ctx context.Context, id, asOf int64) (NewsEvent, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT e.id,e.category,e.first_available_at,a.source,a.title,a.url,a.published_at,a.available_at,a.id,`+newsReviewFields+`
+		FROM news_event e JOIN news_article a ON a.event_id=e.id`+newsReviewJoin+`WHERE e.id=? AND a.available_at<=? ORDER BY a.available_at DESC,a.id DESC LIMIT 100`, asOf, id, asOf)
+	items, err := scanNewsEvents(rows, err, asOf)
+	if err != nil {
+		return NewsEvent{}, err
+	}
+	if len(items) != 1 {
+		return NewsEvent{}, ErrNotFound
+	}
+	return items[0], nil
+}
+
+func scanNewsEvents(rows *sql.Rows, err error, asOf int64) ([]NewsEvent, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -200,11 +230,13 @@ func (store *Store) NewsEvents(ctx context.Context, category string, asOf int64,
 	for rows.Next() {
 		var event NewsEvent
 		var article NewsArticle
-		if err := rows.Scan(&event.ID, &event.Category, &event.FirstAvailableAt, &article.Source, &article.Title, &article.URL, &article.PublishedAt, &article.AvailableAt); err != nil {
+		var review NewsDirectionReview
+		if err := rows.Scan(&event.ID, &event.Category, &event.FirstAvailableAt, &article.Source, &article.Title, &article.URL, &article.PublishedAt, &article.AvailableAt, &event.RevisionID, &review.ID, &review.Direction, &review.Note, &review.ReviewedAt); err != nil {
 			return nil, err
 		}
 		if len(events) == 0 || events[len(events)-1].ID != event.ID {
-			event.Assessment = news.Assess(article.Source, event.Category, article.Title, article.PublishedAt, asOf)
+			event.Assessment = news.AssessWithAssetMatch(article.Source, event.Category, article.Title, article.PublishedAt, asOf, len(news.ExplicitPairs(article.Title)) > 0)
+			event.DirectionReview = review.exists()
 			events = append(events, event)
 		}
 		last := &events[len(events)-1]

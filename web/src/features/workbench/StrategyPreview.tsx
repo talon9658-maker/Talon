@@ -1,15 +1,16 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { request } from '../../shared/api/market';
 import { StrategyNotifications } from './StrategyNotifications';
 import { SignalFeedback, StrategyReview } from './StrategyReview';
+import { parseBuilder, StrategyBuilder, type Signatures } from './StrategyBuilder';
 
-type Evidence = { truth: 'TRUE' | 'FALSE' | 'UNKNOWN'; node: string; observation?: { value: string; reason?: string }; children?: Evidence[] };
+type Evidence = { truth: 'TRUE' | 'FALSE' | 'UNKNOWN'; node: string; observation?: { value: string; reason?: string; reference?: string; news_event_ids?: string[] }; children?: Evidence[] };
 type Result = { data: { instrument_id: string; symbol: string; evidence: Evidence; final?: Evidence }[]; as_of: number };
 type Rule = { id: string; name: string; state: string; revision: number; version: number; sha256: string; tree: unknown; muted_until: number };
 type Version = { version: number; sha256: string; created_at: number; tree: unknown };
 type Template = { id: string; name: string; note?: string; tree: unknown };
-type Signal = { id: string; name: string; symbol: string; version: number; mode: string; cutoff_at: number; delivery: string; recovered_at: number | null; alert_id: string | null; acknowledged_at: number | null; evidence: Evidence };
-type Track = { horizon_ms: number; due_at: number; status: string; return_ratio: string; benchmark_return: string; excess_return: string; mfe: string; mae: string; covered_bars: number; expected_bars: number };
+type Signal = { id: string; name: string; symbol: string; version: number; mode: string; cutoff_at: number; delivery: string; recovered_at: number | null; recovered_cutoff_at: number | null; recovery_evidence: Evidence | null; alert_id: string | null; acknowledged_at: number | null; evidence: Evidence };
+type Track = { horizon_ms: number; due_at: number; status: string; return_ratio: string; benchmark_return: string; excess_return: string; mfe: string; mae: string; covered_bars: number; expected_bars: number; path_version: number; mfe_bar_open_at: number | null; mae_bar_open_at: number | null; reversal_at: number | null; reversal_direction: '' | 'above' | 'below' };
 type Delivery = { channel: string; status: string; reason: string; attempts: number };
 
 const template = JSON.stringify({
@@ -34,6 +35,8 @@ export default function StrategyPreview() {
   const [selected, setSelected] = useState<Rule>();
   const [versions, setVersions] = useState<Version[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
+  const [signatures, setSignatures] = useState<Signatures>();
+  const [showJSON, setShowJSON] = useState(false);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [trackBySignal, setTrackBySignal] = useState<Record<string, Track[]>>({});
   const [deliveryBySignal, setDeliveryBySignal] = useState<Record<string, Delivery[]>>({});
@@ -42,8 +45,8 @@ export default function StrategyPreview() {
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
-    void Promise.all([request<{ data: Rule[] }>('/strategies', { signal }), request<{ data: Template[] }>('/strategy-templates', { signal })]).then(
-      ([items, builtin]) => { setRules(items.data); setTemplates(builtin.data); },
+    void Promise.all([request<{ data: Rule[] }>('/strategies', { signal }), request<{ data: Template[] }>('/strategy-templates', { signal }), request<{ data: Signatures }>('/strategy-indicators', {signal})]).then(
+      ([items, builtin, indicators]) => { if(!controller.signal.aborted){setRules(items.data);setTemplates(builtin.data);setSignatures(indicators.data);} },
       () => { if (!controller.signal.aborted) setPageError('无法读取规则或模板'); },
     );
     return () => controller.abort();
@@ -83,6 +86,22 @@ export default function StrategyPreview() {
       setRules((current) => current.some((rule) => rule.id === saved.id) ? current.map((rule) => rule.id === saved.id ? saved : rule) : [...current, saved]);
       await select(saved);
     } catch (failure) { setError(failure instanceof SyntaxError ? 'JSON 格式无效' : failure instanceof Error ? failure.message : '策略保存失败'); }
+    finally { setBusy(false); }
+  }
+
+  async function importStrategy(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    if (file.size > 65536) { setError('策略文件不能超过 64 KiB'); return; }
+    setBusy(true); setError('');
+    try {
+      const saved = await request<Rule>('/strategies/import', {
+        method: 'POST', body: await file.text(), headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000),
+      });
+      setRules((current) => [...current, saved]);
+      await select(saved);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : '策略导入失败'); }
     finally { setBusy(false); }
   }
 
@@ -129,6 +148,7 @@ export default function StrategyPreview() {
     } catch (failure) { setError(failure instanceof SyntaxError ? 'JSON 格式无效' : failure instanceof Error ? failure.message : '预览失败'); }
     finally { setBusy(false); }
   }
+  const tree = parseBuilder(text);
   return <section className="panel" aria-labelledby="strategy-heading">
     <header className="panel-heading"><h2 id="strategy-heading">策略与告警</h2><button className="local-action" type="button" onClick={() => beginDraft()} disabled={busy}>新建策略</button></header>
     <div className="strategy-preview">
@@ -137,9 +157,17 @@ export default function StrategyPreview() {
         <label>已保存策略 <select aria-label="已保存策略" value={selected?.id ?? ''} disabled={busy} onChange={(event) => { const rule = rules.find((item) => item.id === event.target.value); if (rule) void select(rule); else beginDraft(); }}><option value="">新草稿</option>{rules.map((rule) => <option key={rule.id} value={rule.id}>{rule.name} · {states[rule.state]}</option>)}</select></label>
         <label>模板 <select aria-label="策略模板" value="" disabled={busy} onChange={(event) => { const builtin = templates.find((item) => item.id === event.target.value); if (builtin) beginDraft(builtin); }}><option value="">选择模板</option>{templates.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.name}</option>)}</select></label>
       </div>
+      <div className="detail-toolbar">
+        <label>导入为新草稿 <input aria-label="导入为新草稿" type="file" accept=".json,application/json" disabled={busy} onChange={(event) => void importStrategy(event)} /></label>
+        {selected && <a href={`/api/v1/strategies/${selected.id}/export`} download>导出已保存策略</a>}
+      </div>
+      <p className="detail-note">策略文件只包含名称、条件和范围，不包含启用状态、历史信号或通知配置。导入不会覆盖已有规则。</p>
       <form onSubmit={(event) => void run(event)}>
         <label>策略名称<input value={name} onChange={(event) => setName(event.target.value)} maxLength={60} /></label>
-        <label>条件树 JSON<textarea value={text} onChange={(event) => setText(event.target.value)} spellCheck={false} rows={17} /></label>
+        <button className="local-action" type="button" onClick={() => setShowJSON(!showJSON)}>{showJSON ? '表单编辑' : '编辑 JSON'}</button>
+        {!showJSON && tree && signatures && <StrategyBuilder tree={tree} signatures={signatures} disabled={busy} onChange={(next) => setText(JSON.stringify(next, null, 2))} />}
+        {!showJSON && !tree && <p className="detail-note">当前内容无法显示为表单。请检查 JSON 格式或重新选择模板。</p>}
+        {showJSON && <label>条件树 JSON<textarea value={text} onChange={(event) => setText(event.target.value)} spellCheck={false} rows={17} /></label>}
         <button className="local-action" disabled={busy}>{busy ? '求值中…' : '运行预览'}</button>
         <button className="local-action" type="button" disabled={busy || !name.trim()} onClick={() => void change('save')}>{selected ? '保存新版本' : '保存草稿'}</button>
         {selected && <><button className="local-action" type="button" disabled={busy} onClick={() => void change('observation')}>观察</button><button className="local-action" type="button" disabled={busy} onClick={() => void change('enabled')}>启用站内告警</button><button className="local-action" type="button" disabled={busy} onClick={() => void change('paused')}>暂停</button></>}
@@ -155,7 +183,8 @@ export default function StrategyPreview() {
       <StrategyNotifications />
       {!signals.length && <p className="detail-note">暂无信号</p>}
       {signals.map((item) => <details className="strategy-evidence" key={item.id}><summary>{item.name} · {item.symbol} · v{item.version} · {delivery[item.delivery]} · {clock.format(item.cutoff_at)}</summary>
-        {item.recovered_at && <p>已恢复于 {clock.format(item.recovered_at)}</p>}
+        {item.recovered_at && <p>规则首次确认失效 · {item.recovered_cutoff_at ? `收盘 ${clock.format(item.recovered_cutoff_at)} · ` : '旧记录无收盘窗口 · '}判定 {clock.format(item.recovered_at)}</p>}
+        {item.recovery_evidence && <details className="strategy-evidence"><summary>查看首次失效证据</summary><EvidenceNode evidence={item.recovery_evidence} /></details>}
         <EvidenceNode evidence={item.evidence} />
         {item.alert_id && <button className="local-action" disabled={!!item.acknowledged_at} onClick={() => void acknowledge(item)}>{item.acknowledged_at ? '已确认' : '确认提醒'}</button>}
         <button className="local-action" onClick={() => void tracks(item.id)}>查看追踪窗口</button>
@@ -166,6 +195,7 @@ export default function StrategyPreview() {
         {trackBySignal[item.id] && <ul>{trackBySignal[item.id].map((track) => <li key={track.horizon_ms}>
           {track.horizon_ms / 60000} 分钟 · {clock.format(track.due_at)} · {{pending:'待到期',missing:'价格缺失',partial:'极值覆盖不足',covered:'已评估'}[track.status] ?? track.status} · {track.covered_bars}/{track.expected_bars} 根
           {track.return_ratio && ` · 收益 ${(Number(track.return_ratio) * 100).toFixed(2)}%`}{track.excess_return && ` · 相对 BTC ${(Number(track.excess_return) * 100).toFixed(2)}%`}{track.mfe && ` · MFE ${(Number(track.mfe) * 100).toFixed(2)}% · MAE ${(Number(track.mae) * 100).toFixed(2)}%`}
+          {track.status === 'covered' && <TrackPath track={track} />}
         </li>)}</ul>}
         <SignalFeedback id={item.id} />
       </details>)}
@@ -174,8 +204,16 @@ export default function StrategyPreview() {
   </section>;
 }
 
+function TrackPath({ track }: { track: Track }) {
+  if (!track.path_version) return <p className="detail-note">旧结果未记录极值及反转时点</p>;
+  const bar = (time: number | null) => time === null ? '锚点' : `${clock.format(time)} 分钟桶`;
+  return <p className="detail-note">MFE 首次：{bar(track.mfe_bar_open_at)} · MAE 首次：{bar(track.mae_bar_open_at)} · {track.reversal_at ? `首次收盘穿越锚点：${clock.format(track.reversal_at)}（${track.reversal_direction === 'below' ? '由上转下' : '由下转上'}）` : '未观察到收盘穿越锚点'}</p>;
+}
+
 function EvidenceNode({ evidence }: { evidence: Evidence }) {
   return <ul><li><strong>{evidence.node}</strong> · {labels[evidence.truth]}{evidence.observation ? ` · ${evidence.observation.reason || evidence.observation.value}` : ''}
+    {evidence.observation?.reference && <span> · {evidence.observation.reference}</span>}
+    {evidence.observation?.news_event_ids?.length ? <span> · 重大负面情报编号：{evidence.observation.news_event_ids.join('、')}</span> : null}
     {evidence.children?.map((child, index) => <EvidenceNode key={`${child.node}-${index}`} evidence={child} />)}
   </li></ul>;
 }

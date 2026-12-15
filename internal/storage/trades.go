@@ -4,12 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"talon/internal/market"
 	"time"
 )
 
 func (store *Store) SaveTradeMinute(ctx context.Context, id int64, row market.TradeMinute) error {
+	return store.SaveTradeProgress(ctx, id, row, nil)
+}
+
+func (store *Store) SaveTradeProgress(ctx context.Context, id int64, row market.TradeMinute, hour *market.TradeAmountHour) error {
 	payload, err := json.Marshal(row)
 	if err != nil {
 		return err
@@ -18,6 +23,22 @@ func (store *Store) SaveTradeMinute(ctx context.Context, id int64, row market.Tr
 		_, err := tx.ExecContext(ctx, `INSERT INTO trade_minute VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, id, row.OpenAt, row.AvailableAt, row.Status, string(payload))
 		if err != nil {
 			return err
+		}
+		if hour != nil {
+			if err := hour.Validate(); err != nil {
+				return err
+			}
+			const step = int64(time.Hour / time.Millisecond)
+			if row.OpenAt != hour.OpenAt+step-60000 || row.Status != "OK" || row.AvailableAt < hour.OpenAt+step {
+				return errors.New("trade amount checkpoint missing closing minute")
+			}
+			histogram, err := json.Marshal(hour)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO trade_amount_hour VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, id, hour.OpenAt, row.AvailableAt, market.TradeAmountHistogramVersion, string(histogram)); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM trade_minute WHERE instrument_id=? AND open_at<?`, id, row.OpenAt-int64(3*24*time.Hour/time.Millisecond))
 		return err

@@ -10,14 +10,17 @@ import (
 	"talon/internal/storage"
 )
 
-const version = "0.1.0-dev"
+var version = "0.1.0-dev"
 
 func newHandler(address string, assets fs.FS, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, marketEnabled bool, channels []notify.Channel) http.Handler {
 	mux := http.NewServeMux()
+	var feed feedCounters
 	registerCatalog(mux, store)
-	registerQuotes(mux, store, quotes)
+	registerQuotes(mux, store, quotes, &feed)
 	registerBars(mux, store, marketEnabled)
 	registerDerivatives(mux, store)
+	registerMarketBreadth(mux, store, quotes)
+	registerQuoteQuality(mux, store)
 	registerNews(mux, store)
 	registerCalendar(mux, store)
 	registerTrades(mux, store)
@@ -25,13 +28,15 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 	registerRadar(mux, store, depth)
 	registerStrategy(mux, store)
 	registerNotifications(mux, store, channels)
-	registerSystem(mux, store)
+	registerSystem(mux, store, quotes, &feed)
 	mux.HandleFunc("GET /api/v1/health", func(writer http.ResponseWriter, request *http.Request) {
 		sources := quotes.Sources()
+		now := time.Now().UnixMilli()
+		spot, perp := market.FreshQuote(sources[market.Spot], now), market.FreshQuote(sources[market.Perpetual], now)
 		marketStatus := "not_connected"
-		if sources[market.Spot].Stream == "online" && sources[market.Perpetual].Stream == "online" {
+		if spot && perp {
 			marketStatus = "online"
-		} else if sources[market.Spot].Stream == "online" || sources[market.Perpetual].Stream == "online" {
+		} else if spot || perp {
 			marketStatus = "partial"
 		}
 		status := struct {
@@ -41,7 +46,7 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 			AsOf    int64                              `json:"as_of"`
 			Market  string                             `json:"market"`
 			Sources map[market.Kind]market.SourceState `json:"sources"`
-		}{version, true, true, time.Now().UnixMilli(), marketStatus, sources}
+		}{version, true, true, now, marketStatus, sources}
 		writeJSON(writer, http.StatusOK, status)
 	})
 	mux.Handle("GET /assets/", http.FileServerFS(assets))

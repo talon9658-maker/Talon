@@ -1,0 +1,97 @@
+package ingest
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"talon/internal/exchange/binance"
+	"talon/internal/market"
+	"talon/internal/storage"
+	"time"
+)
+
+type strategyBarLookback struct {
+	interval string
+	count    int64
+}
+
+var backgroundStrategyBars = []strategyBarLookback{{"1d", 31}, {"4h", 181}, {"1h", 25}, {"5m", 22}}
+
+func runStrategyBars(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, logger *slog.Logger) {
+	for wait(ctx, time.Minute) {
+		allowed, err := store.OptionalHistoryAllowed(ctx)
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("读取历史补采空间状态失败", "error", err)
+		}
+		if !allowed {
+			if !wait(ctx, 14*time.Minute) {
+				return
+			}
+			continue
+		}
+		targets, err := barTargets(ctx, store, kind, time.Now().UnixMilli())
+		if err == nil {
+			err = seedStrategyBars(ctx, kind, client, store, targets, time.Now())
+		}
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("策略基线 K 线补采失败", "kind", kind, "error", err)
+		}
+		if !wait(ctx, retryDelay(err, 14*time.Minute)) {
+			return
+		}
+	}
+}
+
+func seedStrategyBars(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, targets []storage.BarTarget, now time.Time) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	radarTargets, err := store.MonitorTargetsAtLevel(ctx, kind, watchedBarLimit, 3)
+	if err != nil {
+		return err
+	}
+	radarIDs := make(map[int64]bool, len(radarTargets))
+	for _, target := range radarTargets {
+		radarIDs[target.ID] = true
+	}
+	var failures error
+	for _, target := range targets {
+		for _, lookback := range backgroundStrategyBars {
+			step := market.Interval(lookback.interval).Milliseconds()
+			end := now.UnixMilli() / step * step
+			count := lookback.count
+			if lookback.interval == "1h" && radarIDs[target.ID] {
+				count = market.RadarHistoryHours + 2
+			}
+			start := end - count*step
+			rows, err := store.BarsAsOf(ctx, target.ID, step, start, end, now.UnixMilli())
+			if err != nil {
+				failures = errors.Join(failures, err)
+				continue
+			}
+			gaps := market.MissingBars(rows, start, end, step, now.UnixMilli())
+			if len(gaps) == 0 {
+				continue
+			}
+			left, right := gaps[0].From, gaps[len(gaps)-1].To
+			for from := left; from < right; from += 500 * step {
+				to := min(right, from+500*step)
+				bars, err := client.Bars(ctx, target.Symbol, lookback.interval, from, to, int((to-from)/step))
+				if err == nil {
+					err = store.SaveBars(ctx, target.ID, step, bars)
+				}
+				if err != nil {
+					var failure *binance.HTTPError
+					if errors.As(err, &failure) && (failure.Status == 418 || failure.Status == 429 || failure.Status == 403 || failure.Status == 451) {
+						return err
+					}
+					failures = errors.Join(failures, err)
+				}
+				if !wait(ctx, 200*time.Millisecond) {
+					return ctx.Err()
+				}
+			}
+		}
+	}
+	return failures
+}

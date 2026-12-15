@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -25,6 +26,7 @@ type quoteFeed struct {
 	Data         []market.Quote     `json:"data"`
 	Removed      []string           `json:"removed,omitempty"`
 	Source       market.SourceState `json:"source"`
+	QuoteFresh   bool               `json:"quote_fresh"`
 }
 
 type feedCommand struct {
@@ -34,8 +36,29 @@ type feedCommand struct {
 	Kind         market.Kind `json:"kind"`
 }
 
-func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quotes) {
-	available := make(chan struct{}, 8)
+const feedConnectionLimit = 8
+
+type feedCounters struct {
+	connections atomic.Int64
+	subscribed  atomic.Int64
+	rejected    atomic.Uint64
+}
+
+type feedMetrics struct {
+	Connections int64  `json:"connections"`
+	Subscribed  int64  `json:"subscribed"`
+	Limit       int    `json:"limit"`
+	Rejected    uint64 `json:"rejected_at_capacity"`
+}
+
+func (feed *feedCounters) snapshot() feedMetrics {
+	subscribed := feed.subscribed.Load()
+	connections := feed.connections.Load()
+	return feedMetrics{Connections: connections, Subscribed: min(subscribed, connections), Limit: feedConnectionLimit, Rejected: feed.rejected.Load()}
+}
+
+func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quotes, counters *feedCounters) {
+	available := make(chan struct{}, feedConnectionLimit)
 	mux.HandleFunc("GET /api/v1/quotes", func(writer http.ResponseWriter, request *http.Request) {
 		kind := market.Kind(request.URL.Query().Get("kind"))
 		if !validKind(kind) {
@@ -70,6 +93,7 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 		case available <- struct{}{}:
 			defer func() { <-available }()
 		default:
+			counters.rejected.Add(1)
 			apiError(writer, 429, "too_many_connections", "实时连接数已达上限")
 			return
 		}
@@ -77,6 +101,8 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 		if err != nil {
 			return
 		}
+		counters.connections.Add(1)
+		defer counters.connections.Add(-1)
 		defer conn.CloseNow()
 		conn.SetReadLimit(4096)
 		ctx, cancel := context.WithCancel(request.Context())
@@ -102,14 +128,23 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 		if writeFeed(ctx, conn, map[string]any{"op": "hello", "schema": 1, "epoch": epoch, "interval_ms": 1000}) != nil {
 			return
 		}
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
+		var ticker *time.Ticker
+		var ticks <-chan time.Time
+		stopPublishing := func() {
+			if ticker != nil {
+				ticker.Stop()
+				ticker, ticks = nil, nil
+				counters.subscribed.Add(-1)
+			}
+		}
+		defer stopPublishing()
 		var active feedCommand
 		var sequence uint64
 		var instruments []market.Instrument
 		var directoryAt int64 = -1
 		previous := map[string]market.Quote{}
 		var previousSource market.SourceState
+		var previousFresh bool
 		publish := func(snapshot bool) error {
 			source := quotes.Sources()[active.Kind]
 			if snapshot || directoryAt != source.CatalogAt {
@@ -139,18 +174,19 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 					removed = append(removed, id)
 				}
 			}
-			if !snapshot && len(changed) == 0 && len(removed) == 0 && source == previousSource {
+			fresh := market.FreshQuote(source, now.UnixMilli())
+			if !snapshot && len(changed) == 0 && len(removed) == 0 && source == previousSource && fresh == previousFresh {
 				return nil
 			}
 			op := "delta"
 			if snapshot {
 				op = "snapshot"
 			}
-			if err := writeFeed(ctx, conn, quoteFeed{op, active.Subscription, epoch, sequence, sequence + 1, now.UnixMilli(), changed, removed, source}); err != nil {
+			if err := writeFeed(ctx, conn, quoteFeed{op, active.Subscription, epoch, sequence, sequence + 1, now.UnixMilli(), changed, removed, source, fresh}); err != nil {
 				return err
 			}
 			sequence++
-			previous, previousSource = next, source
+			previous, previousSource, previousFresh = next, source, fresh
 			return nil
 		}
 		for {
@@ -165,7 +201,13 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 					if publish(true) != nil {
 						return
 					}
+					if ticker == nil {
+						ticker = time.NewTicker(time.Second)
+						ticks = ticker.C
+						counters.subscribed.Add(1)
+					}
 				case command.Op == "unsubscribe" && command.Subscription == active.Subscription:
+					stopPublishing()
 					active = feedCommand{}
 					instruments = nil
 					clear(previous)
@@ -178,7 +220,7 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 						return
 					}
 				}
-			case <-ticker.C:
+			case <-ticks:
 				if active.Subscription != "" && publish(false) != nil {
 					return
 				}

@@ -1,0 +1,80 @@
+# Windows Docker Desktop · Docker Compose 部署
+
+在 Docker Desktop 中启用 **Linux containers**（通常使用 WSL 2 后端）。PowerShell 中执行 `docker info --format '{{.OSType}}'`，应返回 `linux`。运行发布包不需要 Windows 宿主安装 Go、Node.js、Python 或数据库服务；只有从源码构建时才需要下载构建依赖。
+
+## 从交付包启动
+
+核对 ZIP 的 SHA-256，解压并进入包含 `compose.yaml` 的目录，然后执行：
+
+```powershell
+docker load -i .\talon-image.tar
+Copy-Item .env.example .env
+docker compose up -d --no-build --wait
+docker compose ps
+```
+
+打开 [TALON 工作台](http://127.0.0.1:18760/)，使用 `127.0.0.1`，不要改成 `localhost`：应用按端口配置验证 HTTP Host 和 Origin。容器内绑定 `0.0.0.0:18760` 供 Compose 转发，但 Windows 宿主只发布 `127.0.0.1`；不要改成 `0.0.0.0`，不要转发给局域网或互联网。该实例用于单用户本机，不包含登录认证。
+
+## 从源码构建
+
+在仓库根目录复制 `.env.example`，然后运行：
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d --build --wait
+```
+
+如果 Docker Hub 无法拉取构建镜像，可直接使用交付包，或在已有 Go、Node.js 和依赖缓存的 Windows 环境中交叉构建。示例：
+
+```powershell
+.\scripts\build-docker-local.ps1 -SkipInstall -GoExe 'C:\path\to\go.exe'
+docker compose up -d --no-build --wait
+```
+
+本地脚本用 Git for Windows 的公共 CA 或 `-CABundle` 指定的可信 PEM。不要传入私钥或个人证书。只有 `web/node_modules` 已安装时才用 `-SkipInstall`；Go 模块没有缓存时仍需能够访问已有 Go 模块源。
+
+## 配置和排查
+
+| `.env` 项 | 用途 |
+|---|---|
+| `TALON_PORT=18760` | 宿主端口；若端口占用，改为 18761 或其他空闲端口，用新的 `127.0.0.1` 地址访问 |
+| `TALON_OFFLINE=false` | 改为 `true` 暂停外部市场和新闻请求以及外部通知；本地缓存仍可使用 |
+| `TALON_GO_MEMORY_LIMIT=512MiB` | Go 运行时软目标，不是容器硬内存限额 |
+| `TALON_DATA_DIR_NAME=workspace` | 命名卷中的工作目录，使用简单目录名；恢复或升级后可切换到新目录 |
+| `TALON_VERSION` | 本地镜像标签。必须与 `docker load` 输出或源码构建选择的版本一致 |
+| `TALON_FEISHU_WEBHOOK`、`TALON_ALERT_WEBHOOK` | 可选授权通知地址，默认空。仅在获得接收方授权后配置，勿提交 `.env`；有 Docker 管理权限的用户可以读取运行环境 |
+
+```powershell
+docker compose logs --tail=100 talon
+Invoke-RestMethod http://127.0.0.1:18760/api/v1/health
+docker compose stop
+```
+
+健康表示服务与存储就绪，不表示 Binance 或新闻源已连接。若行情空白，检查市场状态、Docker Desktop 网络、`TALON_OFFLINE`，不要用缓存或测试行情冒充实时报价。系统页在 Linux 容器报告当前 RSS 和 TALON 进程 CPU，不报告 Windows 私有提交；Docker 镜像与 Docker 日志不计入应用 20 GiB 数据目录预算。容器日志由 Docker 轮换。
+
+系统页的「行情源质量事件」分别记录现货/永续目录和实时流的中断、限流、访问受限与迟滞；重试不重复报，连接打开不算恢复。打开独立明细不会触发外部请求或补采。当前发布包和验证记录见 [Compose 候选交付](../08_研发实施/10_Docker_Compose候选交付.md)。
+
+## 数据目录、备份与升级
+
+SQLite、Parquet 与本地备份保存在 Docker 命名卷中，默认容器路径 `/data/workspace`。普通 `docker compose down` 保留命名卷，重建容器后数据仍在。**不要使用 `docker compose down -v` 或清理该卷**，除非确认已有可恢复的异地备份且确实要删除数据。不要把 SQLite 活动目录直接放到 Windows/同步盘的 bind mount。保持 Compose 项目名不变，否则新项目会创建另一份卷。
+
+先在「系统」创建一致性备份。要包含 Parquet，请选完整备份；将实际备份目录名替换示例中的占位符，再用 `docker compose cp` 导出到 Windows，便于独立保存：
+
+```powershell
+docker compose cp talon:/data/workspace/backups/<备份目录名> .\backup-export
+```
+
+容器恢复到新目录，先停止主实例：
+
+```powershell
+docker compose stop talon
+docker compose run --rm --no-deps talon -offline -restore-from=/data/workspace/backups/<备份目录名> -data-dir=/data/recovered
+```
+
+编辑 `.env` 设置 `TALON_DATA_DIR_NAME=recovered`，先离线启动并核验自选、策略及历史。迁移旧 schema 时，载入新镜像并设置 `TALON_VERSION`，保持旧容器停止，再运行：
+
+```powershell
+docker compose run --rm --no-deps talon -upgrade-from=/data/workspace -data-dir=/data/next
+```
+
+记下升级前完整恢复点，切换 `TALON_DATA_DIR_NAME=next` 后再启动新版。若需回退，关闭新版，切回旧镜像，用旧版 `-restore-from` 将该恢复点还原至第三个新目录；不要让旧镜像直接打开新版数据库。备份有校验和但不是发布签名，重要数据应保留独立于 Docker 卷的副本。

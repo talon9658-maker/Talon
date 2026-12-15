@@ -39,7 +39,7 @@ func registerBars(mux *http.ServeMux, store *storage.Store, marketEnabled bool) 
 			}
 			return
 		}
-		bars, err := store.Bars(ctx, id, step, from, to)
+		var bars []market.Bar
 		asOf := time.Now().UnixMilli()
 		asOfText := params.Get("as_of")
 		if asOfText != "" {
@@ -50,6 +50,8 @@ func registerBars(mux *http.ServeMux, store *storage.Store, marketEnabled bool) 
 			}
 			asOf = parsed
 			bars, err = store.BarsAsOf(ctx, id, step, from, to, asOf)
+		} else {
+			bars, err = store.Bars(ctx, id, step, from, to)
 		}
 		if err != nil {
 			apiError(writer, 500, "bar_read_failed", "读取历史行情失败")
@@ -58,6 +60,11 @@ func registerBars(mux *http.ServeMux, store *storage.Store, marketEnabled bool) 
 		if request.Method == http.MethodPost {
 			if !marketEnabled {
 				apiError(writer, 503, "market_paused", "外部采集已暂停")
+				return
+			}
+			allowed, err := store.OptionalHistoryAllowed(ctx)
+			if err != nil || !allowed {
+				apiError(writer, 507, "history_paused", "存储空间接近预算，已暂停历史补采")
 				return
 			}
 			select {

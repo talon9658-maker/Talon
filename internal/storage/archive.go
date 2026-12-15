@@ -86,33 +86,46 @@ func (store *Store) archiveBars(ctx context.Context, before time.Time, checkSpac
 	if err := archive.MkdirAll("market-bars", 0700); err != nil {
 		return 0, err
 	}
-	name := filepath.Join("market-bars", fmt.Sprintf("%s-%d-%s.parquet", time.UnixMilli(start).UTC().Format("2006-01-02"), step, rand.Text()))
-	file, err := archive.OpenFile(name+".pending", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	p, err := stageArchive(ctx, archive, rows, step)
 	if err != nil {
 		return 0, err
+	}
+	if err := store.publishArchive(ctx, step, p, rows); err != nil {
+		return 0, errors.Join(err, store.discardUnpublished(archive, p.name))
+	}
+	return len(rows), nil
+}
+
+func stageArchive(ctx context.Context, archive *os.Root, rows []archiveRow, step int64) (partition, error) {
+	name := filepath.Join("market-bars", fmt.Sprintf("%s-%d-%s.parquet", time.UnixMilli(rows[0].OpenAt).UTC().Format("2006-01-02"), step, rand.Text()))
+	file, err := archive.OpenFile(name+".pending", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return partition{}, err
 	}
 	defer archive.Remove(name + ".pending")
 	p, err := writeArchive(file, rows, step)
 	if err != nil {
-		return 0, err
+		return partition{}, err
 	}
 	p.name = name
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return partition{}, err
 	}
 	if err := archive.Rename(name+".pending", name); err != nil {
-		return 0, err
+		return partition{}, err
 	}
-	if err := store.publishArchive(ctx, step, p, rows); err != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		var referenced bool
-		if queryErr := store.db.QueryRowContext(cleanupCtx, `SELECT EXISTS(SELECT 1 FROM bar_partition WHERE path=?)`, filepath.ToSlash(name)).Scan(&referenced); queryErr == nil && !referenced {
-			err = errors.Join(err, archive.Remove(name))
-		}
-		return 0, err
+	return p, nil
+}
+
+func (store *Store) discardUnpublished(root *os.Root, name string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var referenced bool
+	err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bar_partition WHERE path=?)`, filepath.ToSlash(name)).Scan(&referenced)
+	if err != nil || referenced {
+		return err
 	}
-	return len(rows), nil
+	return root.Remove(name)
 }
 
 func (store *Store) archiveInput(ctx context.Context, step, start, end int64) ([]archiveRow, error) {
@@ -226,25 +239,10 @@ func readArchiveFile(file *os.File, p partition) ([]archiveRow, error) {
 
 func (store *Store) publishArchive(ctx context.Context, step int64, p partition, rows []archiveRow) error {
 	return transact(ctx, store.db, func(tx *sql.Tx) error {
-		left, right := rows[0].OpenAt, rows[0].OpenAt
-		for _, row := range rows {
-			left = min(left, row.OpenAt)
-			right = max(right, row.OpenAt)
-		}
-		var id int64
-		err := tx.QueryRowContext(ctx, `INSERT INTO bar_partition(interval_ms,from_at,to_at,path,sha256,rows,bytes,schema_version,published_at)
-			VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, step, left, right+step, filepath.ToSlash(p.name), p.digest, p.count, p.size, p.version, time.Now().UnixMilli()).Scan(&id)
-		if err != nil {
+		if err := insertPartition(ctx, tx, step, p, rows); err != nil {
 			return err
 		}
-		seen := map[int64]bool{}
 		for _, row := range rows {
-			if !seen[row.InstrumentID] {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO bar_partition_instrument VALUES(?,?)`, id, row.InstrumentID); err != nil {
-					return err
-				}
-				seen[row.InstrumentID] = true
-			}
 			if _, err := tx.ExecContext(ctx, `DELETE FROM bar_revision WHERE instrument_id=? AND interval_ms=? AND open_at=? AND available_at=?`, row.InstrumentID, step, row.OpenAt, row.AvailableAt); err != nil {
 				return err
 			}
@@ -256,15 +254,46 @@ func (store *Store) publishArchive(ctx context.Context, step int64, p partition,
 	})
 }
 
+func insertPartition(ctx context.Context, tx *sql.Tx, step int64, p partition, rows []archiveRow) error {
+	left, right := rows[0].OpenAt, rows[0].OpenAt
+	for _, row := range rows {
+		left = min(left, row.OpenAt)
+		right = max(right, row.OpenAt)
+	}
+	var id int64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO bar_partition(interval_ms,from_at,to_at,path,sha256,rows,bytes,schema_version,published_at)
+		VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, step, left, right+step, filepath.ToSlash(p.name), p.digest, p.count, p.size, p.version, time.Now().UnixMilli()).Scan(&id); err != nil {
+		return err
+	}
+	seen := make(map[int64]bool)
+	for _, row := range rows {
+		if !seen[row.InstrumentID] {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO bar_partition_instrument VALUES(?,?)`, id, row.InstrumentID); err != nil {
+				return err
+			}
+			seen[row.InstrumentID] = true
+		}
+	}
+	return nil
+}
+
 func (store *Store) archiveSpace(ctx context.Context) error {
+	return store.archiveScratchSpace(ctx, archiveFileLimit)
+}
+
+func (store *Store) archiveScratchSpace(ctx context.Context, scratch int64) error {
 	usage, err := store.StorageUse(ctx)
 	if err != nil {
 		return err
 	}
-	if usage.Protected || usage.Available < archiveDiskReserve+archiveFileLimit || usage.Total > archiveFootprint*95/100-archiveFileLimit {
+	if !archiveScratchAllowed(usage, scratch) {
 		return ErrArchiveSpace
 	}
 	return nil
+}
+
+func archiveScratchAllowed(usage DiskUsage, scratch int64) bool {
+	return !usage.Protected && usage.Available >= uint64(usage.Reserve+scratch) && usage.Total <= usage.Budget*95/100-scratch
 }
 
 func (store *Store) archivedBars(ctx context.Context, id, step, from, to, asOf int64) ([]market.Bar, error) {

@@ -13,13 +13,16 @@ import (
 )
 
 type radarRow struct {
-	Symbol       string                   `json:"symbol"`
-	InstrumentID string                   `json:"instrument_id"`
-	FundingFlow  string                   `json:"funding_flow,omitempty"`
-	OIChange     *float64                 `json:"oi_change,omitempty"`
-	Opportunity  market.RadarScore        `json:"opportunity"`
-	Risk         market.RadarScore        `json:"risk"`
-	Behavior     *market.BehaviorEvidence `json:"behavior,omitempty"`
+	Symbol          string                   `json:"symbol"`
+	InstrumentID    string                   `json:"instrument_id"`
+	FundingFlow     string                   `json:"funding_flow,omitempty"`
+	OIChange        *float64                 `json:"oi_change,omitempty"`
+	Opportunity     market.RadarScore        `json:"opportunity"`
+	Risk            market.RadarScore        `json:"risk"`
+	Intensity       market.RadarIntensity    `json:"intensity"`
+	IntensityMarket market.Kind              `json:"intensity_market,omitempty"`
+	NewsImpactState string                   `json:"news_impact_state"`
+	Behavior        *market.BehaviorEvidence `json:"behavior,omitempty"`
 }
 
 type radarView struct {
@@ -30,6 +33,7 @@ type radarView struct {
 	OICoverage          int        `json:"oi_coverage"`
 	OpportunityCoverage int        `json:"opportunity_coverage"`
 	RiskCoverage        int        `json:"risk_coverage"`
+	IntensityCoverage   int        `json:"intensity_coverage"`
 }
 
 func registerRadar(mux *http.ServeMux, store *storage.Store, depth *market.DepthCache) {
@@ -69,6 +73,15 @@ func computeRadar(ctx context.Context, store *storage.Store, depth *market.Depth
 		bySymbol[target.Symbol] = target.ID
 	}
 	result.Monitored = len(bySymbol)
+	if result.Monitored == 0 {
+		return result, nil
+	}
+	newsWindow, err := store.DirectionalNews(ctx, result.AsOf)
+	if err != nil {
+		return result, err
+	}
+	hourEnd := now.Truncate(time.Hour).UnixMilli()
+	const hour = market.RadarHour
 	for symbol, id := range bySymbol {
 		pair, err := store.ContractPair(ctx, id)
 		if err != nil {
@@ -78,6 +91,28 @@ func computeRadar(ctx context.Context, store *storage.Store, depth *market.Depth
 		primary := pair.Spot
 		if primary == 0 {
 			primary = pair.Perpetual
+		}
+		var hourly []market.Bar
+		if primary != 0 {
+			row.IntensityMarket = market.Spot
+			if pair.Spot == 0 {
+				row.IntensityMarket = market.Perpetual
+			}
+			hourly, err = store.BarsAsOf(ctx, primary, hour, hourEnd-(market.RadarHistoryHours+2)*hour, hourEnd, result.AsOf)
+			if err != nil {
+				return result, err
+			}
+		}
+		var hourlyInterest []market.OIPoint
+		if pair.Perpetual != 0 {
+			hourlyInterest, err = store.HourlyOIHistory(ctx, pair.Perpetual, hourEnd-(market.RadarHistoryHours+1)*hour, hourEnd, result.AsOf)
+			if err != nil {
+				return result, err
+			}
+		}
+		row.Intensity = market.MeasureRadarIntensity(hourly, hourlyInterest, hourEnd, result.AsOf)
+		if row.Intensity.Value != nil {
+			result.IntensityCoverage++
 		}
 		end := now.Truncate(time.Minute).UnixMilli()
 		if primary != 0 {
@@ -114,7 +149,7 @@ func computeRadar(ctx context.Context, store *storage.Store, depth *market.Depth
 		}
 		var location, flowRank, concentrationRank, riskSellRank *float64
 		if primary != 0 {
-			location, flowRank, concentrationRank, riskSellRank, row.Behavior, err = radarHistory(ctx, store, primary, now)
+			location, flowRank, concentrationRank, riskSellRank, row.Behavior, err = radarHistory(ctx, store, primary, now, hourly)
 			if err != nil {
 				return result, err
 			}
@@ -126,8 +161,14 @@ func computeRadar(ctx context.Context, store *storage.Store, depth *market.Depth
 		oiRank := market.Rank(row.OIChange, stats["oi_change"], 648, false)
 		depthRank := market.Rank(currentDepth, stats["bid_drop"], 648, false)
 		fundingRank := market.Rank(currentFunding, stats["funding_abs"], 648, false)
-		row.Opportunity = market.ScoreRadar([]market.Factor{{Key: "price_position", Score: location, Weight: 20, Required: true}, {Key: "large_flow", Score: flowRank, Weight: 35, Required: true}, {Key: "concentration", Score: concentrationRank, Weight: 25, Required: true}, {Key: "oi_percentile", Score: oiRank, Weight: 10}, {Key: "positive_news", Weight: 10}})
-		row.Risk = market.ScoreRadar([]market.Factor{{Key: "large_sell", Score: riskSellRank, Weight: 30, Required: true}, {Key: "depth_drop_percentile", Score: depthRank, Weight: 30, Required: true}, {Key: "funding_deviation", Score: fundingRank, Weight: 20}, {Key: "negative_news", Weight: 20}})
+		ticker, err := store.AssetTicker(ctx, pair.AssetID)
+		if err != nil {
+			return result, err
+		}
+		newsImpact := newsWindow.ForAsset(ticker)
+		row.NewsImpactState = newsImpact.State
+		row.Opportunity = market.ScoreRadar([]market.Factor{{Key: "price_position", Score: location, Weight: 20, Required: true}, {Key: "large_flow", Score: flowRank, Weight: 35, Required: true}, {Key: "concentration", Score: concentrationRank, Weight: 25, Required: true}, {Key: "oi_percentile", Score: oiRank, Weight: 10}, {Key: "positive_news", Score: newsImpact.Positive, Weight: 10}})
+		row.Risk = market.ScoreRadar([]market.Factor{{Key: "large_sell", Score: riskSellRank, Weight: 30, Required: true}, {Key: "depth_drop_percentile", Score: depthRank, Weight: 30, Required: true}, {Key: "funding_deviation", Score: fundingRank, Weight: 20}, {Key: "negative_news", Score: newsImpact.Negative, Weight: 20}})
 		if row.FundingFlow != "" {
 			result.FlowCoverage++
 		}
@@ -146,7 +187,7 @@ func computeRadar(ctx context.Context, store *storage.Store, depth *market.Depth
 	return result, nil
 }
 
-func radarHistory(ctx context.Context, store *storage.Store, id int64, now time.Time) (location, flowRank, concentrationRank, sellRank *float64, behavior *market.BehaviorEvidence, err error) {
+func radarHistory(ctx context.Context, store *storage.Store, id int64, now time.Time, hourBars []market.Bar) (location, flowRank, concentrationRank, sellRank *float64, behavior *market.BehaviorEvidence, err error) {
 	end := now.Truncate(time.Hour).UnixMilli()
 	const hour = 3600000
 	prior, err := store.RadarHours(ctx, id, end-30*24*hour, end, now.UnixMilli())
@@ -202,12 +243,11 @@ func radarHistory(ctx context.Context, store *storage.Store, id int64, now time.
 	}
 	currentHour := market.BehaviorHour{Width: current.Width, LargeNet: current.LargeNet, POC: current.POC, BinWidth: current.BinWidth}
 	previousHour := market.BehaviorHour{Width: previous.Width, LargeNet: previous.LargeNet, POC: previous.POC, BinWidth: previous.BinWidth}
-	hourBars, err := store.BarsAsOf(ctx, id, hour, end-21*hour, end, now.UnixMilli())
-	if err != nil {
-		return location, flowRank, concentrationRank, sellRank, nil, err
-	}
 	engine := market.NewIndicators(hour)
 	for _, bar := range hourBars {
+		if bar.OpenAt < end-21*hour {
+			continue
+		}
 		feature := engine.Push(bar, now.UnixMilli())
 		if bar.OpenAt == end-hour {
 			currentHour.VolumeRatio = feature.VolumeRatio

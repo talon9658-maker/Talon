@@ -94,6 +94,18 @@ func TestIngestionReconnectsAndKeepsOtherMarket(t *testing.T) {
 		snapshot := quotes.Snapshot(market.Spot, rows, time.Now())
 		return len(snapshot) == 1 && snapshot[0].Last == "105" && snapshot[0].Quality == "OK"
 	})
+	metrics := quotes.StreamMetrics(time.Now())
+	spot, futures := metrics[market.Spot], metrics[market.Perpetual]
+	if spot.Applied != 2 || spot.Stale != 2 || spot.Interruptions != 1 || spot.P99Millis == nil || spot.LatencySamples != 2 || futures.LatencySamples != 0 || futures.P99Millis != nil {
+		t.Fatalf("unexpected metrics after simulated disconnect and recovery: %+v", metrics)
+	}
+	await(t, ctx, func() bool {
+		rows, err := store.QuoteQualityIncidents(ctx)
+		if err != nil || len(rows) != 2 {
+			return false
+		}
+		return rows[0].Market == market.Perpetual && rows[0].HTTPStatus == 451 && rows[0].EndedAt == nil && rows[1].Market == market.Spot && rows[1].Component == "stream" && rows[1].EndState == "recovered"
+	})
 }
 
 func await(t *testing.T, ctx context.Context, predicate func() bool) {

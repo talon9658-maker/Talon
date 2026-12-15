@@ -12,7 +12,11 @@ func (store *Store) MonitorPool(ctx context.Context, now int64) ([]market.Monito
 	rows, err := store.db.QueryContext(ctx, `SELECT m.asset_id,a.ticker,m.source,m.level,m.requested_at,m.expires_at FROM monitor_demand m JOIN asset a ON a.id=m.asset_id
 		WHERE (m.expires_at=0 OR m.expires_at>?) AND EXISTS (SELECT 1 FROM instrument i WHERE i.asset_id=a.id AND i.status='TRADING')
 		UNION ALL SELECT w.asset_id,a.ticker,'watch',2,w.updated_at,0 FROM watch w JOIN asset a ON a.id=w.asset_id
-		WHERE w.watched=1 AND EXISTS (SELECT 1 FROM instrument i WHERE i.asset_id=a.id AND i.status='TRADING')`, now)
+		WHERE w.watched=1 AND EXISTS (SELECT 1 FROM instrument i WHERE i.asset_id=a.id AND i.status='TRADING')
+		UNION ALL SELECT n.asset_id,a.ticker,'news',3,n.requested_at,n.expires_at FROM news_monitor_request n JOIN asset a ON a.id=n.asset_id
+		WHERE n.expires_at>? AND n.requested_at<=?
+		AND NOT EXISTS(SELECT 1 FROM monitor_demand m WHERE m.asset_id=n.asset_id AND m.source='manual')
+		AND EXISTS(SELECT 1 FROM instrument i WHERE i.asset_id=a.id AND i.status='TRADING')`, now, now, now)
 	if err != nil {
 		return nil, err
 	}

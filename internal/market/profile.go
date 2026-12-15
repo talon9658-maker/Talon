@@ -34,6 +34,43 @@ type TradeWindow struct {
 	Bins          []PriceBin `json:"bins,omitempty"`
 }
 
+type ProfileMigration struct {
+	Status           string   `json:"status"`
+	Version          int      `json:"version"`
+	From             int64    `json:"from"`
+	To               int64    `json:"to"`
+	PreviousComplete *int     `json:"previous_complete,omitempty"`
+	PreviousExpected *int     `json:"previous_expected,omitempty"`
+	PreviousStatus   string   `json:"previous_status,omitempty"`
+	PreviousBinWidth string   `json:"previous_bin_width,omitempty"`
+	PreviousPOC      *float64 `json:"previous_poc,omitempty"`
+	Rate             *float64 `json:"rate"`
+}
+
+func CompareTradeProfiles(current, previous TradeWindow, from, to int64) ProfileMigration {
+	result := ProfileMigration{Status: "CURRENT_UNAVAILABLE", Version: 1, From: from, To: to}
+	if current.ProfileStatus != "OK" || current.POC == nil || current.BinWidth == "" {
+		return result
+	}
+	result.Status = "PREVIOUS_UNAVAILABLE"
+	result.PreviousComplete, result.PreviousExpected = &previous.Complete, &previous.Expected
+	result.PreviousStatus = previous.ProfileStatus
+	if previous.ProfileStatus != "OK" || previous.POC == nil || previous.BinWidth == "" {
+		return result
+	}
+	result.PreviousBinWidth, result.PreviousPOC = previous.BinWidth, previous.POC
+	if current.BinWidth != previous.BinWidth {
+		result.Status = "INCOMPATIBLE_BINS"
+		return result
+	}
+	shift := (*current.POC - *previous.POC) / *previous.POC
+	if *previous.POC <= 0 || *current.POC <= 0 || math.IsNaN(shift) || math.IsInf(shift, 0) {
+		return result
+	}
+	result.Status, result.Rate = "OK", &shift
+	return result
+}
+
 func SummarizeTrades(rows []TradeMinute, from, to int64) TradeWindow {
 	result := TradeWindow{Status: "GAP", Expected: int((to - from) / minuteMS), ProfileStatus: "GAP"}
 	var buy, sell, quantity, largeBuy, largeSell, smallBuy, smallSell big.Rat

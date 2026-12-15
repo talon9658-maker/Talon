@@ -3,6 +3,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react()],
+  build: { license: { fileName: 'third-party-web.md' } },
   server: {
     host: '127.0.0.1',
     proxy: {

@@ -30,6 +30,17 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if config.HealthProbe {
+		return app.ProbeHealth(ctx, config)
+	}
+	if config.UpgradeFrom != "" {
+		backup, err := app.UpgradeData(ctx, config.UpgradeFrom, config.DataDir)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("升级前完整恢复点: %s\n已升级至新目录: %s\n", backup, config.DataDir)
+		return nil
+	}
 	if config.RestoreFrom != "" {
 		if err := storage.RestoreBackup(ctx, config.RestoreFrom, config.DataDir); err != nil {
 			return err

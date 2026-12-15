@@ -61,6 +61,7 @@ func TestReviewAPIHasIndependentFeedback(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := http.Client{Timeout: 3 * time.Second}
+	defer client.CloseIdleConnections()
 	base := "http://" + server.Addr() + "/api/v1"
 	request, _ := http.NewRequest(http.MethodPut, base+"/strategy-signals/1/feedback", strings.NewReader(`{"verdict":"false_positive","note":"test"}`))
 	response, err := client.Do(request)

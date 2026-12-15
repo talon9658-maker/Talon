@@ -101,10 +101,18 @@ func TestStrategyVersionSignalOutboxAndTracking(t *testing.T) {
 	if err := store.AcknowledgeStrategyAlert(ctx, notice, stamp+7*minute); err != nil {
 		t.Fatal(err)
 	}
-	entry(stamp+7*minute, strategy.False)
+	entry(stamp+7*minute, strategy.Unknown)
+	if row := assertSignals(2)[0]; row.RecoveredAt != nil {
+		t.Fatalf("unknown input closed the signal: %+v", row)
+	}
+	entry(stamp+8*minute, strategy.False)
+	entry(stamp+9*minute, strategy.False)
 	signal := assertSignals(2)[0]
 	if signal.RecoveredAt == nil || signal.AcknowledgedAt == nil {
 		t.Fatalf("recovery: %+v", signal)
+	}
+	if *signal.RecoveredAt != stamp+8*minute+20000 || signal.RecoveredCutoff == nil || *signal.RecoveredCutoff != stamp+8*minute || signal.RecoveryEvidence == nil || signal.RecoveryEvidence.Truth != strategy.False || signal.RecoveryEvidence.Node != "sample" {
+		t.Fatalf("first confirmed false was not frozen: %+v", signal)
 	}
 	newTree := tree
 	newTree.ConfirmWindows = 3
@@ -132,6 +140,11 @@ func TestStrategyVersionSignalOutboxAndTracking(t *testing.T) {
 	if err := store.SaveBars(ctx, 1, minute, bars); err != nil {
 		t.Fatal(err)
 	}
+	correction := bars[0]
+	correction.Close, correction.AvailableAt = "105", from+2*minute
+	if err := store.SaveBars(ctx, 1, minute, []market.Bar{correction}); err != nil {
+		t.Fatal(err)
+	}
 	tasks, err := store.DueTracks(ctx, from+5*minute, 10)
 	if err != nil || len(tasks) != 2 {
 		t.Fatalf("due tracking: %+v %v", tasks, err)
@@ -145,11 +158,14 @@ func TestStrategyVersionSignalOutboxAndTracking(t *testing.T) {
 	}
 	signalID, _ := strconv.ParseInt(signal.ID, 10, 64)
 	tracks, err := store.StrategyTracks(ctx, signalID)
-	if err != nil || len(tracks) != 7 || tracks[0].Status != "partial" || tracks[0].Return != "0.100000000000" || tracks[0].MFE != "" || tracks[0].Covered != 4 {
+	if err != nil || len(tracks) != 7 || tracks[0].Status != "partial" || tracks[0].Return != "0.100000000000" || tracks[0].StartPrice != "100" || tracks[0].MFE != "" || tracks[0].Covered != 3 || tracks[0].Expected != 4 {
 		t.Fatalf("tracks: %+v %v", tracks, err)
 	}
 	if tracks[0].Benchmark != "0.100000000000" || tracks[0].Excess != "0.000000000000" {
 		t.Fatalf("paired return: %+v", tracks[0])
+	}
+	if tracks[0].PathVersion != 1 || tracks[0].MFEBar != nil || tracks[0].MAEBar != nil || tracks[0].ReversalAt != nil || tracks[0].ReversalDirection != "" {
+		t.Fatalf("partial tracks must not claim extrema or reversals: %+v", tracks[0])
 	}
 	if err := store.SaveStrategyFeedback(ctx, signalID, SignalFeedback{Verdict: "false_positive", Note: "isolated fixture", UpdatedAt: from + 8*minute}); err != nil {
 		t.Fatal(err)

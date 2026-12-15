@@ -34,10 +34,19 @@ func Templates() []Template {
 		template("S022", "重大政策", "watch", "close:1m", 1, leaf("I37.official_policy", "asset", "1m", "score", "gte", "70")),
 		template("S026", "无已知公开消息的异动", "spot", "close:5m", 1, and(or(spot("I01.return", "5m", "gte", "0.05"), spot("I01.return", "5m", "lte", "-0.05")), spot("I09.volume_ratio", "5m", "gte", "3"), leaf("related_news", "asset", "2h", "count", "eq", "0"))),
 		template("S031", "集中抛售风险", "spot", "close:5m", 1, and(spot("I01.return", "5m", "lte", "-0.03"), leaf("I17.large_net", "spot", "5m", "USDT", "lt", "0"), spot("taker_sell_share", "5m", "gte", "0.70"), spot("I09.volume_ratio", "5m", "gte", "2"))),
+		template("T05-06", "量价、增仓与新闻门禁（示例）", "matched_usdt_spot_perpetual", "close:1h", 1, and(
+			leaf("quote_volume.rolling", "spot", "24h", "USDT", "gt", "10000000"),
+			spot("I02.range_rolling", "7d", "lt", "0.15"),
+			leaf("I10.volume_q95_met", "spot", "4h", "count", "eq", "1"),
+			perp("I26", "1h", "gt", "0.10"),
+			leaf("I17.large_positive_buckets", "spot", "15m", "count", "eq", "3"),
+			leaf("confirmed_negative_news", "asset", "24h", "count", "eq", "0"),
+		)),
 	}
 	rows[2].Tree.Final = &Node{Indicator: "I17.large_share", Market: "spot", Window: "5m", Unit: "ratio", Compare: "gte", Value: "0.30"}
 	rows[4].Note = "持仓历史分位缺少 30 天覆盖时保持未知。"
-	rows[7].Note = "当前绑定自选资产并按 1 分钟收盘评估。"
+	rows[7].Note = "官方重大政策到达时自动生成站内情报提醒。本模板可另存为自选资产的分钟级观察规则。"
 	rows[8].Note = "来源覆盖未连续确认时保持未知。"
+	rows[10].Note = "验收示例。使用滚动 24h 和 7d 小时线；最近三个完整 5m 桶须分别为正。任一必要证据缺失不确认。"
 	return rows
 }

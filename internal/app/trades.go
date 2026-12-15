@@ -25,6 +25,11 @@ func registerTrades(mux *http.ServeMux, store *storage.Store) {
 			apiError(writer, 400, "invalid_flow_window", "成交窗口应为 1h、4h 或 24h")
 			return
 		}
+		compare := query.Get("compare")
+		if compare != "" && compare != "previous" {
+			apiError(writer, 400, "invalid_flow_comparison", "对比方式应为 previous 或省略")
+			return
+		}
 		if err != nil || id <= 0 {
 			apiError(writer, 400, "invalid_instrument", "交易对无效")
 			return
@@ -72,6 +77,20 @@ func registerTrades(mux *http.ServeMux, store *storage.Store) {
 		for index := range rows {
 			rows[index].Bins = nil
 		}
-		writeJSON(writer, 200, map[string]any{"data": profile, "minutes": rows, "from": from, "to": to, "as_of": asOf, "source": "binance_agg_trade", "session_cvd": cumulative, "session_start": day})
+		result := map[string]any{"data": profile, "minutes": rows, "from": from, "to": to, "as_of": asOf, "source": "binance_agg_trade", "session_cvd": cumulative, "session_start": day}
+		if compare == "previous" {
+			previousFrom := from - length.Milliseconds()
+			var previous market.TradeWindow
+			if profile.ProfileStatus == "OK" {
+				previousRows, err := store.TradeMinutes(ctx, id, previousFrom, from, asOf)
+				if err != nil {
+					apiError(writer, 500, "trade_flow_read_failed", "读取上一成交窗口失败")
+					return
+				}
+				previous = market.SummarizeTrades(previousRows, previousFrom, from)
+			}
+			result["profile_migration"] = market.CompareTradeProfiles(profile, previous, previousFrom, from)
+		}
+		writeJSON(writer, 200, result)
 	})
 }

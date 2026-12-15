@@ -67,4 +67,25 @@ func TestBackupRestoresCatalogAndReferencedParquet(t *testing.T) {
 	if _, err := os.Stat(rejected); !os.IsNotExist(err) {
 		t.Fatalf("damaged backup produced a restore directory: %v", err)
 	}
+	core, manifest, err := store.CreateBackupWithScope(ctx, true)
+	if err != nil || manifest.Scope != "core" || len(manifest.Files) != 1 || manifest.Files[0].Name != "talon.db" {
+		t.Fatalf("core snapshot %+v %v", manifest, err)
+	}
+	coreDestination := filepath.Join(t.TempDir(), "core-data")
+	if err := RestoreBackup(ctx, filepath.Join(dir, "backups", core), coreDestination); err != nil {
+		t.Fatal(err)
+	}
+	coreStore, err := Open(ctx, filepath.Join(coreDestination, "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coreStore.Close()
+	instruments, err := coreStore.Instruments(ctx, market.Spot, 0, 10)
+	if err != nil || len(instruments) != 1 || instruments[0].Symbol != "BTCUSDT" {
+		t.Fatalf("core catalog %+v %v", instruments, err)
+	}
+	rows, err = coreStore.Bars(ctx, 1, 60000, start, start+60000)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("core snapshot contained stale archive references %+v %v", rows, err)
+	}
 }

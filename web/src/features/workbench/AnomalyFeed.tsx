@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { anomalies, request, type Anomaly, type Episode } from '../../shared/api/market';
+import { anomalies, request, type Anomaly, type Episode, type HistoricalSlice } from '../../shared/api/market';
+import { MarketBreadthPanel } from './MarketBreadthPanel';
 
 const labels: Record<string, string> = {
   price_up: '价格急涨', price_down: '价格急跌', volume_spike: '成交额放大', oi_change: '持仓量变化', funding_extreme: '资金费率偏高或偏低',
@@ -12,7 +13,9 @@ function formatValue(event: Anomaly, value: number) {
   return event.kind === 'volume_spike' ? `${value.toFixed(2)} 倍` : `${(value * 100).toFixed(event.kind === 'funding_extreme' ? 4 : 2)}%`;
 }
 
-export function AnomalyFeed() {
+type ContextActions = { onHistory: (slice: HistoricalSlice) => void; onNews: (id: string, asOf: number) => void };
+
+export function AnomalyFeed({ onHistory, onNews }: ContextActions) {
   const [state, setState] = useState<Awaited<ReturnType<typeof anomalies>>>();
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -33,26 +36,27 @@ export function AnomalyFeed() {
   const ungrouped = state?.events.filter((event) => !grouped.has(event.id)) ?? [];
   return <section className="panel" aria-labelledby="anomaly-heading">
     <div className="panel-heading"><h2 id="anomaly-heading">市场异动</h2></div>
+    <MarketBreadthPanel />
     {error && <p className="table-error" role="status">异动记录暂时无法更新</p>}
     {!error && !state?.events.length && <p className="detail-empty">{state ? '暂无异动记录' : '正在读取异动记录'}</p>}
-    {state?.episodes.map((episode) => <EpisodeDetails key={episode.id} episode={episode} />)}
-    {ungrouped.length > 0 && <EventTable events={ungrouped} />}
+    {state?.episodes.map((episode) => <EpisodeDetails key={episode.id} episode={episode} onHistory={onHistory} onNews={onNews} />)}
+    {ungrouped.length > 0 && <EventTable events={ungrouped} onHistory={onHistory} />}
   </section>;
 }
 
-function EpisodeDetails({ episode }: { episode: Episode }) {
+function EpisodeDetails({ episode, onHistory, onNews }: ContextActions & { episode: Episode }) {
   const triggers = episode.members.filter((event) => event.phase === 'triggered').length;
   const [expanded, setExpanded] = useState(false);
-  return <details className="anomaly-episode" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+  return <details className="anomaly-episode" onToggle={(event) => { if (event.target === event.currentTarget) setExpanded(event.currentTarget.open); }}>
     <summary><strong>{episode.ticker}</strong> · {direction[episode.direction]} · {triggers} 项触发 · {datetime.format(episode.start_at)}</summary>
-    <EventTable events={episode.members} />
-    {expanded && <RelatedNews episodeID={episode.id} />}
+    <EventTable events={episode.members} onHistory={onHistory} />
+    {expanded && <RelatedNews episodeID={episode.id} asOf={episode.start_at} onNews={onNews} />}
   </details>;
 }
 
 type NewsWindow = { minutes: number; state: string; articles: { event_id: string; title: string; url: string; source: string; match: string; published_at: number; assessment: { credibility: number; importance: number | null } }[] };
 
-function RelatedNews({ episodeID }: { episodeID: string }) {
+function RelatedNews({ episodeID, asOf, onNews }: Pick<ContextActions, 'onNews'> & { episodeID: string; asOf: number }) {
   const [windows, setWindows] = useState<NewsWindow[]>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -70,13 +74,15 @@ function RelatedNews({ episodeID }: { episodeID: string }) {
       <h4>{window.minutes === 30 ? '前 30 分钟' : window.minutes === 120 ? '前 2 小时' : '前 24 小时'}</h4>
       {window.articles.length ? <ul>{window.articles.map((article) => <li key={article.event_id}>
         <a href={article.url} target="_blank" rel="noreferrer noopener">{article.title}</a> · {article.match === 'asset' ? '资产匹配' : '宏观主题'} · {datetime.format(article.published_at)}{article.assessment.importance != null ? ` · 重要度 ${article.assessment.importance}` : ''}
+        {' '}<button className="local-action" onClick={() => onNews(article.event_id, asOf)}>查看当时新闻</button>
       </li>)}</ul> : <p className="detail-note">{window.state === 'no_match_in_tracked_sources' ? '已覆盖的订阅中未检出匹配记录' : '未检出匹配记录，来源覆盖不足'}</p>}
     </section>)}
   </div>;
 }
 
-function EventTable({ events }: { events: Anomaly[] }) {
+function EventTable({ events, onHistory }: Pick<ContextActions, 'onHistory'> & { events: Anomaly[] }) {
   const [evidence,setEvidence] = useState<{ id: string; text: string }>();
+  const [followup, setFollowup] = useState<string>();
   async function read(event: Anomaly) {
     setEvidence({ id: event.id, text: '读取冻结证据…' });
     type Snapshot = { trade_coverage: number; trade_net?: string; large_net?: string; oi_quantity?: string; funding_rate?: string; depth_status: string; depth?: { spread?: number } };
@@ -95,7 +101,47 @@ function EventTable({ events }: { events: Anomaly[] }) {
         <td title={event.kind === 'oi_change' ? `基线持仓量 ${event.baseline}` : undefined}>{formatValue(event, event.value)}</td>
         <td>{formatValue(event, event.threshold)}</td>
         <td>{datetime.format(event.observed_at)}</td>
-        <td>{event.phase === 'triggered' && <button className="local-action" onClick={() => void read(event)}>查看冻结证据</button>}</td>
+        <td>{event.phase === 'triggered' && <><button className="local-action" onClick={() => void read(event)}>查看冻结证据</button>{' '}
+          <button className="local-action" onClick={() => onHistory({ item: { id: event.instrument_id, asset_id: event.asset_id, symbol: event.symbol }, kind: event.market, asOf: event.available_at, observedAt: event.observed_at })}>查看历史切片</button>{' '}
+          <button className="local-action" onClick={() => setFollowup(event.id)}>查看后续样本</button></>}</td>
       </tr>)}</tbody>
-    </table>{evidence && <p className="news-context detail-note" role="status">{evidence.text}</p>}</div>;
+    </table>{evidence && <p className="news-context detail-note" role="status">{evidence.text}</p>}
+    {followup && <AnomalyFollowupPanel eventID={followup} onClose={() => setFollowup(undefined)} key={followup} />}</div>;
+}
+
+type Followup = { status: string; from?: number; to?: number; as_of?: number; bar_coverage: number; trade_coverage: number; first_open?: string; last_close?: string; return_ratio?: string; trade_net?: string; large_net?: string; poc?: number; w70?: number; oi_quantity?: string; oi_at?: number; funding_rate?: string; funding_at?: number; depth?: { spread: number; available_at: number } };
+
+function AnomalyFollowupPanel({ eventID, onClose }: { eventID: string; onClose: () => void }) {
+  const [result, setResult] = useState<Followup>();
+  const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void request<{ data: Followup }>(`/anomalies/${encodeURIComponent(eventID)}/followup`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) }).then(
+      (next) => { if (!controller.signal.aborted) { setResult(next.data); setFailed(false); } },
+      () => { if (!controller.signal.aborted) setFailed(true); },
+    );
+    return () => controller.abort();
+  }, [eventID, revision]);
+  const stamp = (value?: number) => value ? datetime.format(value) : '—';
+  const ratio = (value?: string | number) => value === undefined ? '—' : `${(Number(value) * 100).toFixed(2)}%`;
+  return <section className="news-context" aria-label="异动后续样本">
+    <h3>异动后续样本 · #{eventID}</h3>
+    <p className="detail-note">触发可见后的首个完整 5 分钟窗口，不是触发时证据，也不代表因果。</p>
+    {result?.from && <p className="detail-note">北京时间 {stamp(result.from)} 至 {stamp(result.to)} · 数据水位 {stamp(result.as_of)}</p>}
+    {failed ? <p role="alert">后续样本读取失败</p> : !result ? <p role="status">正在读取后续样本</p>
+      : result.status === 'sealed' ? <>
+        <p role="status">已冻结 · K 线覆盖 {result.bar_coverage}/5 · 主动成交覆盖 {result.trade_coverage}/5</p>
+        <dl className="metadata indicator-values">
+          <div><dt>窗口涨跌</dt><dd>{ratio(result.return_ratio)}（{result.first_open ?? '—'} → {result.last_close ?? '—'}）</dd></div>
+          <div><dt>主动／大额净额（USDT）</dt><dd>{result.trade_net ?? '—'}／{result.large_net ?? '—'}</dd></div>
+          <div><dt>成交重心／W70</dt><dd>{result.poc ?? '—'}／{ratio(result.w70)}</dd></div>
+          <div><dt>永续 OI 数量</dt><dd>{result.oi_quantity ?? '—'} {result.oi_at ? `· ${stamp(result.oi_at)}` : ''}</dd></div>
+          <div><dt>资金费率</dt><dd>{result.funding_rate === undefined ? '—' : `${(Number(result.funding_rate) * 100).toFixed(4)}% · ${stamp(result.funding_at)}`}</dd></div>
+          <div><dt>结算附近盘口价差</dt><dd>{result.depth ? `${ratio(result.depth.spread)} · ${stamp(result.depth.available_at)}` : '未采到，不回填'}</dd></div>
+        </dl>
+      </> : <p role="status">{result.status === 'pending' ? '等待窗口结算' : result.status === 'awaiting_capture' ? '等待后台采样（离线或资源受限时暂缓）' : '无已保存的后续样本（旧记录、队列已满或已过保留期）'}</p>}
+    {(failed || result?.status === 'pending' || result?.status === 'awaiting_capture') && <button type="button" className="local-action" onClick={() => setRevision((value) => value + 1)}>刷新样本</button>}
+    <button type="button" className="local-action" onClick={onClose}>关闭后续样本</button>
+  </section>;
 }

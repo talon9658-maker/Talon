@@ -18,6 +18,10 @@ import (
 )
 
 func registerStrategy(mux *http.ServeMux, store *storage.Store) {
+	registerStrategyTransfer(mux, store)
+	mux.HandleFunc("GET /api/v1/strategy-indicators", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"data": strategy.IndicatorSignatures()})
+	})
 	registerStrategyReview(mux, store)
 	mux.HandleFunc("PUT /api/v1/strategies/{id}/mute/{minutes}", func(w http.ResponseWriter, r *http.Request) {
 		id, idErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -216,6 +220,9 @@ func scanStrategy(ctx context.Context, store *storage.Store, tree strategy.Tree,
 		marketKind = market.Perpetual
 	}
 	result := make([]previewRow, 0)
+	var cachedNews storage.DirectionalNewsWindow
+	var newsErr error
+	newsLoaded := false
 	for after := int64(0); ; {
 		rows, err := store.Instruments(ctx, marketKind, after, 500)
 		if err != nil {
@@ -238,6 +245,14 @@ func scanStrategy(ctx context.Context, store *storage.Store, tree strategy.Tree,
 				continue
 			}
 			read := func(node strategy.Node) strategy.Observation {
+				if node.Indicator == "confirmed_negative_news" {
+					watermark := min(cutoff, asOf)
+					if !newsLoaded {
+						cachedNews, newsErr = store.DirectionalNews(ctx, watermark)
+						newsLoaded = true
+					}
+					return negativeNewsObservation(cachedNews, newsErr, item.Ticker, watermark)
+				}
 				return strategyObservation(ctx, store, pair, node, cutoff, asOf)
 			}
 			evidence := strategy.Evaluate(tree.Root, asOf, read)
@@ -259,10 +274,7 @@ func scanStrategy(ctx context.Context, store *storage.Store, tree strategy.Tree,
 
 func strategyObservation(ctx context.Context, store *storage.Store, pair storage.ContractPair, node strategy.Node, cutoff, asOf int64) strategy.Observation {
 	unknown := func(reason string) strategy.Observation { return strategy.Observation{Reason: reason} }
-	if node.Indicator == "confirmed_negative_news" {
-		return unknown("相关来源覆盖与事件方向尚未完整确认")
-	}
-	if node.Indicator == "related_news" || node.Indicator == "I37.official_policy" {
+	if node.Indicator == "confirmed_negative_news" || node.Indicator == "related_news" || node.Indicator == "I37.official_policy" {
 		return strategyNewsObservation(ctx, store, pair.AssetID, node.Indicator, cutoff, asOf)
 	}
 	id := pair.Spot
@@ -367,6 +379,13 @@ func strategyObservation(ctx context.Context, store *storage.Store, pair storage
 	case "24h":
 		step = 86400000
 	}
+	if node.Indicator == "quote_volume.rolling" || node.Indicator == "I02.range_rolling" {
+		step = market.RadarHour
+		count = 24
+		if node.Indicator == "I02.range_rolling" {
+			count *= 7
+		}
+	}
 	if node.Indicator == "I09.volume_ratio" {
 		count = 21
 	}
@@ -399,7 +418,7 @@ func strategyObservation(ctx context.Context, store *storage.Store, pair storage
 		if ok && valid && base.Sign() > 0 {
 			exact = ratio(current, base)
 		}
-	case "I02.range", "I02.position":
+	case "I02.range", "I02.range_rolling", "I02.position":
 		low, high := new(big.Rat), new(big.Rat)
 		for index, bar := range bars {
 			left, ok := new(big.Rat).SetString(bar.Low)
@@ -414,7 +433,7 @@ func strategyObservation(ctx context.Context, store *storage.Store, pair storage
 				high.Set(right)
 			}
 		}
-		if node.Indicator == "I02.range" && low.Sign() > 0 {
+		if node.Indicator != "I02.position" && low.Sign() > 0 {
 			exact = ratio(high, low)
 		}
 		if node.Indicator == "I02.position" && high.Cmp(low) > 0 {
@@ -425,6 +444,15 @@ func strategyObservation(ctx context.Context, store *storage.Store, pair storage
 		}
 	case "quote_volume":
 		result = last.QuoteVolume
+	case "quote_volume.rolling":
+		exact = new(big.Rat)
+		for _, row := range bars {
+			value, ok := new(big.Rat).SetString(row.QuoteVolume)
+			if !ok || value.Sign() < 0 {
+				return unknown("滚动 24 小时成交额无效")
+			}
+			exact.Add(exact, value)
+		}
 	case "I09.volume_ratio":
 		baseline := new(big.Rat)
 		for _, row := range bars[:len(bars)-1] {

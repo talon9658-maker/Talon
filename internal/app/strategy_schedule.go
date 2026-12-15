@@ -35,11 +35,15 @@ func runStrategySchedule(ctx context.Context, store *storage.Store, logger *slog
 			if step <= 0 {
 				continue
 			}
-			cutoff := now.Add(-20 * time.Second).Truncate(step).UnixMilli()
+			grace := 20 * time.Second
+			if step == 15*time.Minute {
+				grace = 2 * time.Minute
+			}
+			cutoff := now.Add(-grace).Truncate(step).UnixMilli()
 			if cutoff < rule.ChangedAt || completed[key] >= cutoff {
 				continue
 			}
-			asOf := cutoff + (20 * time.Second).Milliseconds()
+			asOf := cutoff + grace.Milliseconds()
 			if err := evaluateStrategyWindow(ctx, store, rule, cutoff, asOf, step.Milliseconds()); err != nil {
 				if ctx.Err() == nil {
 					logger.Warn("策略窗口评估失败", "rule", rule.ID, "error", err)

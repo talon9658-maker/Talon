@@ -41,11 +41,13 @@ type Tree struct {
 }
 
 type Observation struct {
-	Value       string `json:"value"`
-	Exact       string `json:"exact,omitempty"`
-	ObservedAt  int64  `json:"observed_at"`
-	AvailableAt int64  `json:"available_at"`
-	Reason      string `json:"reason,omitempty"`
+	Value        string   `json:"value"`
+	Exact        string   `json:"exact,omitempty"`
+	ObservedAt   int64    `json:"observed_at"`
+	AvailableAt  int64    `json:"available_at"`
+	Reason       string   `json:"reason,omitempty"`
+	NewsEventIDs []string `json:"news_event_ids,omitempty"`
+	Reference    string   `json:"reference,omitempty"`
 }
 
 type Evidence struct {
@@ -56,30 +58,42 @@ type Evidence struct {
 }
 
 type Signature struct {
-	Unit    string
-	Windows []string
-	Markets []string
+	Unit    string   `json:"unit"`
+	Windows []string `json:"windows"`
+	Markets []string `json:"markets"`
+}
+
+func IndicatorSignatures() map[string]Signature {
+	result := make(map[string]Signature, len(signatures))
+	for key, value := range signatures {
+		result[key] = Signature{Unit: value.Unit, Windows: slices.Clone(value.Windows), Markets: slices.Clone(value.Markets)}
+	}
+	return result
 }
 
 var signatures = map[string]Signature{
-	"I01.return":              {Unit: "ratio", Windows: []string{"1m", "5m", "15m", "1h", "4h", "1d", "7d"}, Markets: []string{"spot", "perpetual"}},
-	"I02.range":               {Unit: "ratio", Windows: []string{"1h", "4h", "1d", "7d"}, Markets: []string{"spot", "perpetual"}},
-	"I02.position":            {Unit: "ratio", Windows: []string{"30d"}, Markets: []string{"spot", "perpetual"}},
-	"I09.volume_ratio":        {Unit: "ratio", Windows: []string{"1m", "5m", "1h", "4h"}, Markets: []string{"spot", "perpetual"}},
-	"I17.large_net":           {Unit: "USDT", Windows: []string{"5m", "1h", "4h", "24h"}, Markets: []string{"spot", "perpetual"}},
-	"I26":                     {Unit: "ratio", Windows: []string{"5m", "15m", "1h"}, Markets: []string{"perpetual"}},
-	"quote_volume":            {Unit: "USDT", Windows: []string{"1m", "5m", "1h", "4h", "24h"}, Markets: []string{"spot", "perpetual"}},
-	"confirmed_negative_news": {Unit: "count", Windows: []string{"24h"}, Markets: []string{"asset"}},
-	"I10.volume_rank":         {Unit: "ratio", Windows: []string{"4h"}, Markets: []string{"spot", "perpetual"}},
-	"I10.oi_growth_rank":      {Unit: "ratio", Windows: []string{"15m"}, Markets: []string{"perpetual"}},
-	"I02.prior_range":         {Unit: "ratio", Windows: []string{"24h"}, Markets: []string{"spot"}},
-	"volume_streak":           {Unit: "count", Windows: []string{"1h"}, Markets: []string{"spot"}},
-	"cross_prior_high":        {Unit: "count", Windows: []string{"1h"}, Markets: []string{"spot"}},
-	"I17.large_share":         {Unit: "ratio", Windows: []string{"5m"}, Markets: []string{"spot", "perpetual"}},
-	"I30.balance":             {Unit: "ratio", Windows: []string{"5m"}, Markets: []string{"spot", "perpetual"}},
-	"taker_sell_share":        {Unit: "ratio", Windows: []string{"5m"}, Markets: []string{"spot", "perpetual"}},
-	"I37.official_policy":     {Unit: "score", Windows: []string{"1m"}, Markets: []string{"asset"}},
-	"related_news":            {Unit: "count", Windows: []string{"2h"}, Markets: []string{"asset"}},
+	"I01.return":                 {Unit: "ratio", Windows: []string{"1m", "5m", "15m", "1h", "4h", "1d", "7d"}, Markets: []string{"spot", "perpetual"}},
+	"I02.range":                  {Unit: "ratio", Windows: []string{"1h", "4h", "1d", "7d"}, Markets: []string{"spot", "perpetual"}},
+	"I02.range_rolling":          {Unit: "ratio", Windows: []string{"7d"}, Markets: []string{"spot", "perpetual"}},
+	"I02.position":               {Unit: "ratio", Windows: []string{"30d"}, Markets: []string{"spot", "perpetual"}},
+	"I09.volume_ratio":           {Unit: "ratio", Windows: []string{"1m", "5m", "1h", "4h"}, Markets: []string{"spot", "perpetual"}},
+	"I17.large_net":              {Unit: "USDT", Windows: []string{"5m", "1h", "4h", "24h"}, Markets: []string{"spot", "perpetual"}},
+	"I17.large_positive_buckets": {Unit: "count", Windows: []string{"15m"}, Markets: []string{"spot", "perpetual"}},
+	"I26":                        {Unit: "ratio", Windows: []string{"5m", "15m", "1h"}, Markets: []string{"perpetual"}},
+	"quote_volume":               {Unit: "USDT", Windows: []string{"1m", "5m", "1h", "4h", "24h"}, Markets: []string{"spot", "perpetual"}},
+	"quote_volume.rolling":       {Unit: "USDT", Windows: []string{"24h"}, Markets: []string{"spot", "perpetual"}},
+	"confirmed_negative_news":    {Unit: "count", Windows: []string{"24h"}, Markets: []string{"asset"}},
+	"I10.volume_rank":            {Unit: "ratio", Windows: []string{"4h"}, Markets: []string{"spot", "perpetual"}},
+	"I10.volume_q95_met":         {Unit: "count", Windows: []string{"4h"}, Markets: []string{"spot", "perpetual"}},
+	"I10.oi_growth_rank":         {Unit: "ratio", Windows: []string{"15m"}, Markets: []string{"perpetual"}},
+	"I02.prior_range":            {Unit: "ratio", Windows: []string{"24h"}, Markets: []string{"spot"}},
+	"volume_streak":              {Unit: "count", Windows: []string{"1h"}, Markets: []string{"spot"}},
+	"cross_prior_high":           {Unit: "count", Windows: []string{"1h"}, Markets: []string{"spot"}},
+	"I17.large_share":            {Unit: "ratio", Windows: []string{"5m"}, Markets: []string{"spot", "perpetual"}},
+	"I30.balance":                {Unit: "ratio", Windows: []string{"5m"}, Markets: []string{"spot", "perpetual"}},
+	"taker_sell_share":           {Unit: "ratio", Windows: []string{"5m"}, Markets: []string{"spot", "perpetual"}},
+	"I37.official_policy":        {Unit: "score", Windows: []string{"1m"}, Markets: []string{"asset"}},
+	"related_news":               {Unit: "count", Windows: []string{"2h"}, Markets: []string{"asset"}},
 }
 
 var decimal = regexp.MustCompile(`^-?[0-9]{1,24}(\.[0-9]{1,24})?$`)

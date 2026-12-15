@@ -26,6 +26,7 @@ export type Source = {
   stream_error?: string;
   catalog_at?: number;
   stream_at?: number;
+  quote_at?: number;
 };
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -58,6 +59,14 @@ export function saveWatch(item: Instrument) {
   });
 }
 
+export function saveWatchBatch(items: Instrument[], watched: boolean) {
+  return request<{ data: { asset_id: string; watched: boolean; revision: number }[] }>('/watch-batch', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ watched, items: items.map(({ asset_id, watch_revision }) => ({ asset_id, revision: watch_revision })) }),
+    signal: AbortSignal.timeout(8000),
+  });
+}
+
 export type Interval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
 
 export const intervalMs: Record<Interval, number> = {
@@ -76,8 +85,12 @@ export type Feature = {
 
 export type WindowResult<T> = { data: T[]; gaps: { from: number; to: number }[]; as_of: number };
 
-export function barWindow<T>(endpoint: 'bars' | 'features' | 'bars/backfill', item: Instrument, interval: Interval, from: number, to: number, signal: AbortSignal) {
+export type ChartInstrument = Pick<Instrument, 'id' | 'asset_id' | 'symbol'>;
+export type HistoricalSlice = { item: ChartInstrument; kind: Kind; asOf: number; observedAt: number };
+
+export function barWindow<T>(endpoint: 'bars' | 'features' | 'bars/backfill', item: Pick<Instrument, 'id'>, interval: Interval, from: number, to: number, signal: AbortSignal, asOf?: number) {
   const params = new URLSearchParams({ instrument_id: item.id, interval, from: String(from), to: String(to) });
+  if (asOf !== undefined) params.set('as_of', String(asOf));
   return request<WindowResult<T>>(`/${endpoint}?${params}`, {
     signal, method: endpoint === 'bars/backfill' ? 'POST' : 'GET',
   });
@@ -87,12 +100,12 @@ export type DerivativeSample = {
   observed_at: number; open_interest: string; funding_rate: string; funding_observed_at: number; next_funding_at: number;
 };
 
-export function derivatives(item: Instrument, signal: AbortSignal) {
+export function derivatives(item: Pick<Instrument, 'id'>, signal: AbortSignal) {
   return request<{ data: DerivativeSample[]; quality: 'OK' | 'STALE' | 'WARMUP' }>(`/derivatives?instrument_id=${encodeURIComponent(item.id)}`, { signal });
 }
 
 export type Anomaly = {
-  id: string; asset_id: string; market: Kind; symbol: string; kind: string; phase: 'triggered' | 'recovered';
+  id: string; asset_id: string; instrument_id: string; market: Kind; symbol: string; kind: string; phase: 'triggered' | 'recovered';
   observed_at: number; available_at: number; value: number; baseline: number; threshold: number; rule_version: number;
 };
 
@@ -112,6 +125,6 @@ export function monitorPool(signal: AbortSignal) {
   return request<{ data: Monitor[]; sample_targets: { spot: number; perpetual: number }; collector_limit_per_market: number }>('/monitor-pool', { signal });
 }
 
-export function setMonitor(item: Instrument, level: number) {
+export function setMonitor(item: Pick<Instrument, 'asset_id'>, level: number) {
   return request<{ manual_level: number }>(`/monitor-pool/${encodeURIComponent(item.asset_id)}/${level}`, { method: 'PUT', signal: AbortSignal.timeout(8000) });
 }

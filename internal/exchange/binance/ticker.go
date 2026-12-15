@@ -37,14 +37,15 @@ func (client Client) Snapshot(ctx context.Context) ([]market.Ticker, error) {
 	return items, nil
 }
 
-func (client Client) Stream(ctx context.Context, update func([]market.Ticker)) error {
+func (client Client) Stream(ctx context.Context, update func([]market.Ticker, time.Time)) error {
 	return client.readStream(ctx, client.Endpoint.Stream, func(data []byte) error {
+		received := time.Now()
 		rows, err := streamTickers(data)
 		if err != nil {
 			return err
 		}
 		if len(rows) > 0 {
-			update(rows)
+			update(rows, received)
 		}
 		return nil
 	})

@@ -112,23 +112,79 @@ func (store *Store) SetWatch(ctx context.Context, assetID string, watched bool, 
 	}
 	var response market.Watch
 	err = transact(ctx, store.db, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE(w.watched,0),COALESCE(w.revision,0) FROM asset a LEFT JOIN watch w ON w.asset_id=a.id WHERE a.id=?`, id).Scan(&response.Watched, &response.Revision)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if response.Revision != revision {
-			return ErrConflict
-		}
-		if response.Watched == watched {
-			return nil
-		}
-		response = market.Watch{Watched: watched, Revision: revision + 1}
-		_, err = tx.ExecContext(ctx, `INSERT INTO watch VALUES(?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET watched=excluded.watched,revision=excluded.revision,updated_at=excluded.updated_at`, id, response.Watched, response.Revision, time.Now().UnixMilli())
+		var err error
+		response, err = updateWatch(ctx, tx, id, watched, revision, time.Now().UnixMilli())
 		return err
 	})
+	return response, err
+}
+
+const MaxWatchBatch = 50
+
+var ErrInvalidWatchBatch = errors.New("invalid watch batch")
+
+type WatchTarget struct {
+	AssetID  string `json:"asset_id"`
+	Revision int    `json:"revision"`
+}
+
+type WatchResult struct {
+	AssetID string `json:"asset_id"`
+	market.Watch
+}
+
+func (store *Store) SetWatchBatch(ctx context.Context, watched bool, targets []WatchTarget) ([]WatchResult, error) {
+	if len(targets) == 0 || len(targets) > MaxWatchBatch {
+		return nil, ErrInvalidWatchBatch
+	}
+	ids := make([]int64, len(targets))
+	seen := make(map[int64]struct{}, len(targets))
+	for index, target := range targets {
+		id, err := strconv.ParseInt(target.AssetID, 10, 64)
+		if err != nil || id <= 0 || target.Revision < 0 {
+			return nil, ErrInvalidWatchBatch
+		}
+		if _, duplicate := seen[id]; duplicate {
+			return nil, ErrInvalidWatchBatch
+		}
+		seen[id] = struct{}{}
+		ids[index] = id
+	}
+	results := make([]WatchResult, 0, len(targets))
+	stamp := time.Now().UnixMilli()
+	err := transact(ctx, store.db, func(tx *sql.Tx) error {
+		for index, id := range ids {
+			watch, err := updateWatch(ctx, tx, id, watched, targets[index].Revision, stamp)
+			if err != nil {
+				return err
+			}
+			results = append(results, WatchResult{AssetID: strconv.FormatInt(id, 10), Watch: watch})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+func updateWatch(ctx context.Context, tx *sql.Tx, id int64, watched bool, revision int, stamp int64) (market.Watch, error) {
+	var response market.Watch
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(w.watched,0),COALESCE(w.revision,0) FROM asset a LEFT JOIN watch w ON w.asset_id=a.id WHERE a.id=?`, id).Scan(&response.Watched, &response.Revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return response, ErrNotFound
+	}
+	if err != nil {
+		return response, err
+	}
+	if response.Revision != revision {
+		return response, ErrConflict
+	}
+	if response.Watched == watched {
+		return response, nil
+	}
+	response = market.Watch{Watched: watched, Revision: revision + 1}
+	_, err = tx.ExecContext(ctx, `INSERT INTO watch VALUES(?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET watched=excluded.watched,revision=excluded.revision,updated_at=excluded.updated_at`, id, response.Watched, response.Revision, stamp)
 	return response, err
 }
 

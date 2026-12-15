@@ -11,6 +11,23 @@ import (
 )
 
 func registerMarketAnalysis(mux *http.ServeMux, store *storage.Store, depth *market.DepthCache) {
+	mux.HandleFunc("GET /api/v1/anomalies/{id}/followup", func(writer http.ResponseWriter, request *http.Request) {
+		id, err := strconv.ParseInt(request.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			apiError(writer, 400, "invalid_anomaly", "异动标识无效")
+			return
+		}
+		result, err := store.AnomalyFollowup(request.Context(), id, time.Now().UnixMilli())
+		if errors.Is(err, storage.ErrNotFound) {
+			apiError(writer, 404, "anomaly_not_found", "没有对应的触发记录")
+			return
+		}
+		if err != nil {
+			apiError(writer, 500, "followup_read_failed", "读取异动后续快照失败")
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"data": result})
+	})
 	mux.HandleFunc("GET /api/v1/anomalies/{id}/analysis", func(writer http.ResponseWriter, request *http.Request) {
 		id, err := strconv.ParseInt(request.PathValue("id"), 10, 64)
 		if err != nil || id <= 0 {

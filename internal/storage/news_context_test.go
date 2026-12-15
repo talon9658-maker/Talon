@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"path/filepath"
+	"talon/internal/market"
 	"talon/internal/news"
 	"testing"
 	"time"
@@ -38,6 +39,71 @@ func TestNewsContextUsesPublicationAndAvailability(t *testing.T) {
 	alerts, err := store.NewsAlerts(ctx)
 	if err != nil || len(alerts) != 2 {
 		t.Fatalf("news alerts: %+v %v", alerts, err)
+	}
+}
+
+func TestNewsAnomaliesUsesOnlyRevisionKnownAtTrigger(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const minute = int64(time.Minute / time.Millisecond)
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	listings := []market.Listing{
+		{AssetKey: "binance:BTC", Ticker: "BTC", Symbol: "BTCUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"},
+		{AssetKey: "binance:ETH", Ticker: "ETH", Symbol: "ETHUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"},
+	}
+	if err := store.SaveCatalog(ctx, "binance", market.Spot, listings, time.UnixMilli(start)); err != nil {
+		t.Fatal(err)
+	}
+	article := news.Article{ExternalID: "policy", URL: "https://example.com/policy", Title: "Bitcoin approval", PublishedAt: start}
+	save := func(stamp int64, title string) {
+		t.Helper()
+		article.Title = title
+		if err := store.SaveNews(ctx, news.Source{Key: "sec", Category: "regulation", CheckedAt: stamp}, []news.Article{article}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(start+5*minute, "Bitcoin approval")
+	save(start+7*minute, "Ethereum approval")
+	add := func(id, asset, available, observed int64) {
+		t.Helper()
+		if _, err := store.db.Exec(`INSERT INTO anomaly_episode(id,asset_id,direction,start_at,end_at) VALUES(?,?,'up',?,?)`, id, asset, available, available+5*minute); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`INSERT INTO anomaly_event(id,instrument_id,kind,phase,observed_at,available_at,value,baseline,threshold) VALUES(?,?,'price_up','triggered',?,?,0.1,0,0.03)`, id, asset, observed, available); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`INSERT INTO anomaly_episode_member VALUES(?,?)`, id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(1, 1, start+4*minute, start+3*minute)
+	add(2, 1, start+6*minute, start+5*minute)
+	add(3, 1, start+8*minute, start+7*minute)
+	add(4, 2, start+9*minute, start+8*minute)
+	add(5, 2, start+1450*minute, start+1449*minute)
+	add(6, 2, start+11*minute, start-minute)
+	historical, err := store.NewsEvent(ctx, 1, start+6*minute)
+	if err != nil || len(historical.Articles) != 1 || historical.Articles[0].Title != "Bitcoin approval" {
+		t.Fatalf("historical news: %+v %v", historical, err)
+	}
+	then, err := store.NewsAnomalies(ctx, 1, start+6*minute)
+	if err != nil || then.State != "related" || len(then.Data) != 1 || then.Data[0].EpisodeID != "2" || then.Data[0].AsOf != start+6*minute || then.Data[0].ObservedAt != start+5*minute {
+		t.Fatalf("historical reverse lookup: %+v %v", then, err)
+	}
+	now, err := store.NewsAnomalies(ctx, 1, start+1600*minute)
+	if err != nil || len(now.Data) != 2 || now.Data[0].EpisodeID != "4" || now.Data[0].Symbol != "ETHUSDT" || now.Data[1].EpisodeID != "2" || now.Data[1].Symbol != "BTCUSDT" {
+		t.Fatalf("must use the revision at each trigger and exclude impossible time matches: %+v %v", now, err)
+	}
+	if err := store.SaveManualArticle(ctx, "exchange", news.Article{ExternalID: "no-time", Title: "Bitcoin announcement", URL: "https://example.com/manual"}, start+4*minute); err != nil {
+		t.Fatal(err)
+	}
+	unknown, err := store.NewsAnomalies(ctx, 2, start+12*minute)
+	if err != nil || unknown.State != "published_time_unknown" || len(unknown.Data) != 0 {
+		t.Fatalf("undated news must not imply no anomaly: %+v %v", unknown, err)
 	}
 }
 

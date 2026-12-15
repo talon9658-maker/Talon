@@ -27,13 +27,34 @@ type BackupFile struct {
 type BackupManifest struct {
 	Version   int          `json:"version"`
 	CreatedAt int64        `json:"created_at"`
+	Automatic bool         `json:"automatic,omitempty"`
+	Scope     string       `json:"scope,omitempty"`
+	Purpose   string       `json:"purpose,omitempty"`
+	Schema    string       `json:"schema,omitempty"`
 	Files     []BackupFile `json:"files"`
 }
 
 func (store *Store) CreateBackup(ctx context.Context) (string, BackupManifest, error) {
+	return store.CreateBackupWithScope(ctx, false)
+}
+
+func (store *Store) CreateBackupWithScope(ctx context.Context, core bool) (string, BackupManifest, error) {
+	store.backupMu.Lock()
+	defer store.backupMu.Unlock()
+	return store.createBackup(ctx, time.Now(), false, core)
+}
+
+func (store *Store) createBackup(ctx context.Context, now time.Time, automatic, core bool) (string, BackupManifest, error) {
+	return store.createBackupSnapshot(ctx, now, automatic, core, "", "")
+}
+
+func (store *Store) createBackupSnapshot(ctx context.Context, now time.Time, automatic, core bool, purpose, schema string) (string, BackupManifest, error) {
 	store.archiveMu.RLock()
 	defer store.archiveMu.RUnlock()
-	manifest := BackupManifest{Version: 1, CreatedAt: time.Now().UnixMilli(), Files: []BackupFile{}}
+	manifest := BackupManifest{Version: 1, CreatedAt: now.UnixMilli(), Automatic: automatic, Scope: "full", Purpose: purpose, Schema: schema, Files: []BackupFile{}}
+	if core {
+		manifest.Scope = "core"
+	}
 	root, err := os.OpenRoot(store.dataDir)
 	if err != nil {
 		return "", manifest, err
@@ -57,7 +78,7 @@ func (store *Store) CreateBackup(ctx context.Context) (string, BackupManifest, e
 	if usage.SQLite > budget {
 		return "", manifest, errors.New("SQLite snapshot would exceed the backup budget")
 	}
-	name := fmt.Sprintf("talon-%s-%s", time.Now().UTC().Format("20060102T150405Z"), rand.Text())
+	name := fmt.Sprintf("talon-%s-%s", now.UTC().Format("20060102T150405Z"), rand.Text())
 	stage := filepath.Join("backups", name+".pending")
 	if err := root.Mkdir(stage, 0700); err != nil {
 		return "", manifest, err
@@ -65,6 +86,21 @@ func (store *Store) CreateBackup(ctx context.Context) (string, BackupManifest, e
 	defer root.RemoveAll(stage)
 	dest := filepath.Join(store.dataDir, stage, "talon.db")
 	if _, err := store.db.ExecContext(ctx, `VACUUM INTO ?`, dest); err != nil {
+		return "", manifest, err
+	}
+	if _, err := describeBackupFile(root, filepath.Join(stage, "talon.db"), budget); err != nil {
+		return "", manifest, err
+	}
+	if core {
+		if err := dropArchiveReferences(ctx, dest); err != nil {
+			return "", manifest, err
+		}
+	}
+	file, err := root.OpenFile(filepath.Join(stage, "talon.db"), os.O_RDWR, 0600)
+	if err != nil {
+		return "", manifest, err
+	}
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
 		return "", manifest, err
 	}
 	staged, err := root.OpenRoot(stage)
@@ -104,7 +140,18 @@ func (store *Store) CreateBackup(ctx context.Context) (string, BackupManifest, e
 	if err != nil {
 		return "", manifest, err
 	}
-	if err := staged.WriteFile("manifest.json", body, 0600); err != nil {
+	if len(body) > backupManifestLimit {
+		return "", manifest, errors.New("backup manifest exceeds size limit")
+	}
+	if int64(len(body)) > budget-total {
+		return "", manifest, errors.New("backup manifest would exceed the remaining budget")
+	}
+	file, err = staged.OpenFile("manifest.json", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", manifest, err
+	}
+	_, err = file.Write(body)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
 		return "", manifest, err
 	}
 	if err := database.Close(); err != nil {
@@ -119,9 +166,47 @@ func (store *Store) CreateBackup(ctx context.Context) (string, BackupManifest, e
 	return name, manifest, nil
 }
 
+func dropArchiveReferences(ctx context.Context, path string) error {
+	db, err := sql.Open("sqlite", sqliteURI(path, "rw"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return transact(ctx, db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM bar_partition_instrument`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM bar_partition`)
+		return err
+	})
+}
+
+const backupManifestLimit = 8 << 20
+
+func readBackupManifest(root *os.Root) (BackupManifest, error) {
+	var manifest BackupManifest
+	file, err := root.Open("manifest.json")
+	if err != nil {
+		return manifest, err
+	}
+	defer file.Close()
+	body, err := io.ReadAll(io.LimitReader(file, backupManifestLimit+1))
+	if err != nil || len(body) > backupManifestLimit || json.Unmarshal(body, &manifest) != nil || manifest.Version != 1 || len(manifest.Files) == 0 {
+		return manifest, errors.New("invalid backup manifest")
+	}
+	if manifest.Scope != "" && manifest.Scope != "full" && manifest.Scope != "core" {
+		return manifest, errors.New("invalid backup scope")
+	}
+	return manifest, nil
+}
+
 func backupPartitions(ctx context.Context, db *sql.DB) ([]BackupFile, error) {
 	rows, err := db.QueryContext(ctx, `SELECT path,bytes,sha256 FROM bar_partition ORDER BY id`)
 	if err != nil {
+		var introduced bool
+		if check := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migration WHERE version='migrations/007_bar_archive.sql')`).Scan(&introduced); check == nil && !introduced {
+			return nil, nil
+		}
 		return nil, err
 	}
 	defer rows.Close()
@@ -223,14 +308,13 @@ func verifyBackupDatabase(ctx context.Context, path string, restore bool) (*sql.
 	}
 	err = nil
 	if restore {
-		var version string
-		err = db.QueryRowContext(ctx, `SELECT version FROM schema_migration ORDER BY version DESC LIMIT 1`).Scan(&version)
+		var plan migrationPlan
+		plan, err = inspectMigrations(ctx, db, migrations)
 		if err != nil {
 			return nil, err
 		}
-		paths, scanErr := fs.Glob(migrations, "migrations/*.sql")
-		if scanErr != nil || len(paths) == 0 || version > paths[len(paths)-1] {
-			err = errors.New("backup requires a newer TALON build")
+		if plan.current == "" {
+			err = errors.New("backup has no TALON migration history")
 			return nil, err
 		}
 	}
@@ -243,16 +327,9 @@ func RestoreBackup(ctx context.Context, source, destination string) error {
 		return err
 	}
 	defer root.Close()
-	file, err := root.Open("manifest.json")
+	manifest, err := readBackupManifest(root)
 	if err != nil {
 		return err
-	}
-	const manifestLimit = 8 << 20
-	body, err := io.ReadAll(io.LimitReader(file, manifestLimit+1))
-	file.Close()
-	var manifest BackupManifest
-	if err != nil || len(body) > manifestLimit || json.Unmarshal(body, &manifest) != nil || manifest.Version != 1 || len(manifest.Files) == 0 {
-		return errors.New("invalid backup manifest")
 	}
 	byName := map[string]BackupFile{}
 	var bytes int64
@@ -325,6 +402,9 @@ func RestoreBackup(ctx context.Context, source, destination string) error {
 		return err
 	}
 	err = transact(ctx, restored.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM storage_usage_sample`); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE strategy_external SET status='uncertain',last_status='backup_restored' WHERE status IN ('pending','sending')`); err != nil {
 			return err
 		}

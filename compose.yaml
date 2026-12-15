@@ -1,0 +1,45 @@
+services:
+  talon:
+    image: "talon-local:${TALON_VERSION:-dev}"
+    pull_policy: never
+    build:
+      context: .
+      args:
+        TALON_VERSION: "${TALON_VERSION:-dev}"
+    command:
+      - -listen=0.0.0.0:18760
+      - "-container-host=127.0.0.1:${TALON_PORT:-18760}"
+      - "-data-dir=/data/${TALON_DATA_DIR_NAME:-workspace}"
+      - "-offline=${TALON_OFFLINE:-false}"
+    environment:
+      GOMEMLIMIT: "${TALON_GO_MEMORY_LIMIT:-512MiB}"
+      TALON_FEISHU_WEBHOOK: "${TALON_FEISHU_WEBHOOK:-}"
+      TALON_ALERT_WEBHOOK: "${TALON_ALERT_WEBHOOK:-}"
+    ports:
+      - "127.0.0.1:${TALON_PORT:-18760}:18760"
+    volumes:
+      - talon_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/talon", "-health-probe", "-listen=0.0.0.0:18760", "-container-host=127.0.0.1:${TALON_PORT:-18760}"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  talon_data:

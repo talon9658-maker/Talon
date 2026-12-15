@@ -1,0 +1,36 @@
+param(
+    [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-zA-Z][0-9a-zA-Z._-]{0,63}$')][string]$Version,
+    [string]$OutputDirectory = 'bin/release'
+)
+
+$ErrorActionPreference = 'Stop'
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$image = "talon-local:$Version"
+
+Push-Location $ProjectRoot
+try {
+    $metadata = docker image inspect $image --format '{{json .}}' | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $metadata.Os -ne 'linux' -or $metadata.Config.User -ne '10001:10001') { throw "Build the TALON Linux image before packaging: $image" }
+    $name = "TALON-$Version-linux-$($metadata.Architecture)-compose"
+    $stage = Join-Path $destination $name
+    $archive = "$stage.zip"
+    if ((Test-Path -LiteralPath $stage) -or (Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath "$archive.sha256")) {
+        throw "Package destination already exists: $stage"
+    }
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    Copy-Item -LiteralPath 'compose.yaml' -Destination $stage
+    (Get-Content -Raw -LiteralPath '.env.example') -replace '(?m)^TALON_VERSION=.*$', "TALON_VERSION=$Version" |
+        Set-Content -LiteralPath (Join-Path $stage '.env.example') -Encoding ascii
+    Copy-Item -LiteralPath 'docs/10_部署与运维/04_Windows_Docker_Compose部署.md' -Destination (Join-Path $stage 'DOCKER.md')
+    docker image save --output (Join-Path $stage 'talon-image.tar') $image
+    if ($LASTEXITCODE -ne 0) { throw 'Docker image export failed.' }
+    [ordered]@{ image = $image; imageId = $metadata.Id; architecture = $metadata.Architecture } | ConvertTo-Json |
+        Set-Content -LiteralPath (Join-Path $stage 'image.json') -Encoding ascii
+    Compress-Archive -LiteralPath $stage -DestinationPath $archive -CompressionLevel Optimal
+    $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$digest  $name.zip" | Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
+    Write-Output $archive
+} finally {
+    Pop-Location
+}

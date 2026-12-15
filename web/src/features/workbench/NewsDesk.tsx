@@ -1,15 +1,20 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { request } from '../../shared/api/market';
+import { request, type HistoricalSlice, type Kind } from '../../shared/api/market';
 
 type Article = { source: string; title: string; url: string; published_at: number; available_at: number };
-type Event = { id: string; category: string; first_available_at: number; articles: Article[]; assessment: { credibility: number; importance: number | null; reason: string } };
+type Direction = 'positive' | 'negative' | 'neutral' | 'unknown';
+type DirectionReview = { id: string; direction: Direction; note: string; reviewed_at: number };
+type Event = { id: string; category: string; first_available_at: number; revision_id: string; direction_review: DirectionReview | null; articles: Article[]; assessment: { credibility: number; importance: number | null; reason: string } };
 type Source = { key: string; name: string; status: string; success_at: number; error?: string };
-type Alert = { event_id: string; title: string; url: string; importance: number; emitted_at: number };
+type Alert = { event_id: string; title: string; url: string; importance: number; emitted_at: number; rule: string; monitor_count: number };
+type NewsAnomaly = { episode_id: string; asset_id: string; instrument_id: string; symbol: string; market: Kind; direction: string; kind: string; observed_at: number; as_of: number; match: string };
+type AnomalyContext = { state: string; window_minutes: number; truncated: boolean; data: NewsAnomaly[] };
 
 const categories: Record<string, string> = { '': '全部', macro: '宏观', regulation: '监管', world: '国际', security: '安全', exchange: '交易所', project: '项目' };
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
+const directions: Record<Direction, string> = { positive: '正面', negative: '负面', neutral: '中性／更正后不再适用', unknown: '不确定' };
 
-export default function NewsDesk() {
+export default function NewsDesk({ historical, onHistory, onLatest }: { historical?: { id: string; asOf: number }; onHistory: (slice: HistoricalSlice) => void; onLatest: () => void }) {
   const [category, setCategory] = useState('');
   const [selectedID, setSelectedID] = useState<string>();
   const [events, setEvents] = useState<Event[]>();
@@ -28,6 +33,11 @@ export default function NewsDesk() {
     const read = async () => {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
       try {
+        if (historical) {
+          const pinned = await request<{ data: Event }>(`/news-events/${encodeURIComponent(historical.id)}?as_of=${historical.asOf}`, { signal });
+          if (!controller.signal.aborted) { setEvents([pinned.data]); setError(false); }
+          return;
+        }
         const [next, coverage, notices] = await Promise.all([
           request<{ data: Event[] }>(`/news-events?category=${encodeURIComponent(category)}`, { signal }),
           request<{ data: Source[] }>('/news-sources', { signal }),
@@ -44,9 +54,9 @@ export default function NewsDesk() {
       }
     };
     void read();
-    const timer = window.setInterval(() => void read(), 30000);
+    const timer = historical ? undefined : window.setInterval(() => void read(), 30000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [category, reload]);
+  }, [category, reload, historical]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -65,12 +75,13 @@ export default function NewsDesk() {
 
   const selected = events?.find((event) => event.id === selectedID) ?? events?.[0];
   const origin = new Map(sources.map((source) => [source.key, source.name]));
-  const fingerprint = (event: Event) => `${event.id}:${event.articles[0].available_at}:${event.articles.length}`;
+  const fingerprint = (event: Event) => `${event.id}:${event.revision_id}:${event.direction_review?.id ?? ''}:${event.articles.length}`;
   const seen = new Set(events?.map(fingerprint));
   const count = unseen?.filter((event) => !seen.has(fingerprint(event))).length ?? 0;
 
   return <section className="panel news-desk" aria-labelledby="news-heading">
-    <header className="panel-heading"><h2 id="news-heading">新闻情报</h2><button className="local-action" onClick={() => { setManualError(''); setManual({ title: '', url: '', category: 'exchange', published: '' }); }}>录入新闻</button></header>
+    <header className="panel-heading"><h2 id="news-heading">新闻情报</h2>{historical ? <button className="local-action" onClick={onLatest}>返回最新新闻</button> : <button className="local-action" onClick={() => { setManualError(''); setManual({ title: '', url: '', category: 'exchange', published: '' }); }}>录入新闻</button>}</header>
+    {historical && <p className="detail-note">按异动时点查看：北京时间 {date.format(historical.asOf)} · 不显示之后采集的版本。</p>}
     {error && <p className="table-error" role="alert">暂时无法读取情报</p>}
     {manual && <form className="calendar-editor" onSubmit={(event) => void submit(event)}>
       <label>标题<input required value={manual.title} onChange={(event) => setManual({ ...manual, title: event.target.value })} /></label>
@@ -80,9 +91,10 @@ export default function NewsDesk() {
       <div><button className="local-action" type="submit" disabled={saving}>保存新闻</button><button className="local-action" type="button" disabled={saving} onClick={() => setManual(undefined)}>关闭</button></div>
       {manualError && <p role="alert" className="table-error">{manualError}</p>}
     </form>}
-    {alerts.length > 0 && <aside className="calendar-reminders" aria-label="重大情报提醒"><h3>重大情报提醒</h3><ul>{alerts.map((alert) => <li key={alert.event_id}><a href={alert.url} target="_blank" rel="noreferrer noopener">{alert.title}</a> · 重要度 {alert.importance} · {date.format(alert.emitted_at)}</li>)}</ul></aside>}
+    {alerts.length > 0 && <aside className="calendar-reminders" aria-label="重大情报提醒"><h3>重大情报提醒</h3><ul>{alerts.map((alert) => <li key={alert.event_id}><a href={alert.url} target="_blank" rel="noreferrer noopener">{alert.title}</a>{alert.rule === 'S022' ? ' · S022 官方政策' : ''} · 重要度 {alert.importance} · {date.format(alert.emitted_at)}{alert.monitor_count > 0 ? ` · 已为 ${alert.monitor_count} 个标的申请临时 L3` : ' · 仅事件提醒'}</li>)}</ul></aside>}
     <div className="news-layout">
       <aside aria-label="新闻分类与来源">
+        {historical ? <span className="detail-note">历史证据</span> : <>
         <div className="news-filters">
           {Object.entries(categories).map(([key, label]) => <button key={label} aria-pressed={category === key} onClick={() => {
             if (category === key) return;
@@ -91,7 +103,7 @@ export default function NewsDesk() {
         </div>
         <ul className="source-list">{sources.map((source) => <li key={source.key} title={source.error}>
           <strong>{source.name}</strong><span>{source.status === 'ready' ? `已更新 ${date.format(source.success_at)}` : source.status === 'pending' ? '等待采集' : '来源不可用'}</span>
-        </li>)}</ul>
+        </li>)}</ul></>}
       </aside>
       <div className="news-inbox">
         {count > 0 && <button className="news-updates" onClick={() => { setEvents(unseen); setUnseen(undefined); }}>查看 {count} 条更新</button>}
@@ -105,13 +117,80 @@ export default function NewsDesk() {
         {selected && <>
           <h3>{selected.articles[0].title}</h3>
           <p className="detail-note">首次采集于 {date.format(selected.first_available_at)}</p>
-          <p className="detail-note" title={selected.assessment.reason}>来源可信参考 {selected.assessment.credibility} · 重要度 {selected.assessment.importance ?? '待判断'} · 价格方向待判断</p>
+          <p className="detail-note" title={selected.assessment.reason}>来源可信参考 {selected.assessment.credibility} · 重要度 {selected.assessment.importance ?? '待判断'}</p>
           <ul>{selected.articles.map((article) => <li key={`${article.source}:${article.url}:${article.available_at}:${article.title}`}>
             <a href={article.url} target="_blank" rel="noreferrer noopener">{article.title}</a>
             <span>{origin.get(article.source) ?? (article.source === 'manual' ? '手动录入' : article.source)} · {article.published_at ? `发布 ${date.format(article.published_at)}` : '来源未提供有效发布时间'} · 采集 {date.format(article.available_at)}</span>
           </li>)}</ul>
+          <NewsDirection key={fingerprint(selected)} event={selected} historical={!!historical} onSaved={() => setReload((value) => value + 1)} />
+          <NewsAnomalies key={selected.id} eventID={selected.id} asOf={historical?.asOf} onHistory={onHistory} />
         </>}
       </article>
     </div>
   </section>;
+}
+
+function NewsDirection({ event, historical, onSaved }: { event: Event; historical: boolean; onSaved: () => void }) {
+  const review = event.direction_review;
+  const [open, setOpen] = useState(false);
+  const [direction, setDirection] = useState<Direction>(review?.direction ?? 'unknown');
+  const [note, setNote] = useState(review?.note ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(submission: FormEvent) {
+    submission.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await request(`/news-events/${encodeURIComponent(event.id)}/direction-review`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000),
+        body: JSON.stringify({ revision_id: event.revision_id, review_id: review?.id ?? '', direction, note }),
+      });
+      setOpen(false);
+      onSaved();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '保存核验失败');
+    } finally { setBusy(false); }
+  }
+  return <section aria-label="新闻方向核验">
+    <p className="detail-note">人工方向：{review ? `${directions[review.direction]} · 北京时间 ${date.format(review.reviewed_at)}` : '当前版本未核验'}</p>
+    {review && <p>{review.note}</p>}
+    {!historical && !open && <button type="button" className="local-action" onClick={() => setOpen(true)}>核验当前版本方向</button>}
+    {!historical && open && <form className="calendar-editor" onSubmit={(submission) => void submit(submission)}>
+      <p className="detail-note">标签是本地分析，不预测价格。保存后可参与新闻因子和策略门禁；报道更正后须重新核验。</p>
+      <label>影响方向<select value={direction} disabled={busy} onChange={(change) => setDirection(change.target.value as Direction)}>{Object.entries(directions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label>核验依据<textarea required maxLength={480} value={note} disabled={busy} onChange={(change) => setNote(change.target.value)} /></label>
+      <div><button type="submit" className="local-action" disabled={busy || !note.trim()}>保存方向核验</button><button type="button" className="local-action" disabled={busy} onClick={() => setOpen(false)}>关闭</button></div>
+      {error && <p role="alert" className="table-error">{error}</p>}
+    </form>}
+  </section>;
+}
+
+function NewsAnomalies({ eventID, asOf, onHistory }: { eventID: string; asOf?: number; onHistory: (slice: HistoricalSlice) => void }) {
+  const [result, setResult] = useState<AnomalyContext>();
+  const [error, setError] = useState(false);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const query = asOf === undefined ? '' : `?as_of=${asOf}`;
+    void request<AnomalyContext>(`/news-events/${encodeURIComponent(eventID)}/anomalies${query}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) }).then(
+      (context) => { if (!controller.signal.aborted) { setResult(context); setError(false); } },
+      () => { if (!controller.signal.aborted) setError(true); },
+    );
+    return () => controller.abort();
+  }, [open, eventID, asOf]);
+
+  return <details className="news-context" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>关联市场异动</summary>
+    <p className="detail-note">只筛新闻已发布且入库后、发布时间起 24 小时内的已记录异动；相关不等于因果。</p>
+    {error ? <p role="alert">关联异动读取失败</p> : !result ? <p>正在读取关联异动</p> : <>
+      {result.data.length ? <ul>{result.data.map((item) => <li key={item.episode_id}>
+        <strong>{item.symbol} · {item.market === 'SPOT' ? '现货' : '永续'}</strong>
+        <span>{item.match === 'asset' ? '标的匹配' : '宏观主题'} · {item.direction === 'up' ? '上涨侧' : item.direction === 'down' ? '下跌侧' : '成交活跃'} · 北京时间 {date.format(item.observed_at)}</span>
+        <button className="local-action" onClick={() => onHistory({ item: { id: item.instrument_id, asset_id: item.asset_id, symbol: item.symbol }, kind: item.market, asOf: item.as_of, observedAt: item.observed_at })}>查看历史切片</button>
+      </li>)}</ul> : <p>{result.state === 'published_time_unknown' ? '缺少有效发布时间，无法按时间关联。' : '已保存的异动中未检出匹配记录；不代表市场没有波动。'}</p>}
+      {result.truncated && <p className="detail-note">结果达到展示或扫描上限，不代表已穷尽关联。</p>}
+    </>}
+  </details>;
 }

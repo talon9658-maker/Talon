@@ -20,6 +20,31 @@ var bitcoin = regexp.MustCompile(`(?i)(\bbitcoin\b|\bBTC/USDT\b|\bBTCUSDT\b|比�
 var ethereum = regexp.MustCompile(`(?i)(\bethereum\b|\bETH/USDT\b|\bETHUSDT\b|以太坊)`)
 var globalMacro = regexp.MustCompile(`(?i)\b(federal open market committee|fomc|federal funds rate|consumer price index|employment situation)\b`)
 var material = regexp.MustCompile(`(?i)\b(approv\w+|reject\w+|delist\w+|interest rate|federal funds rate|consumer price index|exploit\w+|breach\w+|vulnerabilit\w+)\b`)
+var pairToken = regexp.MustCompile(`^[\p{L}\p{N}]{1,44}USDT$`)
+
+func ExplicitPairs(title string) []string {
+	var pairs []string
+	for word := range strings.FieldsSeq(strings.ToUpper(title)) {
+		symbol := strings.ReplaceAll(strings.Trim(word, "()[]:,.?!\"'"), "/", "")
+		if pairToken.MatchString(symbol) && !slices.Contains(pairs, symbol) {
+			pairs = append(pairs, symbol)
+			if len(pairs) == 12 {
+				break
+			}
+		}
+	}
+	for index, matches := range []bool{bitcoin.MatchString(title), ethereum.MatchString(title)} {
+		symbol := [...]string{"BTCUSDT", "ETHUSDT"}[index]
+		if matches && !slices.Contains(pairs, symbol) {
+			pairs = append(pairs, symbol)
+		}
+	}
+	return pairs
+}
+
+func OfficialPolicy(source, category string) bool {
+	return source == "fed" && category == "macro" || source == "sec" && category == "regulation"
+}
 
 func MatchesAsset(title, ticker, symbol string) bool {
 	if symbol != "" {
@@ -41,6 +66,10 @@ func MatchesAsset(title, ticker, symbol string) bool {
 }
 
 func Assess(source, category, title string, published, asOf int64) Assessment {
+	return AssessWithAssetMatch(source, category, title, published, asOf, false)
+}
+
+func AssessWithAssetMatch(source, category, title string, published, asOf int64, explicitMarketMatch bool) Assessment {
 	result := Assessment{Credibility: 20, Scope: "unknown", Direction: "unknown", Version: 1, Reason: "未建立市场相关性"}
 	if slices.Contains([]string{"fed", "sec", "un", "cisa"}, source) {
 		result.Credibility = 90
@@ -50,7 +79,7 @@ func Assess(source, category, title string, published, asOf int64) Assessment {
 		scope = 30
 		result.Scope = "market"
 	}
-	if scope == 0 && (bitcoin.MatchString(title) || ethereum.MatchString(title)) {
+	if scope == 0 && (explicitMarketMatch || bitcoin.MatchString(title) || ethereum.MatchString(title)) {
 		scope = 10
 		result.Scope = "asset"
 	}

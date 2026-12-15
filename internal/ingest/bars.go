@@ -21,7 +21,7 @@ func runWatchedBars(ctx context.Context, kind market.Kind, client binance.Client
 	var stop context.CancelFunc
 	var done chan struct{}
 	refresh := func() {
-		targets, err := store.MonitoredTargets(ctx, kind, watchedBarLimit)
+		targets, err := barTargets(ctx, store, kind, time.Now().UnixMilli())
 		if err != nil {
 			if ctx.Err() == nil {
 				logger.Warn("读取自选 K 线订阅失败", "kind", kind, "error", err)
@@ -74,6 +74,33 @@ func runWatchedBars(ctx context.Context, kind market.Kind, client binance.Client
 	}
 }
 
+func barTargets(ctx context.Context, store *storage.Store, kind market.Kind, now int64) ([]storage.BarTarget, error) {
+	tracking, err := store.TrackingTargets(ctx, kind, now, 5)
+	if err != nil {
+		return nil, err
+	}
+	monitored, err := store.MonitoredTargets(ctx, kind, watchedBarLimit)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[int64]bool{}
+	result := make([]storage.BarTarget, 0, watchedBarLimit)
+	for _, segment := range [][]storage.BarTarget{tracking, monitored} {
+		for _, target := range segment {
+			if seen[target.ID] {
+				continue
+			}
+			seen[target.ID] = true
+			// K-line subscriptions do not depend on the depth price tick.
+			result = append(result, storage.BarTarget{ID: target.ID, Symbol: target.Symbol})
+			if len(result) == watchedBarLimit {
+				return result, nil
+			}
+		}
+	}
+	return result, nil
+}
+
 func collectBars(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, logger *slog.Logger, targets []storage.BarTarget) {
 	ids := make(map[string]int64, len(targets))
 	symbols := make([]string, 0, len(targets))
@@ -106,6 +133,9 @@ func collectBars(ctx context.Context, kind market.Kind, client binance.Client, s
 			}
 			if bar.Closed {
 				instrument := ids[symbol]
+				if err := rollupClosedBars(ctx, store, instrument, bar.OpenAt+realtimeBarStep); err != nil {
+					return err
+				}
 				rows, err := store.Bars(ctx, instrument, realtimeBarStep, bar.OpenAt-20*realtimeBarStep, bar.OpenAt+realtimeBarStep)
 				if err != nil {
 					return err
@@ -119,7 +149,7 @@ func collectBars(ctx context.Context, kind market.Kind, client binance.Client, s
 				}
 				if previous > 0 && previous > lastRepair[symbol] {
 					lastRepair[symbol] = previous
-					if err := fillRecentBars(ctx, client, store, []storage.BarTarget{{ID: instrument, Symbol: symbol}}, bar.OpenAt); err != nil {
+					if err := fillRecentBars(ctx, client, store, []storage.BarTarget{{ID: instrument, Symbol: symbol}}, bar.OpenAt+realtimeBarStep); err != nil {
 						return err
 					}
 				}
@@ -156,6 +186,50 @@ func fillRecentBars(ctx context.Context, client binance.Client, store *storage.S
 			return err
 		}
 		if err := store.SaveBars(ctx, target.ID, realtimeBarStep, bars); err != nil {
+			return err
+		}
+		for end := max(left+realtimeBarStep, to-60*realtimeBarStep); end <= right; end += realtimeBarStep {
+			if end%(5*realtimeBarStep) == 0 {
+				if err := rollupClosedBars(ctx, store, target.ID, end); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func rollupClosedBars(ctx context.Context, store *storage.Store, id, end int64) error {
+	if end%(5*realtimeBarStep) != 0 {
+		return nil
+	}
+	asOf := time.Now().UnixMilli()
+	for _, width := range []int64{5, 15, 60, 240, 1440} {
+		step := width * realtimeBarStep
+		if end%step != 0 {
+			continue
+		}
+		current, err := store.BarsAsOf(ctx, id, step, end-step, end, asOf)
+		if err != nil {
+			return err
+		}
+		if len(current) > 0 {
+			continue
+		}
+		inputStep := realtimeBarStep
+		if width >= 240 {
+			inputStep = 60 * realtimeBarStep
+		}
+		rows, err := store.BarsAsOf(ctx, id, inputStep, end-step, end, asOf)
+		if err != nil {
+			return err
+		}
+		bar, ok := market.RollupBars(rows, end-step, inputStep, step, asOf)
+		if !ok {
+			continue
+		}
+		bar.AvailableAt = asOf
+		if err := store.SaveBars(ctx, id, step, []market.Bar{bar}); err != nil {
 			return err
 		}
 	}

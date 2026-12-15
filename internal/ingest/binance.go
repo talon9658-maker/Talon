@@ -16,12 +16,12 @@ import (
 
 func Run(ctx context.Context, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, logger *slog.Logger) {
 	var workers sync.WaitGroup
+	workers.Go(func() { runPriceScan(ctx, store, quotes, logger) })
 	for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
 		workers.Go(func() {
 			client := binance.Client{HTTP: &http.Client{Timeout: 12 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}
 			runMarket(ctx, kind, client, store, quotes, logger)
 		})
-		workers.Go(func() { runPriceScan(ctx, kind, store, quotes, logger) })
 		workers.Go(func() {
 			runDepth(ctx, kind, binance.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, depth, logger)
 		})
@@ -32,7 +32,13 @@ func Run(ctx context.Context, store *storage.Store, quotes *market.Quotes, depth
 			client := binance.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}
 			runWatchedBars(ctx, kind, client, store, logger)
 		})
+		workers.Go(func() {
+			runStrategyBars(ctx, kind, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
+		})
 		if kind == market.Perpetual {
+			workers.Go(func() {
+				runOIHistory(ctx, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
+			})
 			workers.Go(func() {
 				runRatios(ctx, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
 			})
@@ -51,7 +57,7 @@ func runMarket(ctx context.Context, kind market.Kind, client binance.Client, sto
 	workers.Go(func() { refreshCatalog(ctx, kind, client, store, quotes, logger, ready) })
 	select {
 	case <-ready:
-		runStream(ctx, kind, client, quotes, logger)
+		runStream(ctx, kind, client, store, quotes, logger)
 	case <-ctx.Done():
 	}
 	workers.Wait()
@@ -59,6 +65,7 @@ func runMarket(ctx context.Context, kind market.Kind, client binance.Client, sto
 
 func refreshCatalog(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, quotes *market.Quotes, logger *slog.Logger, ready chan struct{}) {
 	var started bool
+	var diagnostics quoteQualityRecorder
 	reload := func() error {
 		symbols, err := store.TradingSymbols(ctx, kind)
 		if err != nil {
@@ -88,9 +95,11 @@ func refreshCatalog(ctx context.Context, kind market.Kind, client binance.Client
 		}
 		if err != nil {
 			quotes.CatalogStatus(kind, failureStatus(err), reason(err), now)
+			diagnostics.observe(ctx, store, logger, kind, "catalog", failureStatus(err), quoteFailureCode(err), now)
 			logger.Warn("刷新 Binance 目录失败", "kind", kind, "error", err)
 		} else {
 			quotes.CatalogStatus(kind, "ready", "", now)
+			diagnostics.observe(ctx, store, logger, kind, "catalog", "healthy", 0, now)
 			logger.Info("已刷新 Binance 目录", "kind", kind, "included", len(catalog.Listings), "excluded", len(catalog.Excluded), "pending", len(catalog.Pending))
 		}
 		if !wait(ctx, retryDelay(err, 5*time.Minute)) {
@@ -99,7 +108,16 @@ func refreshCatalog(ctx context.Context, kind market.Kind, client binance.Client
 	}
 }
 
-func runStream(ctx context.Context, kind market.Kind, client binance.Client, quotes *market.Quotes, logger *slog.Logger) {
+func runStream(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, quotes *market.Quotes, logger *slog.Logger) {
+	var diagnostics quoteQualityRecorder
+	watchCtx, cancel := context.WithCancel(ctx)
+	var watcher sync.WaitGroup
+	watcher.Go(func() {
+		for wait(watchCtx, 5*time.Second) {
+			diagnostics.checkSilence(watchCtx, store, quotes, logger, kind)
+		}
+	})
+	defer func() { cancel(); watcher.Wait() }()
 	backoff := time.Second
 	for ctx.Err() == nil {
 		quotes.StreamStatus(kind, "connecting", "")
@@ -112,15 +130,17 @@ func runStream(ctx context.Context, kind market.Kind, client binance.Client, quo
 		}
 		var failure *binance.HTTPError
 		if !errors.As(err, &failure) || (failure.Status != 451 && failure.Status != 403 && failure.Status != 429 && failure.Status != 418) {
-			err = client.Stream(ctx, func(batch []market.Ticker) {
-				quotes.Apply(kind, batch, time.Now(), true)
-				backoff = time.Second
+			err = client.Stream(ctx, func(batch []market.Ticker, received time.Time) {
+				if diagnostics.applyStream(ctx, store, quotes, logger, kind, batch, received) {
+					backoff = time.Second
+				}
 			})
 		}
 		if ctx.Err() != nil {
 			return
 		}
 		quotes.StreamStatus(kind, failureStatus(err), reason(err))
+		diagnostics.observe(ctx, store, logger, kind, "stream", failureStatus(err), quoteFailureCode(err), time.Now())
 		logger.Warn("Binance 行情流已断开", "kind", kind, "error", err)
 		if !wait(ctx, retryDelay(err, backoff+time.Duration(rand.Int64N(int64(backoff/2))))) {
 			return

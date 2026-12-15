@@ -108,6 +108,34 @@ type BarTarget struct {
 	Tick   string
 }
 
+func (store *Store) TrackingTargets(ctx context.Context, kind market.Kind, now int64, limit int) ([]BarTarget, error) {
+	rows, err := store.db.QueryContext(ctx, `WITH pending AS (
+		SELECT i.id,i.symbol,i.venue_id,MIN(s.cutoff_at) AS oldest
+		FROM strategy_track t JOIN strategy_signal s ON s.id=t.signal_id JOIN instrument i ON i.id=s.instrument_id
+		LEFT JOIN strategy_track_result result ON (result.signal_id,result.horizon_ms)=(t.signal_id,t.horizon_ms)
+		JOIN venue v ON v.id=i.venue_id
+		WHERE v.code='binance' AND i.kind=? AND i.status='TRADING' AND result.signal_id IS NULL
+		AND s.evaluated_at<=? AND t.due_at>=? GROUP BY i.id ORDER BY oldest,i.id LIMIT ?
+	), targets AS (
+		SELECT id,symbol,1 AS priority,oldest FROM pending UNION ALL
+		SELECT btc.id,btc.symbol,0,MIN(p.oldest) FROM pending p JOIN instrument btc ON btc.venue_id=p.venue_id
+		AND btc.kind=? AND btc.symbol='BTCUSDT' AND btc.status='TRADING' GROUP BY btc.id
+	) SELECT id,symbol FROM targets GROUP BY id ORDER BY MIN(priority),MIN(oldest),id`, kind, now, now-60000, limit, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]BarTarget, 0, limit+1)
+	for rows.Next() {
+		var target BarTarget
+		if err := rows.Scan(&target.ID, &target.Symbol); err != nil {
+			return nil, err
+		}
+		result = append(result, target)
+	}
+	return result, rows.Err()
+}
+
 func (store *Store) MonitoredTargets(ctx context.Context, kind market.Kind, limit int) ([]BarTarget, error) {
 	return store.MonitorTargetsAtLevel(ctx, kind, limit, 2)
 }
@@ -168,6 +196,10 @@ func (store *Store) BarsAsOf(ctx context.Context, id, step, from, to, asOf int64
 func (store *Store) Bars(ctx context.Context, id, step, from, to int64) ([]market.Bar, error) {
 	store.archiveMu.RLock()
 	defer store.archiveMu.RUnlock()
+	return store.currentBars(ctx, id, step, from, to)
+}
+
+func (store *Store) currentBars(ctx context.Context, id, step, from, to int64) ([]market.Bar, error) {
 	rows, err := store.db.QueryContext(ctx, `SELECT open_at,open_value,high_value,low_value,close_value,base_volume,quote_volume,closed,available_at
 		FROM bar_stage WHERE instrument_id=? AND interval_ms=? AND open_at>=? AND open_at<? ORDER BY open_at`, id, step, from, to)
 	local, err := scanBars(rows, err)

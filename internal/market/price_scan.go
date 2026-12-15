@@ -18,21 +18,34 @@ type PriceScanner struct {
 	history map[string]*[scanWindow + 1]scanPoint
 }
 
-func (quotes *Quotes) ScanPrices(kind Kind, now time.Time) map[string]Ticker {
+type PriceScanFrame struct {
+	Quotes        map[string]Ticker
+	State         SourceState
+	Interruptions uint64
+}
+
+func PriceScanSourceReady(state SourceState, timeMS int64) bool {
+	return state.Catalog == "ready" && state.CatalogAt > 0 && state.CatalogAt <= timeMS && timeMS-state.CatalogAt <= (15*time.Minute).Milliseconds() && FreshQuote(state, timeMS)
+}
+
+func (quotes *Quotes) PriceScanFrames(now time.Time) (PriceScanFrame, PriceScanFrame) {
 	quotes.mu.RLock()
 	defer quotes.mu.RUnlock()
-	book := quotes.markets[kind]
-	result := make(map[string]Ticker)
 	stamp := now.UnixMilli()
-	if book.state.Stream != "online" {
+	frame := func(book *quoteBook) PriceScanFrame {
+		result := PriceScanFrame{State: book.state, Interruptions: book.metrics.Interruptions}
+		if book.state.Stream != "online" {
+			return result
+		}
+		result.Quotes = make(map[string]Ticker)
+		for symbol, quote := range book.quotes {
+			if book.live[symbol] && quote.ObservedAt <= stamp && stamp-quote.ObservedAt <= 30000 && quote.ReceivedAt <= stamp && stamp-quote.ReceivedAt <= 20000 {
+				result.Quotes[symbol] = quote
+			}
+		}
 		return result
 	}
-	for symbol, quote := range book.quotes {
-		if book.live[symbol] && quote.ObservedAt <= stamp && stamp-quote.ObservedAt <= 30000 && stamp-quote.ReceivedAt <= 20000 {
-			result[symbol] = quote
-		}
-	}
-	return result
+	return frame(quotes.markets[Spot]), frame(quotes.markets[Perpetual])
 }
 
 func (scanner *PriceScanner) Observe(now time.Time, quotes map[string]Ticker) map[string][]AnomalyCandidate {

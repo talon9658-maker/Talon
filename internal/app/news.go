@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,12 +10,104 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"talon/internal/news"
 	"talon/internal/storage"
 	"time"
 )
 
 func registerNews(mux *http.ServeMux, store *storage.Store) {
+	var newsHeatQuery sync.Mutex
+	mux.HandleFunc("GET /api/v1/news-heat", func(writer http.ResponseWriter, request *http.Request) {
+		params := request.URL.Query()
+		asset, err := strconv.ParseInt(params.Get("asset_id"), 10, 64)
+		if err != nil || asset <= 0 {
+			apiError(writer, 400, "invalid_asset", "资产标识无效")
+			return
+		}
+		asOf := time.Now().UnixMilli()
+		if raw := params.Get("as_of"); raw != "" {
+			parsed, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || parsed <= 0 || parsed > asOf {
+				apiError(writer, 400, "invalid_as_of", "as_of 必须是当前时刻以前的 UTC 毫秒")
+				return
+			}
+			asOf = parsed
+		}
+		if !newsHeatQuery.TryLock() {
+			apiError(writer, 503, "news_heat_busy", "正在计算另一项新闻热度，请稍后再试")
+			return
+		}
+		defer newsHeatQuery.Unlock()
+		ctx, cancel := context.WithTimeout(request.Context(), 4*time.Second)
+		defer cancel()
+		ticker, err := store.AssetTicker(ctx, asset)
+		if errors.Is(err, sql.ErrNoRows) {
+			apiError(writer, 404, "asset_not_found", "资产不存在")
+			return
+		}
+		if err == nil {
+			result, err := store.NewsHeat(ctx, ticker, asOf)
+			if err == nil {
+				writeJSON(writer, 200, result)
+				return
+			}
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			apiError(writer, 503, "news_heat_timeout", "新闻热度查询超时，请稍后再试")
+			return
+		}
+		apiError(writer, 500, "news_heat_read_failed", "读取新闻热度失败")
+	})
+	mux.HandleFunc("POST /api/v1/news-events/{id}/direction-review", func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.RawQuery != "" {
+			apiError(writer, 400, "invalid_news_review", "只能对当前新闻版本进行核验")
+			return
+		}
+		event, err := strconv.ParseInt(request.PathValue("id"), 10, 64)
+		if err != nil || event <= 0 {
+			apiError(writer, 400, "invalid_news_event", "新闻事件标识无效")
+			return
+		}
+		var payload struct {
+			Revision  string `json:"revision_id"`
+			Review    string `json:"review_id"`
+			Direction string `json:"direction"`
+			Note      string `json:"note"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 4096))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF {
+			apiError(writer, 400, "invalid_news_review", "核验格式无效")
+			return
+		}
+		revision, err := strconv.ParseInt(payload.Revision, 10, 64)
+		if err != nil || revision <= 0 {
+			apiError(writer, 422, "invalid_news_review", "缺少当前新闻版本")
+			return
+		}
+		var review int64
+		if payload.Review != "" {
+			review, err = strconv.ParseInt(payload.Review, 10, 64)
+			if err != nil || review <= 0 {
+				apiError(writer, 422, "invalid_news_review", "核验版本无效")
+				return
+			}
+		}
+		result, err := store.ReviewNewsDirection(request.Context(), event, revision, review, payload.Direction, payload.Note, time.Now().UnixMilli())
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
+			apiError(writer, 404, "news_event_not_found", "新闻事件不存在")
+		case errors.Is(err, storage.ErrConflict):
+			apiError(writer, 409, "news_review_conflict", "文章或核验已更新，请先查看最新版本")
+		case errors.Is(err, storage.ErrInvalidNewsReview):
+			apiError(writer, 422, "invalid_news_review", "请选择方向并填写核验依据（最多 480 字节）")
+		case err != nil:
+			apiError(writer, 500, "news_review_write_failed", "保存方向核验失败")
+		default:
+			writeJSON(writer, 201, map[string]any{"data": result})
+		}
+	})
 	mux.HandleFunc("POST /api/v1/news-events/manual", func(writer http.ResponseWriter, request *http.Request) {
 		var payload struct {
 			Category    string `json:"category"`
@@ -70,6 +164,30 @@ func registerNews(mux *http.ServeMux, store *storage.Store) {
 		}
 		writeJSON(writer, 200, map[string]any{"data": rows})
 	})
+	mux.HandleFunc("GET /api/v1/news-events/{id}", func(writer http.ResponseWriter, request *http.Request) {
+		id, asOf, ok := newsEventQuery(writer, request)
+		if !ok {
+			return
+		}
+		event, err := store.NewsEvent(request.Context(), id, asOf)
+		if err != nil {
+			writeNewsEventError(writer, err)
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"data": event, "as_of": asOf})
+	})
+	mux.HandleFunc("GET /api/v1/news-events/{id}/anomalies", func(writer http.ResponseWriter, request *http.Request) {
+		id, asOf, ok := newsEventQuery(writer, request)
+		if !ok {
+			return
+		}
+		result, err := store.NewsAnomalies(request.Context(), id, asOf)
+		if err != nil {
+			writeNewsEventError(writer, err)
+			return
+		}
+		writeJSON(writer, 200, result)
+	})
 	mux.HandleFunc("GET /api/v1/news-events", func(writer http.ResponseWriter, request *http.Request) {
 		params := request.URL.Query()
 		category := params.Get("category")
@@ -107,4 +225,30 @@ func registerNews(mux *http.ServeMux, store *storage.Store) {
 		sources = append(sources, calendar)
 		writeJSON(writer, 200, map[string]any{"data": sources})
 	})
+}
+
+func newsEventQuery(writer http.ResponseWriter, request *http.Request) (id, asOf int64, ok bool) {
+	id, err := strconv.ParseInt(request.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		apiError(writer, 400, "invalid_news_event", "新闻事件标识无效")
+		return 0, 0, false
+	}
+	asOf = time.Now().UnixMilli()
+	if value := request.URL.Query().Get("as_of"); value != "" {
+		stamp, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || stamp <= 0 || stamp > asOf {
+			apiError(writer, 400, "invalid_as_of", "as_of 必须是当前时刻以前的 UTC 毫秒")
+			return 0, 0, false
+		}
+		asOf = stamp
+	}
+	return id, asOf, true
+}
+
+func writeNewsEventError(writer http.ResponseWriter, err error) {
+	if errors.Is(err, storage.ErrNotFound) {
+		apiError(writer, 404, "news_event_not_found", "该时点没有这条新闻")
+		return
+	}
+	apiError(writer, 500, "news_read_failed", "读取新闻事件或关联异动失败")
 }

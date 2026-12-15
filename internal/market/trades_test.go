@@ -60,6 +60,26 @@ func TestTradeProfileUsesBaseVolumeAndExactBoundary(t *testing.T) {
 	}
 }
 
+func TestProfileMigrationRequiresCompatibleBinsAndReportsDirection(t *testing.T) {
+	point, prior := 9.5, 10.5
+	current := TradeWindow{ProfileStatus: "OK", BinWidth: "1", POC: &point}
+	previous := TradeWindow{ProfileStatus: "OK", BinWidth: "1", POC: &prior}
+	result := CompareTradeProfiles(current, previous, minuteMS, 2*minuteMS)
+	if result.Status != "OK" || result.Rate == nil || *result.Rate != -2.0/21 {
+		t.Fatalf("expected negative shift: %+v", result)
+	}
+	previous.BinWidth = "2"
+	result = CompareTradeProfiles(current, previous, minuteMS, 2*minuteMS)
+	if result.Status != "INCOMPATIBLE_BINS" || result.Rate != nil || result.PreviousPOC == nil {
+		t.Fatalf("incompatible distribution: %+v", result)
+	}
+	previous.BinWidth, previous.POC = "1", &point
+	result = CompareTradeProfiles(current, previous, minuteMS, 2*minuteMS)
+	if result.Status != "OK" || result.Rate == nil || *result.Rate != 0 {
+		t.Fatalf("unchanged POC is a valid zero shift: %+v", result)
+	}
+}
+
 func TestTradeThresholdsNeedCompleteLookbackAndEnoughTail(t *testing.T) {
 	hours := make([]hourAmounts, 24)
 	for index := range hours {
@@ -72,5 +92,74 @@ func TestTradeThresholdsNeedCompleteLookbackAndEnoughTail(t *testing.T) {
 	hours[0].full = false
 	if thresholds := tradeThresholds(hours); thresholds != nil {
 		t.Fatalf("partial 24h history enabled size tiers: %v", thresholds)
+	}
+}
+
+func TestTradeAccumulatorUsesClosedHourCheckpointsAfterRestart(t *testing.T) {
+	start := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC).UnixMilli()
+	var history []TradeAmountHour
+	for offset := int64(24); offset > 0; offset-- {
+		history = append(history, TradeAmountHour{OpenAt: start - offset*hourMS, Count: 300, Bins: map[int]int64{30: 300}})
+	}
+	engine := NewTradeAccumulator("0.1")
+	engine.RestoreAmountHours(history)
+	add := func(id, at int64) *TradeMinute {
+		t.Helper()
+		minute, err := engine.Push(Trade{ID: id, ObservedAt: at, Price: "100", Quantity: "2"}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return minute
+	}
+	add(1, start+1)
+	if row := add(2, start+minuteMS+1); row == nil || row.Status != "GAP" {
+		t.Fatalf("restart must not claim full first minute: %+v", row)
+	}
+	if row := add(3, start+2*minuteMS+1); row == nil || row.Status != "OK" || len(row.Thresholds) < 2 || row.Thresholds[1] != 100 || row.LargeBuy != "200" || row.ThresholdVersion != TradeAmountHistogramVersion || row.ThresholdHour != start {
+		t.Fatalf("initial credited minute missing restored thresholds: %+v", row)
+	}
+	if row := add(5, start+3*minuteMS+1); row == nil || row.Status != "GAP" {
+		t.Fatalf("sequence gap falsely completed minute: %+v", row)
+	}
+	add(6, start+4*minuteMS+1)
+	if row := add(7, start+5*minuteMS+1); row == nil || row.Status != "OK" || len(row.Thresholds) < 2 {
+		t.Fatalf("gap invalidated an already frozen previous-hour baseline: %+v", row)
+	}
+	add(8, start+hourMS+1)
+	if checkpoint := engine.TakeAmountHour(); checkpoint != nil {
+		t.Fatalf("partial hour must not be checkpointed: %+v", checkpoint)
+	}
+	add(9, start+hourMS+minuteMS+1)
+	if row := add(10, start+hourMS+2*minuteMS+1); row == nil || row.Status != "OK" || len(row.Thresholds) != 0 {
+		t.Fatalf("missing hour must prevent new threshold version: %+v", row)
+	}
+}
+
+func TestTradeAmountCheckpointProvesBothHourBoundaries(t *testing.T) {
+	start := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC).UnixMilli()
+	for _, jump := range []bool{false, true} {
+		engine := NewTradeAccumulator("0.1")
+		var row *TradeMinute
+		id := int64(1)
+		for offset := int64(-1); offset <= 60; offset++ {
+			if jump && offset == 32 {
+				continue
+			}
+			at := start + offset*minuteMS + 1000
+			var err error
+			row, err = engine.Push(Trade{ID: id, ObservedAt: at, Price: "10", Quantity: "2"}, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id++
+		}
+		sample := engine.TakeAmountHour()
+		if jump {
+			if sample != nil {
+				t.Fatalf("sparse boundary should not be saved: %+v", sample)
+			}
+		} else if sample == nil || sample.OpenAt != start || sample.Count != 60 || sample.Validate() != nil || row == nil || row.Status != "OK" || row.OpenAt != start+59*minuteMS || engine.TakeAmountHour() != nil {
+			t.Fatalf("complete hour checkpoint not emitted once: %+v, %+v", sample, row)
+		}
 	}
 }

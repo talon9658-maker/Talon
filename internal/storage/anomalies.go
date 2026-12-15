@@ -86,6 +86,9 @@ func applyAnomaly(ctx context.Context, tx *sql.Tx, id int64, candidate market.An
 			if err := freezeAnomalyAnalysis(ctx, tx, id, eventID, candidate.AvailableAt, depth); err != nil {
 				return err
 			}
+			if err := scheduleAnomalyFollowup(ctx, tx, eventID, candidate.AvailableAt); err != nil {
+				return err
+			}
 			if err := promoteOnAnomaly(ctx, tx, id, candidate.AvailableAt); err != nil {
 				return err
 			}
