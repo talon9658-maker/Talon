@@ -90,9 +90,35 @@ func (store *Store) SaveCalendarSource(ctx context.Context, source news.Source, 
 }
 
 func (store *Store) Calendar(ctx context.Context, asOf int64) ([]CalendarVersion, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT `+calendarColumns+` FROM calendar_event e WHERE available_at<=? AND revision=(
-		SELECT MAX(next.revision) FROM calendar_event next WHERE next.source=e.source AND next.event_key=e.event_key AND next.available_at<=?)
-		AND local_date>=? ORDER BY local_date,scheduled_at,source,event_key LIMIT 120`, asOf, asOf, time.UnixMilli(asOf).UTC().Add(-7*24*time.Hour).Format("2006-01-02"))
+	return store.FilterCalendar(ctx, asOf, CalendarFilter{})
+}
+
+func (store *Store) CalendarEvent(ctx context.Context, source, key string, asOf int64) (CalendarVersion, error) {
+	var event CalendarVersion
+	err := scanCalendar(store.db.QueryRowContext(ctx, `SELECT `+calendarColumns+` FROM calendar_event
+		WHERE (source,event_key)=(?,?) AND available_at<=? ORDER BY revision DESC LIMIT 1`, source, key, asOf), &event)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return event, err
+}
+
+type CalendarFilter struct {
+	AssetID  int64
+	Category string
+	From, To int64
+}
+
+func (store *Store) FilterCalendar(ctx context.Context, asOf int64, filter CalendarFilter) ([]CalendarVersion, error) {
+	defaultDate := ""
+	if filter.From == 0 && filter.To == 0 {
+		defaultDate = time.UnixMilli(asOf).UTC().Add(-7 * 24 * time.Hour).Format("2006-01-02")
+	}
+	rows, err := store.db.QueryContext(ctx, `SELECT `+calendarColumns+` FROM calendar_event e WHERE available_at<=?1 AND revision=(
+		SELECT MAX(next.revision) FROM calendar_event next WHERE next.source=e.source AND next.event_key=e.event_key AND next.available_at<=?1)
+		AND (?2='' OR local_date>=?2) AND (?3=0 OR asset_id=?3) AND (?4='' OR category=?4)
+		AND (?5=0 AND ?6=0 OR scheduled_at>0 AND (?5=0 OR scheduled_at>=?5) AND (?6=0 OR scheduled_at<?6))
+		ORDER BY local_date,scheduled_at,source,event_key LIMIT 120`, asOf, defaultDate, filter.AssetID, filter.Category, filter.From, filter.To)
 	if err != nil {
 		return nil, err
 	}

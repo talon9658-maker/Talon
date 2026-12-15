@@ -6,6 +6,7 @@ import (
 )
 
 const MaxMonitorAssets = 80
+const DefaultCollectorLimit = 20
 
 type MonitorDemand struct {
 	AssetID     string `json:"asset_id"`
@@ -43,7 +44,9 @@ func AllocateMonitors(demands []MonitorDemand) []MonitorAllocation {
 			entry.allocation.Locked = true
 			entry.allocation.ManualLevel = demand.Level
 		}
-		entry.allocation.Sources = append(entry.allocation.Sources, demand.Source)
+		if !slices.Contains(entry.allocation.Sources, demand.Source) {
+			entry.allocation.Sources = append(entry.allocation.Sources, demand.Source)
+		}
 		entry.requestedAt = min(entry.requestedAt, demand.RequestedAt)
 	}
 	ordered := make([]*request, 0, len(byAsset))

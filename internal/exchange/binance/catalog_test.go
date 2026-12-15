@@ -1,12 +1,40 @@
 package binance
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"talon/internal/market"
 )
+
+func TestCatalogOmitsSpotPermissionSets(t *testing.T) {
+	for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
+		t.Run(string(kind), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				want := ""
+				if kind == market.Spot {
+					want = "false"
+				}
+				if r.URL.Path != "/exchangeInfo" || r.URL.Query().Get("showPermissionSets") != want {
+					http.Error(w, "unexpected exchangeInfo query", http.StatusBadRequest)
+					return
+				}
+				io.WriteString(w, `{"symbols":[{"symbol":"BTCUSDT","baseAsset":"BTC","quoteAsset":"USDT","marginAsset":"USDT","contractType":"PERPETUAL","status":"TRADING","isSpotTradingAllowed":true,"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.01"},{"filterType":"LOT_SIZE","stepSize":"0.001"}]}]}`)
+			}))
+			defer server.Close()
+			client := Client{HTTP: server.Client(), Endpoint: Endpoint{REST: server.URL}}
+			catalog, err := client.Catalog(context.Background(), kind)
+			if err != nil || len(catalog.Listings) != 1 || catalog.Listings[0].Symbol != "BTCUSDT" {
+				t.Fatalf("unexpected catalog: %+v, %v", catalog, err)
+			}
+		})
+	}
+}
 
 func TestCatalogClassifiesAllSymbols(t *testing.T) {
 	var spot []symbol
@@ -34,6 +62,22 @@ func TestCatalogClassifiesAllSymbols(t *testing.T) {
 	}
 	if _, err := normalize([]symbol{future, future}, market.Perpetual); err == nil {
 		t.Fatal("accepted duplicate futures symbol")
+	}
+}
+
+func TestStreamTickersDerivesSpotChangeFromOpeningPrice(t *testing.T) {
+	payload := []byte(`[
+		{"e":"24hrMiniTicker","s":"BTCUSDT","c":"99.5","o":"100","q":"12000.50","E":1790000000000},
+		{"e":"24hrMiniTicker","s":"ETHUSDT","c":"105","o":"100","q":"500","E":1790000000001},
+		{"e":"24hrMiniTicker","s":"BADUSDT","c":"3","o":"0","q":"10","E":1790000000000},
+		{"e":"24hrTicker","s":"SOLUSDT","c":"10","P":"2.5","q":"120","E":1790000000002}
+	]`)
+	rows, err := streamTickers(payload)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("unexpected tickers: %+v, %v", rows, err)
+	}
+	if rows[0].Symbol != "BTCUSDT" || rows[0].Last != "99.5" || rows[0].Change24h != "-0.00500000000000000000000000" || rows[0].QuoteVolume != "12000.5" || rows[0].ObservedAt != 1790000000000 || rows[1].Change24h != "0.05000000000000000000000000" || rows[2].Change24h != "0.02500000000000000000000000" {
+		t.Fatalf("unexpected ticker values: %+v", rows)
 	}
 }
 

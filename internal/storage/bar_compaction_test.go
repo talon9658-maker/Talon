@@ -66,7 +66,7 @@ func TestMinuteCompactionRetainsProtectedAndIncompleteBuckets(t *testing.T) {
 		if _, err := tx.Exec(`INSERT INTO strategy_signal (id,rule_id,version,instrument_id,cutoff_at,evaluated_at,mode,evidence) VALUES(1,1,1,?,?,?,'strict','{}')`, tracked, start.UnixMilli()+60000, start.UnixMilli()+60000); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO strategy_track VALUES(1,300000,?)`, start.UnixMilli()+360000)
+		_, err := tx.Exec(`INSERT INTO strategy_track(signal_id,horizon_ms,due_at) VALUES(1,300000,?)`, start.UnixMilli()+360000)
 		return err
 	}); err != nil {
 		t.Fatal(err)

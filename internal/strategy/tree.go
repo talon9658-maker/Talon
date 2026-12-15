@@ -34,6 +34,7 @@ type Tree struct {
 	Scope          string   `json:"scope"`
 	Clock          string   `json:"clock"`
 	Mode           string   `json:"mode"`
+	SampleGroup    string   `json:"sample_group,omitempty"`
 	ConfirmWindows int      `json:"confirm_windows"`
 	InstrumentIDs  []string `json:"instrument_ids,omitempty"`
 	Root           Node     `json:"root"`
@@ -105,6 +106,9 @@ func Validate(tree Tree) error {
 		tree.ConfirmWindows < 1 || tree.ConfirmWindows > 20 {
 		return errors.New("策略版本、范围、时钟、模式或确认窗口无效")
 	}
+	if tree.SampleGroup != "" && !ValidSampleGroup(tree.SampleGroup) {
+		return errors.New("策略样本分类无效")
+	}
 	if len(tree.InstrumentIDs) > 100 || (tree.Scope == "static") != (len(tree.InstrumentIDs) > 0) {
 		return errors.New("静态范围需指定 1–100 个交易对")
 	}
@@ -123,6 +127,15 @@ func Validate(tree Tree) error {
 		return validateNode(*tree.Final, 1, &count)
 	}
 	return nil
+}
+
+func ValidSampleGroup(group string) bool {
+	switch group {
+	case "opportunity", "risk", "news", "unclassified":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateNode(node Node, depth int, count *int) error {

@@ -2,6 +2,7 @@
 /data/
 /.env
 /.env.local
+/.env.dev
 /web/dist/
 /web/node_modules/
 /web/.env.local

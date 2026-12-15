@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -82,12 +84,51 @@ func runNotifications(ctx context.Context, store *storage.Store, channels []noti
 }
 
 func registerNotifications(mux *http.ServeMux, store *storage.Store, channels []notify.Channel) {
+	configured := map[string]bool{"feishu": false, "webhook": false}
+	for _, channel := range channels {
+		configured[channel.Kind] = true
+	}
 	mux.HandleFunc("GET /api/v1/notification-channels", func(w http.ResponseWriter, r *http.Request) {
-		result := map[string]bool{"station": true, "feishu": false, "webhook": false}
-		for _, channel := range channels {
-			result[channel.Kind] = true
+		states, err := store.NotificationChannelStates(r.Context())
+		if err != nil {
+			apiError(w, 500, "channel_read_failed", "读取通知渠道失败")
+			return
 		}
-		writeJSON(w, 200, map[string]any{"data": result})
+		result := map[string]bool{"station": true}
+		for _, channel := range []string{"feishu", "webhook"} {
+			result[channel] = configured[channel] && states[channel].Enabled
+		}
+		writeJSON(w, 200, map[string]any{"data": result, "states": states, "configured": configured})
+	})
+	mux.HandleFunc("PUT /api/v1/channels/{id}", func(w http.ResponseWriter, r *http.Request) {
+		channel := r.PathValue("id")
+		if channel != "feishu" && channel != "webhook" {
+			apiError(w, 404, "channel_not_found", "没有可管理的外部通知渠道")
+			return
+		}
+		var input struct {
+			Enabled  *bool  `json:"enabled"`
+			Revision *int64 `json:"revision"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF || input.Enabled == nil || input.Revision == nil || *input.Revision < 0 {
+			apiError(w, 400, "invalid_channel_state", "需要启用状态和当前修订号")
+			return
+		}
+		if *input.Enabled && !configured[channel] {
+			apiError(w, 422, "channel_unconfigured", "当前进程没有已授权的渠道配置")
+			return
+		}
+		state, err := store.SetNotificationChannel(r.Context(), channel, *input.Enabled, *input.Revision, time.Now().UnixMilli())
+		switch {
+		case errors.Is(err, storage.ErrConflict):
+			apiError(w, 409, "channel_revision_conflict", "通知渠道已更新，请刷新后重试")
+		case err != nil:
+			apiError(w, 500, "channel_write_failed", "保存通知渠道失败")
+		default:
+			writeJSON(w, 200, map[string]any{"data": state, "configured": configured[channel]})
+		}
 	})
 	mux.HandleFunc("GET /api/v1/strategy-signals/{id}/deliveries", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

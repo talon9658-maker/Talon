@@ -48,5 +48,15 @@ func Templates() []Template {
 	rows[7].Note = "官方重大政策到达时自动生成站内情报提醒。本模板可另存为自选资产的分钟级观察规则。"
 	rows[8].Note = "来源覆盖未连续确认时保持未知。"
 	rows[10].Note = "验收示例。使用滚动 24h 和 7d 小时线；最近三个完整 5m 桶须分别为正。任一必要证据缺失不确认。"
+	for index := range rows {
+		switch rows[index].ID {
+		case "S001", "S002", "S003", "S009", "T05-06":
+			rows[index].Tree.SampleGroup = "opportunity"
+		case "S031":
+			rows[index].Tree.SampleGroup = "risk"
+		case "S022", "S026":
+			rows[index].Tree.SampleGroup = "news"
+		}
+	}
 	return rows
 }

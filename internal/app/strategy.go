@@ -19,6 +19,8 @@ import (
 
 func registerStrategy(mux *http.ServeMux, store *storage.Store) {
 	registerStrategyTransfer(mux, store)
+	registerStrategyAlerts(mux, store)
+	registerStrategyTrackBackfills(mux, store)
 	mux.HandleFunc("GET /api/v1/strategy-indicators", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"data": strategy.IndicatorSignatures()})
 	})
@@ -50,6 +52,12 @@ func registerStrategy(mux *http.ServeMux, store *storage.Store) {
 		if err != nil {
 			strategyError(w, err)
 			return
+		}
+		if len(rows) == 0 {
+			if _, err := store.StrategySignal(r.Context(), id, time.Now().UnixMilli()); err != nil {
+				strategyError(w, err)
+				return
+			}
 		}
 		writeJSON(w, 200, map[string]any{"data": rows})
 	})
@@ -91,12 +99,62 @@ func registerStrategy(mux *http.ServeMux, store *storage.Store) {
 		changeStrategy(w, r, store, id)
 	})
 	mux.HandleFunc("GET /api/v1/strategy-signals", func(w http.ResponseWriter, r *http.Request) {
-		rows, err := store.StrategySignals(r.Context(), time.Now().UnixMilli())
+		params := r.URL.Query()
+		limitText := params.Get("limit")
+		if limitText == "" {
+			limitText = "100"
+		}
+		limit, cursor, err := pageParams(limitText, params.Get("cursor"))
+		if err != nil || limit > 100 {
+			apiError(w, 400, "invalid_signal_page", "信号分页上限为 100 条，游标必须为正整数")
+			return
+		}
+		filter := storage.StrategySignalFilter{Before: cursor, Mode: params.Get("mode")}
+		ruleText, versionText := params.Get("rule_id"), params.Get("version")
+		if ruleText != "" || versionText != "" || filter.Mode != "" {
+			ruleID, ruleErr := strconv.ParseInt(ruleText, 10, 64)
+			version, versionErr := strconv.ParseInt(versionText, 10, 64)
+			if ruleErr != nil || versionErr != nil || ruleID <= 0 || version <= 0 || (filter.Mode != "observation" && filter.Mode != "strict") {
+				apiError(w, 400, "invalid_signal_filter", "请同时提供有效的策略、版本和模式")
+				return
+			}
+			filter.RuleID, filter.Version = ruleID, version
+		}
+		rows, err := store.StrategySignalPage(r.Context(), time.Now().UnixMilli(), filter, limit+1)
 		if err != nil {
 			strategyError(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"data": rows})
+		next := ""
+		if len(rows) > limit {
+			rows = rows[:limit]
+			next = rows[limit-1].ID
+		}
+		writeJSON(w, 200, map[string]any{"data": rows, "next_cursor": next})
+	})
+	mux.HandleFunc("GET /api/v1/strategy-signals/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			apiError(w, 400, "invalid_signal_id", "信号标识无效")
+			return
+		}
+		now := time.Now().UnixMilli()
+		var row storage.StrategySignal
+		if raw := r.URL.Query().Get("as_of"); raw != "" {
+			asOf, parseErr := strconv.ParseInt(raw, 10, 64)
+			if parseErr != nil || asOf <= 0 || asOf > now {
+				apiError(w, 400, "invalid_as_of", "as_of 必须为当前时刻以前的 UTC 毫秒")
+				return
+			}
+			row, err = store.StrategySignalAsOf(r.Context(), id, asOf)
+		} else {
+			row, err = store.StrategySignal(r.Context(), id, now)
+		}
+		if err != nil {
+			strategyError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"data": row})
 	})
 	mux.HandleFunc("PUT /api/v1/strategy-alerts/{id}/ack", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -223,6 +281,7 @@ func scanStrategy(ctx context.Context, store *storage.Store, tree strategy.Tree,
 	var cachedNews storage.DirectionalNewsWindow
 	var newsErr error
 	newsLoaded := false
+	policyWatch := tree.Scope == "watch" && onlyPolicyLeaves(tree.Root) && (tree.Final == nil || onlyPolicyLeaves(*tree.Final))
 	for after := int64(0); ; {
 		rows, err := store.Instruments(ctx, marketKind, after, 500)
 		if err != nil {
@@ -242,6 +301,9 @@ func scanStrategy(ctx context.Context, store *storage.Store, tree strategy.Tree,
 				return nil, err
 			}
 			if tree.Scope == "matched_usdt_spot_perpetual" && (pair.Spot == 0 || pair.Perpetual == 0) {
+				continue
+			}
+			if policyWatch && len(ids) == 0 && (pair.Spot != 0 && id != pair.Spot || pair.Spot == 0 && id != pair.Perpetual) {
 				continue
 			}
 			read := func(node strategy.Node) strategy.Observation {
@@ -270,6 +332,13 @@ func scanStrategy(ctx context.Context, store *storage.Store, tree strategy.Tree,
 			return result, nil
 		}
 	}
+}
+
+func onlyPolicyLeaves(node strategy.Node) bool {
+	if node.Op == "" {
+		return node.Indicator == "I37.official_policy"
+	}
+	return len(node.Children) > 0 && !slices.ContainsFunc(node.Children, func(child strategy.Node) bool { return !onlyPolicyLeaves(child) })
 }
 
 func strategyObservation(ctx context.Context, store *storage.Store, pair storage.ContractPair, node strategy.Node, cutoff, asOf int64) strategy.Observation {

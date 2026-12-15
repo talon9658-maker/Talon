@@ -40,6 +40,10 @@ type Store struct {
 	spaceMu         sync.Mutex
 	spaceAt         time.Time
 	spacePaused     bool
+	researchMu      sync.Mutex
+	research        ResearchStatus
+	researchGate    context.Context
+	researchCancel  context.CancelFunc
 	depth           *market.DepthCache
 	externalTargets []ExternalTarget
 }
@@ -82,7 +86,11 @@ func openStore(ctx context.Context, path string, allowUpgrade bool) (*Store, err
 	if err := applyMigrations(ctx, db, plan.pending); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	return &Store{db: db, dataDir: filepath.Dir(absolute)}, nil
+	store := &Store{db: db, dataDir: filepath.Dir(absolute)}
+	if err := db.QueryRowContext(ctx, `SELECT paused,revision,updated_at FROM research_control WHERE singleton=1`).Scan(&store.research.Paused, &store.research.Revision, &store.research.UpdatedAt); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return store, nil
 }
 
 func sqliteURI(path, mode string) string {
@@ -97,7 +105,14 @@ func sqliteURI(path, mode string) string {
 	return (&url.URL{Scheme: "file", Path: uriPath, RawQuery: query.Encode()}).String()
 }
 
-func (store *Store) Close() error { return store.db.Close() }
+func (store *Store) Close() error {
+	store.researchMu.Lock()
+	if store.researchCancel != nil {
+		store.researchCancel()
+	}
+	store.researchMu.Unlock()
+	return store.db.Close()
+}
 
 func migrate(ctx context.Context, db *sql.DB, scripts fs.FS) error {
 	plan, err := inspectMigrations(ctx, db, scripts)

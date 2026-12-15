@@ -7,17 +7,45 @@ import (
 	"slices"
 	"strconv"
 	"talon/internal/storage"
+	"talon/internal/strategy"
 	"time"
 )
 
 func registerStrategyReview(mux *http.ServeMux, store *storage.Store) {
 	mux.HandleFunc("GET /api/v1/strategy-review", func(w http.ResponseWriter, r *http.Request) {
-		rows, err := store.StrategyReview(r.Context(), time.Now().UnixMilli())
+		params := r.URL.Query()
+		origin := params.Get("origin")
+		if origin == "" {
+			origin = "live"
+		}
+		if origin != "live" && origin != "backfill" {
+			apiError(w, 400, "invalid_review_origin", "请选择 live 或 backfill")
+			return
+		}
+		group := params.Get("sample_group")
+		if group != "" && !strategy.ValidSampleGroup(group) {
+			apiError(w, 400, "invalid_sample_group", "样本分类无效")
+			return
+		}
+		asOf := time.Now().UnixMilli()
+		if raw := params.Get("as_of"); raw != "" {
+			value, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || value <= 0 || value > asOf {
+				apiError(w, 400, "invalid_as_of", "as_of 必须是当前时刻以前的 UTC 毫秒")
+				return
+			}
+			asOf = value
+		}
+		query := store.StrategyReviewByGroup
+		if origin == "backfill" {
+			query = store.StrategyBackfillReview
+		}
+		rows, err := query(r.Context(), asOf, group)
 		if err != nil {
 			strategyError(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"data": rows})
+		writeJSON(w, 200, map[string]any{"data": rows, "as_of": asOf, "origin": origin})
 	})
 	mux.HandleFunc("GET /api/v1/strategy-signals/{id}/feedback", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

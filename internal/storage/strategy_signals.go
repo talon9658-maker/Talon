@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"talon/internal/market"
 	"talon/internal/strategy"
 	"time"
 )
@@ -77,9 +78,12 @@ func (store *Store) RecordStrategyEvaluation(ctx context.Context, rule StrategyR
 				return err
 			}
 			open = sql.NullInt64{Int64: signal, Valid: true}
+			if err := freezeSectorTrack(ctx, tx, signal, instrument, calculatedAt); err != nil {
+				return err
+			}
 			cooldown = cutoff + int64(30*time.Minute/time.Millisecond)
 			for _, horizon := range []time.Duration{5 * time.Minute, 15 * time.Minute, time.Hour, 4 * time.Hour, 24 * time.Hour, 3 * 24 * time.Hour, 7 * 24 * time.Hour} {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO strategy_track VALUES(?,?,?)`, signal, horizon.Milliseconds(), cutoff+horizon.Milliseconds()); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO strategy_track(signal_id,horizon_ms,due_at) VALUES(?,?,?)`, signal, horizon.Milliseconds(), cutoff+horizon.Milliseconds()); err != nil {
 					return err
 				}
 			}
@@ -138,6 +142,9 @@ type StrategySignal struct {
 	RuleID           string             `json:"rule_id"`
 	Name             string             `json:"name"`
 	Symbol           string             `json:"symbol"`
+	InstrumentID     string             `json:"instrument_id"`
+	AssetID          string             `json:"asset_id"`
+	Market           market.Kind        `json:"market"`
 	Version          int                `json:"version"`
 	Digest           string             `json:"sha256"`
 	Mode             string             `json:"mode"`
@@ -152,12 +159,65 @@ type StrategySignal struct {
 	Evidence         strategy.Evidence  `json:"evidence"`
 }
 
+type StrategySignalFilter struct {
+	RuleID  int64
+	Version int64
+	Mode    string
+	Before  int64
+}
+
 func (store *Store) StrategySignals(ctx context.Context, now int64) ([]StrategySignal, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT s.id,r.id,r.name,i.symbol,s.version,v.sha256,s.mode,s.cutoff_at,s.evaluated_at,s.recovered_at,s.recovered_cutoff_at,s.recovery_evidence,a.id,a.acknowledged_at,
-		CASE WHEN a.id IS NOT NULL THEN 'delivered' WHEN o.suppressed_at IS NOT NULL THEN 'muted' WHEN o.expires_at<? THEN 'expired' WHEN o.id IS NOT NULL THEN 'pending' ELSE 'observation' END,s.evidence
+	return store.StrategySignalPage(ctx, now, StrategySignalFilter{}, 100)
+}
+
+func (store *Store) StrategySignalPage(ctx context.Context, now int64, filter StrategySignalFilter, limit int) ([]StrategySignal, error) {
+	return store.queryStrategySignals(ctx, now, filter, limit, 0, false)
+}
+
+func (store *Store) StrategySignal(ctx context.Context, id, now int64) (StrategySignal, error) {
+	return store.strategySignalAt(ctx, id, now, false)
+}
+
+func (store *Store) StrategySignalAsOf(ctx context.Context, id, asOf int64) (StrategySignal, error) {
+	return store.strategySignalAt(ctx, id, asOf, true)
+}
+
+func (store *Store) strategySignalAt(ctx context.Context, id, now int64, historical bool) (StrategySignal, error) {
+	rows, err := store.queryStrategySignals(ctx, now, StrategySignalFilter{}, 1, id, historical)
+	if err != nil {
+		return StrategySignal{}, err
+	}
+	if len(rows) == 0 {
+		return StrategySignal{}, ErrNotFound
+	}
+	return rows[0], nil
+}
+
+func (store *Store) queryStrategySignals(ctx context.Context, now int64, filter StrategySignalFilter, limit int, id int64, historical bool) ([]StrategySignal, error) {
+	query := `SELECT s.id,r.id,r.name,i.symbol,i.id,i.asset_id,i.kind,s.version,v.sha256,s.mode,s.cutoff_at,s.evaluated_at,s.recovered_at,s.recovered_cutoff_at,s.recovery_evidence,a.id,a.created_at,a.acknowledged_at,
+		CASE WHEN a.id IS NOT NULL AND (?2=0 OR a.created_at<=?1) THEN 'delivered' WHEN o.suppressed_at IS NOT NULL AND (?2=0 OR o.suppressed_at<=?1) THEN 'muted'
+		WHEN o.expires_at<?1 THEN 'expired' WHEN o.id IS NOT NULL THEN 'pending' ELSE 'observation' END,s.evidence
 		FROM strategy_signal s JOIN strategy_rule r ON r.id=s.rule_id JOIN instrument i ON i.id=s.instrument_id
 		JOIN strategy_version v ON (v.rule_id,v.version)=(s.rule_id,s.version)
-		LEFT JOIN strategy_alert a ON a.signal_id=s.id LEFT JOIN strategy_outbox o ON o.signal_id=s.id ORDER BY s.id DESC LIMIT 100`, now)
+		LEFT JOIN strategy_alert a ON a.signal_id=s.id LEFT JOIN strategy_outbox o ON o.signal_id=s.id WHERE 1=1`
+	args := []any{now, historical}
+	if historical {
+		query += ` AND s.evaluated_at<=?1`
+	}
+	if id != 0 {
+		query += ` AND s.id=?`
+		args = append(args, id)
+	}
+	if filter.RuleID != 0 {
+		query += ` AND s.rule_id=? AND s.version=? AND s.mode=?`
+		args = append(args, filter.RuleID, filter.Version, filter.Mode)
+	}
+	if filter.Before != 0 {
+		query += ` AND s.id<?`
+		args = append(args, filter.Before)
+	}
+	query += ` ORDER BY s.id DESC LIMIT ?`
+	rows, err := store.db.QueryContext(ctx, query, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -167,8 +227,20 @@ func (store *Store) StrategySignals(ctx context.Context, now int64) ([]StrategyS
 		var signal StrategySignal
 		var raw string
 		var recovery sql.NullString
-		if err := rows.Scan(&signal.ID, &signal.RuleID, &signal.Name, &signal.Symbol, &signal.Version, &signal.Digest, &signal.Mode, &signal.CutoffAt, &signal.EvaluatedAt, &signal.RecoveredAt, &signal.RecoveredCutoff, &recovery, &signal.AlertID, &signal.AcknowledgedAt, &signal.Delivery, &raw); err != nil {
+		var alertCreated sql.NullInt64
+		if err := rows.Scan(&signal.ID, &signal.RuleID, &signal.Name, &signal.Symbol, &signal.InstrumentID, &signal.AssetID, &signal.Market, &signal.Version, &signal.Digest, &signal.Mode, &signal.CutoffAt, &signal.EvaluatedAt, &signal.RecoveredAt, &signal.RecoveredCutoff, &recovery, &signal.AlertID, &alertCreated, &signal.AcknowledgedAt, &signal.Delivery, &raw); err != nil {
 			return nil, err
+		}
+		if historical {
+			if signal.RecoveredAt != nil && *signal.RecoveredAt > now {
+				signal.RecoveredAt, signal.RecoveredCutoff = nil, nil
+				recovery.Valid = false
+			}
+			if alertCreated.Valid && alertCreated.Int64 > now {
+				signal.AlertID, signal.AcknowledgedAt = nil, nil
+			} else if signal.AcknowledgedAt != nil && *signal.AcknowledgedAt > now {
+				signal.AcknowledgedAt = nil
+			}
 		}
 		if err := json.Unmarshal([]byte(raw), &signal.Evidence); err != nil {
 			return nil, err
@@ -185,7 +257,8 @@ func (store *Store) StrategySignals(ctx context.Context, now int64) ([]StrategyS
 
 func (store *Store) AcknowledgeStrategyAlert(ctx context.Context, id, at int64) error {
 	var returned int64
-	err := store.db.QueryRowContext(ctx, `UPDATE strategy_alert SET acknowledged_at=COALESCE(acknowledged_at,?) WHERE id=? RETURNING id`, at, id).Scan(&returned)
+	err := store.db.QueryRowContext(ctx, `UPDATE strategy_alert SET acknowledged_at=COALESCE(acknowledged_at,?),
+		revision=revision+(acknowledged_at IS NULL) WHERE id=? RETURNING id`, at, id).Scan(&returned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}

@@ -24,23 +24,44 @@ func strategyNewsObservation(ctx context.Context, store *storage.Store, asset in
 		return negativeNewsObservation(window, err, symbol, watermark)
 	}
 	if indicator == "related_news" {
-		windows, err := store.NewsWindowsForAsset(ctx, symbol, cutoff)
-		if err != nil || len(windows) < 2 || len(windows[1].Articles) == 0 && windows[1].State != "no_match_in_tracked_sources" {
+		watermark := min(cutoff, asOf)
+		windows, err := store.NewsWindowsForAsset(ctx, symbol, watermark)
+		if err != nil || len(windows) < 2 || windows[1].Truncated {
 			return strategy.Observation{Reason: "相关新闻覆盖不足，不能认定无公开消息"}
 		}
-		return strategy.Observation{Value: strconv.Itoa(len(windows[1].Articles)), ObservedAt: cutoff, AvailableAt: asOf}
+		window := windows[1]
+		if window.Matches == 0 && window.State == "publication_unknown" {
+			return strategy.Observation{Reason: "有相关报道缺少可核实的发布时间，不能认定无公开消息"}
+		}
+		if window.Matches == 0 && window.State != "no_match_in_tracked_sources" {
+			return strategy.Observation{Reason: "相关新闻覆盖不足，不能认定无公开消息"}
+		}
+		return strategy.Observation{Value: strconv.Itoa(window.Matches), ObservedAt: watermark, AvailableAt: watermark}
 	}
-	alerts, err := store.OfficialPolicyAlerts(ctx, cutoff-60000, min(cutoff, asOf))
+	watermark := min(cutoff, asOf)
+	alerts, err := store.OfficialPolicyAlerts(ctx, watermark-60000, watermark)
 	if err != nil {
 		return strategy.Observation{Reason: "政策事件不可读"}
 	}
+	var severity int
+	var evidence []string
 	for _, alert := range alerts {
-		if !news.MatchesAsset(alert.Title, symbol, symbol+"USDT") && news.Assess(alert.Source, alert.Category, alert.Title, alert.EmittedAt, asOf).Scope != "market" {
+		if !news.MatchesAsset(alert.Title, symbol, symbol+"USDT") && news.Assess(alert.Source, alert.Category, alert.Title, alert.EmittedAt, watermark).Scope != "market" {
 			continue
 		}
-		return strategy.Observation{Value: strconv.Itoa(alert.Importance), ObservedAt: cutoff, AvailableAt: max(cutoff, alert.EmittedAt)}
+		if alert.Importance > severity {
+			severity, evidence = alert.Importance, []string{alert.EventID}
+		} else if alert.Importance == severity && len(evidence) < 12 {
+			evidence = append(evidence, alert.EventID)
+		}
 	}
-	return strategy.Observation{Reason: "该窗口未取得已确认重大政策事件"}
+	if severity == 0 {
+		covered, err := store.TrackedPolicyCoverage(ctx, watermark-60000, watermark)
+		if err != nil || !covered {
+			return strategy.Observation{Reason: "该窗口政策来源覆盖不足，无法确认有无已采集事件"}
+		}
+	}
+	return strategy.Observation{Value: strconv.Itoa(severity), ObservedAt: watermark, AvailableAt: watermark, NewsEventIDs: evidence}
 }
 
 func negativeNewsObservation(window storage.DirectionalNewsWindow, err error, symbol string, watermark int64) strategy.Observation {

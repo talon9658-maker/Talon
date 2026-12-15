@@ -57,10 +57,30 @@ type Episode struct {
 }
 
 func (store *Store) Episodes(ctx context.Context, limit int) ([]Episode, error) {
-	rows, err := store.db.QueryContext(ctx, `WITH newest AS (SELECT * FROM anomaly_episode ORDER BY start_at DESC,id DESC LIMIT ?)
+	return store.episodes(ctx, 0, limit, 0)
+}
+
+func (store *Store) Episode(ctx context.Context, id int64) (Episode, error) {
+	return store.EpisodeAsOf(ctx, id, 0)
+}
+
+func (store *Store) EpisodeAsOf(ctx context.Context, id, asOf int64) (Episode, error) {
+	rows, err := store.episodes(ctx, id, 1, asOf)
+	if err != nil {
+		return Episode{}, err
+	}
+	if len(rows) == 0 {
+		return Episode{}, ErrNotFound
+	}
+	return rows[0], nil
+}
+
+func (store *Store) episodes(ctx context.Context, id int64, limit int, asOf int64) ([]Episode, error) {
+	rows, err := store.db.QueryContext(ctx, `WITH newest AS (SELECT * FROM anomaly_episode WHERE (?1=0 OR id=?1) AND (?3=0 OR start_at<=?3) ORDER BY start_at DESC,id DESC LIMIT ?2)
 		SELECT p.id,p.asset_id,a.ticker,p.direction,p.start_at,p.end_at,e.id,i.id,i.kind,i.symbol,e.kind,e.phase,e.observed_at,e.available_at,e.value,e.baseline,e.threshold,e.rule_version
 		FROM newest p JOIN anomaly_episode_member em ON em.episode_id=p.id JOIN anomaly_event e ON e.id=em.event_id
-		JOIN instrument i ON i.id=e.instrument_id JOIN asset a ON a.id=p.asset_id ORDER BY p.start_at DESC,p.id DESC,e.observed_at,e.id`, limit)
+		JOIN instrument i ON i.id=e.instrument_id JOIN asset a ON a.id=p.asset_id WHERE (?3=0 OR e.available_at<=?3)
+		ORDER BY p.start_at DESC,p.id DESC,e.observed_at,e.id`, id, limit, asOf)
 	if err != nil {
 		return nil, err
 	}

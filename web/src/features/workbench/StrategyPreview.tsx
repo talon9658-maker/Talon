@@ -1,16 +1,17 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { request } from '../../shared/api/market';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { request, type HistoricalSlice } from '../../shared/api/market';
 import { StrategyNotifications } from './StrategyNotifications';
-import { SignalFeedback, StrategyReview } from './StrategyReview';
+import { SignalFeedback, StrategyReview, type ReviewGroup } from './StrategyReview';
 import { parseBuilder, StrategyBuilder, type Signatures } from './StrategyBuilder';
 
-type Evidence = { truth: 'TRUE' | 'FALSE' | 'UNKNOWN'; node: string; observation?: { value: string; reason?: string; reference?: string; news_event_ids?: string[] }; children?: Evidence[] };
+type Evidence = { truth: 'TRUE' | 'FALSE' | 'UNKNOWN'; node: string; observation?: { value: string; reason?: string; reference?: string; available_at?: number; news_event_ids?: string[] }; children?: Evidence[] };
 type Result = { data: { instrument_id: string; symbol: string; evidence: Evidence; final?: Evidence }[]; as_of: number };
 type Rule = { id: string; name: string; state: string; revision: number; version: number; sha256: string; tree: unknown; muted_until: number };
 type Version = { version: number; sha256: string; created_at: number; tree: unknown };
 type Template = { id: string; name: string; note?: string; tree: unknown };
-type Signal = { id: string; name: string; symbol: string; version: number; mode: string; cutoff_at: number; delivery: string; recovered_at: number | null; recovered_cutoff_at: number | null; recovery_evidence: Evidence | null; alert_id: string | null; acknowledged_at: number | null; evidence: Evidence };
-type Track = { horizon_ms: number; due_at: number; status: string; return_ratio: string; benchmark_return: string; excess_return: string; mfe: string; mae: string; covered_bars: number; expected_bars: number; path_version: number; mfe_bar_open_at: number | null; mae_bar_open_at: number | null; reversal_at: number | null; reversal_direction: '' | 'above' | 'below' };
+type Signal = { id: string; name: string; symbol: string; instrument_id: string; asset_id: string; market: HistoricalSlice['kind']; version: number; mode: string; cutoff_at: number; evaluated_at: number; delivery: string; recovered_at: number | null; recovered_cutoff_at: number | null; recovery_evidence: Evidence | null; alert_id: string | null; acknowledged_at: number | null; evidence: Evidence };
+type SectorTrack = { version: number; status: string; groups: { tag: string; status: string; universe: number; eligible: number; archive_misses: number; median_return?: string; excess_return?: string }[] };
+type Track = { horizon_ms: number; due_at: number; status: string; return_ratio: string; benchmark_return: string; excess_return: string; mfe: string; mae: string; covered_bars: number; expected_bars: number; path_version: number; mfe_bar_open_at: number | null; mae_bar_open_at: number | null; reversal_at: number | null; reversal_direction: '' | 'above' | 'below'; return_issue?: string; path_issue?: string; benchmark_issue?: string; retry_at?: number | null; sector_benchmark?: SectorTrack };
 type Delivery = { channel: string; status: string; reason: string; attempts: number };
 
 const template = JSON.stringify({
@@ -25,7 +26,7 @@ const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', date
 const states: Record<string, string> = { draft: '草稿', observation: '观察', enabled: '已启用', paused: '已暂停' };
 const delivery: Record<string, string> = { delivered: '站内已送达', pending: '待送达', observation: '观察记录', expired: '已过期', muted: '静默' };
 
-export default function StrategyPreview() {
+export default function StrategyPreview({ onHistory, onNews }: { onHistory: (slice: HistoricalSlice) => void; onNews: (id: string, asOf: number) => void }) {
   const [text, setText] = useState(template);
   const [result, setResult] = useState<Result>();
   const [busy, setBusy] = useState(false);
@@ -37,7 +38,13 @@ export default function StrategyPreview() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [signatures, setSignatures] = useState<Signatures>();
   const [showJSON, setShowJSON] = useState(false);
-  const [signals, setSignals] = useState<Signal[]>([]);
+  const [signals, setSignals] = useState<Signal[]>();
+  const [group, setGroup] = useState<ReviewGroup>();
+  const [cursor, setCursor] = useState('');
+  const [nextCursor, setNextCursor] = useState('');
+  const [signalError, setSignalError] = useState(false);
+  const [signalRefresh, setSignalRefresh] = useState(0);
+  const signalsHeading = useRef<HTMLHeadingElement>(null);
   const [trackBySignal, setTrackBySignal] = useState<Record<string, Track[]>>({});
   const [deliveryBySignal, setDeliveryBySignal] = useState<Record<string, Delivery[]>>({});
   const [pageError, setPageError] = useState('');
@@ -54,14 +61,31 @@ export default function StrategyPreview() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const load = () => void request<{ data: Signal[] }>('/strategy-signals', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) }).then(
-      (response) => { if (!controller.signal.aborted) setSignals(response.data); },
-      () => { if (!controller.signal.aborted) setPageError('暂时无法读取信号'); },
+    const query = new URLSearchParams();
+    if (group) {
+      query.set('rule_id', group.rule_id);
+      query.set('version', String(group.version));
+      query.set('mode', group.mode);
+    }
+    if (cursor) query.set('cursor', cursor);
+    const load = () => void request<{ data: Signal[]; next_cursor: string }>(`/strategy-signals?${query}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) }).then(
+      (response) => { if (!controller.signal.aborted) { setSignals(response.data); setNextCursor(response.next_cursor); setSignalError(false); } },
+      () => { if (!controller.signal.aborted) setSignalError(true); },
     );
     load();
-    const timer = window.setInterval(load, 15000);
+    const timer = !group && !cursor ? window.setInterval(load, 15000) : undefined;
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, []);
+  }, [group, cursor, signalRefresh]);
+
+  function showSignals(nextGroup?: ReviewGroup, nextPage = '') {
+    setGroup(nextGroup);
+    setCursor(nextPage);
+    setSignals(undefined);
+    setSignalError(false);
+    setNextCursor('');
+    setSignalRefresh((value) => value + 1);
+    signalsHeading.current?.focus();
+  }
 
   function beginDraft(builtin?: Template) {
     setSelected(undefined); setVersions([]); setName(builtin?.name ?? '');
@@ -109,7 +133,7 @@ export default function StrategyPreview() {
     if (!item.alert_id) return;
     try {
       await request(`/strategy-alerts/${item.alert_id}/ack`, { method: 'PUT', signal: AbortSignal.timeout(5000) });
-      setSignals((current) => current.map((row) => row.id === item.id ? { ...row, acknowledged_at: Date.now() } : row));
+      setSignals((current) => current?.map((row) => row.id === item.id ? { ...row, acknowledged_at: Date.now() } : row));
     } catch { setPageError('确认提醒失败'); }
   }
 
@@ -179,13 +203,16 @@ export default function StrategyPreview() {
       {result?.data.map((row) => <details className="strategy-evidence" key={row.instrument_id}>
         <summary>{row.symbol} · {labels[row.evidence.truth]}</summary><EvidenceNode evidence={row.evidence} />{row.final && <><strong>末窗口门槛</strong><EvidenceNode evidence={row.final} /></>}
       </details>)}
-      <h3>策略信号与站内提醒</h3>
+      <h3 ref={signalsHeading} tabIndex={-1}>策略信号与站内提醒</h3>
       <StrategyNotifications />
-      {!signals.length && <p className="detail-note">暂无信号</p>}
-      {signals.map((item) => <details className="strategy-evidence" key={item.id}><summary>{item.name} · {item.symbol} · v{item.version} · {delivery[item.delivery]} · {clock.format(item.cutoff_at)}</summary>
+      {group && <div className="detail-toolbar"><span>{group.name} v{group.version} · {group.mode === 'strict' ? '正式' : '观察'}</span><button className="local-action" onClick={() => showSignals()}>返回全部信号</button></div>}
+      {signalError ? <p role="status" className="detail-error">暂时无法读取信号 <button className="local-action" onClick={() => showSignals(group, cursor)}>重试</button></p> : !signals?.length && <p className="detail-note">{signals ? '暂无信号' : '正在读取信号'}</p>}
+      {signals?.map((item) => <details className="strategy-evidence" key={item.id}><summary>{item.name} · {item.symbol} · v{item.version} · {delivery[item.delivery]} · {clock.format(item.cutoff_at)}</summary>
+        <p className="detail-note">触发证据截止 · 北京时间 {clock.format(item.evaluated_at)}</p>
         {item.recovered_at && <p>规则首次确认失效 · {item.recovered_cutoff_at ? `收盘 ${clock.format(item.recovered_cutoff_at)} · ` : '旧记录无收盘窗口 · '}判定 {clock.format(item.recovered_at)}</p>}
         {item.recovery_evidence && <details className="strategy-evidence"><summary>查看首次失效证据</summary><EvidenceNode evidence={item.recovery_evidence} /></details>}
-        <EvidenceNode evidence={item.evidence} />
+        <EvidenceNode evidence={item.evidence} onNews={(id) => onNews(id, item.evaluated_at)} />
+        <button className="local-action" onClick={() => onHistory({ item: { id: item.instrument_id, asset_id: item.asset_id, symbol: item.symbol }, kind: item.market, observedAt: item.cutoff_at, asOf: item.evaluated_at, compareLatest: true })}>查看触发时 K 线</button>
         {item.alert_id && <button className="local-action" disabled={!!item.acknowledged_at} onClick={() => void acknowledge(item)}>{item.acknowledged_at ? '已确认' : '确认提醒'}</button>}
         <button className="local-action" onClick={() => void tracks(item.id)}>查看追踪窗口</button>
         <button className="local-action" onClick={() => void deliveries(item.id)}>查看外部投递</button>
@@ -193,15 +220,51 @@ export default function StrategyPreview() {
           {entry.channel === 'feishu' ? '飞书' : 'Webhook'} · {{ pending: '待发送', sending: '发送中', delivered: '已送达', expired: '已过期', failed: '失败', uncertain: '结果未知', muted: '静默', unconfigured: '渠道已停用或变更' }[entry.status] ?? entry.status} · {entry.attempts} 次尝试
         </li>)}</ul> : <p className="detail-note">该信号无外部投递</p>)}
         {trackBySignal[item.id] && <ul>{trackBySignal[item.id].map((track) => <li key={track.horizon_ms}>
-          {track.horizon_ms / 60000} 分钟 · {clock.format(track.due_at)} · {{pending:'待到期',missing:'价格缺失',partial:'极值覆盖不足',covered:'已评估'}[track.status] ?? track.status} · {track.covered_bars}/{track.expected_bars} 根
+          {track.horizon_ms / 60000} 分钟 · {clock.format(track.due_at)} · {track.status === 'pending' && track.retry_at ? `等待重试 · ${clock.format(track.retry_at)}` : ({pending:'待评估',missing:'收益不可用',partial:'极值覆盖不足',covered:'已评估'}[track.status] ?? track.status)} · {track.covered_bars}/{track.expected_bars} 根
           {track.return_ratio && ` · 收益 ${(Number(track.return_ratio) * 100).toFixed(2)}%`}{track.excess_return && ` · 相对 BTC ${(Number(track.excess_return) * 100).toFixed(2)}%`}{track.mfe && ` · MFE ${(Number(track.mfe) * 100).toFixed(2)}% · MAE ${(Number(track.mae) * 100).toFixed(2)}%`}
           {track.status === 'covered' && <TrackPath track={track} />}
+          <TrackQuality track={track} />
+          {track.sector_benchmark && <SectorTrackDetails benchmark={track.sector_benchmark} />}
         </li>)}</ul>}
         <SignalFeedback id={item.id} />
       </details>)}
-      <StrategyReview />
+      {(nextCursor || cursor) && <div className="detail-toolbar">
+        {nextCursor && <button className="local-action" onClick={() => showSignals(group, nextCursor)}>更早的信号</button>}
+        {cursor && <button className="local-action" onClick={() => showSignals(group)}>回到最新信号</button>}
+      </div>}
+      <StrategyReview onSignals={showSignals} />
     </div>
   </section>;
+}
+
+const trackIssues: Record<string, string> = {
+  anchor_missing: '起点价格在信号时不可见', endpoint_missing: '到期价格在结算时不可见', both_missing: '起点与到期价格均不可见',
+  archive_unavailable: '归档缺失或未通过校验', no_full_minutes: '信号可见后无完整分钟', minutes_missing: '缺少完整闭合分钟',
+  target_return_missing: '标的收益不可用', market_missing: '缺少同市场 BTC 交易对',
+};
+
+function TrackQuality({ track }: { track: Track }) {
+  const evidence = [
+    ['收益', track.return_issue],
+    ['极值与反转', track.path_issue !== track.return_issue ? track.path_issue : undefined],
+    ['BTC 对照', track.benchmark_issue !== 'target_return_missing' ? track.benchmark_issue : undefined],
+  ].flatMap(([label, issue]) => issue && trackIssues[issue] ? [`${label}：${trackIssues[issue]}`] : []);
+  return evidence.length > 0 ? <p className="detail-note">{evidence.join('；')}</p> : null;
+}
+
+function SectorTrackDetails({ benchmark }: { benchmark: SectorTrack }) {
+  const reasons: Record<string, string> = { coverage_insufficient: '有效标的不足', target_return_missing: '标的收益不可用', sample_limit: '超出采样上限，未截断计算' };
+  const pct = (value?: string) => value ? `${(Number(value) * 100).toFixed(2)}%` : '—';
+  return <details className="strategy-evidence">
+    <summary>板块收益对照</summary>
+    <p className="detail-note">同市场、信号时点冻结成员，排除标的自身；相对收益是百分点差，不替代 BTC 对照。</p>
+    {benchmark.status === 'catalog_unavailable' && <p>信号时点没有新鲜且可用的交易目录，未计算板块基准。</p>}
+    {benchmark.groups.length > 0 && <ul>{benchmark.groups.map((group) => <li key={group.tag}>
+      <strong>{group.tag}</strong> · 有效 {group.eligible}/{group.universe}
+      {group.status === 'ready' ? ` · 板块中位收益 ${pct(group.median_return)} · 相对板块 ${pct(group.excess_return)}` : ` · ${reasons[group.status] ?? '不可用'}`}
+      {group.archive_misses > 0 && ` · 归档不可用 ${group.archive_misses} 项`}
+    </li>)}</ul>}
+  </details>;
 }
 
 function TrackPath({ track }: { track: Track }) {
@@ -210,10 +273,11 @@ function TrackPath({ track }: { track: Track }) {
   return <p className="detail-note">MFE 首次：{bar(track.mfe_bar_open_at)} · MAE 首次：{bar(track.mae_bar_open_at)} · {track.reversal_at ? `首次收盘穿越锚点：${clock.format(track.reversal_at)}（${track.reversal_direction === 'below' ? '由上转下' : '由下转上'}）` : '未观察到收盘穿越锚点'}</p>;
 }
 
-function EvidenceNode({ evidence }: { evidence: Evidence }) {
+function EvidenceNode({ evidence, onNews }: { evidence: Evidence; onNews?: (id: string) => void }) {
   return <ul><li><strong>{evidence.node}</strong> · {labels[evidence.truth]}{evidence.observation ? ` · ${evidence.observation.reason || evidence.observation.value}` : ''}
     {evidence.observation?.reference && <span> · {evidence.observation.reference}</span>}
-    {evidence.observation?.news_event_ids?.length ? <span> · 重大负面情报编号：{evidence.observation.news_event_ids.join('、')}</span> : null}
-    {evidence.children?.map((child, index) => <EvidenceNode key={`${child.node}-${index}`} evidence={child} />)}
+    {!!evidence.observation?.available_at && onNews && <span> · 可用时间 {clock.format(evidence.observation.available_at)}</span>}
+    {evidence.observation?.news_event_ids?.length ? <span> · {onNews ? [...new Set(evidence.observation.news_event_ids)].map((id) => <button key={id} className="local-action" onClick={() => onNews(id)}>查看当时情报 #{id}</button>) : `情报编号：${evidence.observation.news_event_ids.join('、')}`}</span> : null}
+    {evidence.children?.map((child, index) => <EvidenceNode key={`${child.node}-${index}`} evidence={child} onNews={onNews} />)}
   </li></ul>;
 }

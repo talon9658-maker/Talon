@@ -58,11 +58,11 @@ func TestInitialTemplateEvidence(t *testing.T) {
 		indicator, market, window, value string
 	}
 	cases := []struct {
-		id           string
-		confirm      int
-		hit          []sample
-		counter      sample
-		missing      sample
+		id      string
+		confirm int
+		hit     []sample
+		counter sample
+		missing sample
 	}{
 		{"S001", 1, []sample{{"I02.range", "spot", "7d", "0.149"}, {"I02.position", "spot", "30d", "0.35"}, {"I17.large_net", "spot", "24h", "1"}, {"I10.volume_rank", "spot", "4h", "0.95"}}, sample{"I02.range", "spot", "7d", "0.15"}, sample{"I10.volume_rank", "spot", "4h", ""}},
 		{"S002", 1, []sample{{"I02.position", "spot", "30d", "0.30"}, {"volume_streak", "spot", "1h", "3"}, {"I09.volume_ratio", "spot", "1h", "1.5"}}, sample{"I09.volume_ratio", "spot", "1h", "3"}, sample{"volume_streak", "spot", "1h", ""}},

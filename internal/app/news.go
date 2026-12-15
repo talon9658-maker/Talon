@@ -17,7 +17,30 @@ import (
 )
 
 func registerNews(mux *http.ServeMux, store *storage.Store) {
+	registerNewsCorroboration(mux, store)
 	var newsHeatQuery sync.Mutex
+	mux.HandleFunc("GET /api/v1/news-heat/ranking", func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.RawQuery != "" {
+			apiError(writer, 400, "invalid_news_heat_ranking", "新闻自选排行仅支持当前时点")
+			return
+		}
+		if !newsHeatQuery.TryLock() {
+			apiError(writer, 503, "news_heat_busy", "正在计算另一项新闻热度，请稍后再试")
+			return
+		}
+		defer newsHeatQuery.Unlock()
+		ctx, cancel := context.WithTimeout(request.Context(), 4*time.Second)
+		defer cancel()
+		result, err := store.NewsHeatRanking(ctx, time.Now().UnixMilli())
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			apiError(writer, 503, "news_heat_timeout", "新闻热度查询超时，请稍后再试")
+		case err != nil:
+			apiError(writer, 500, "news_heat_read_failed", "读取新闻热度失败")
+		default:
+			writeJSON(writer, 200, result)
+		}
+	})
 	mux.HandleFunc("GET /api/v1/news-heat", func(writer http.ResponseWriter, request *http.Request) {
 		params := request.URL.Query()
 		asset, err := strconv.ParseInt(params.Get("asset_id"), 10, 64)
@@ -204,25 +227,34 @@ func registerNews(mux *http.ServeMux, store *storage.Store) {
 			}
 			asOf = stamp
 		}
-		events, err := store.NewsEvents(request.Context(), category, asOf, 40)
+		filter := storage.NewsEventFilter{Category: category}
+		if !readEventFilters(writer, params, &filter.AssetID, &filter.From, &filter.To) {
+			return
+		}
+		var events []storage.NewsEvent
+		var truncated bool
+		var err error
+		if filter.AssetID != 0 || filter.From != 0 || filter.To != 0 {
+			events, truncated, err = store.FilterNewsEvents(request.Context(), filter, asOf, 40)
+		} else {
+			events, err = store.NewsEvents(request.Context(), category, asOf, 40)
+		}
+		if errors.Is(err, storage.ErrNotFound) {
+			apiError(writer, 404, "asset_not_found", "资产不存在")
+			return
+		}
 		if err != nil {
 			apiError(writer, 500, "news_read_failed", "读取新闻事件失败")
 			return
 		}
-		writeJSON(writer, 200, map[string]any{"data": events, "as_of": asOf})
+		writeJSON(writer, 200, map[string]any{"data": events, "as_of": asOf, "truncated": truncated})
 	})
 	mux.HandleFunc("GET /api/v1/news-sources", func(writer http.ResponseWriter, request *http.Request) {
-		sources, err := store.NewsSources(request.Context())
+		sources, err := store.NewsAndCalendarSources(request.Context())
 		if err != nil {
 			apiError(writer, 500, "news_source_read_failed", "读取新闻源失败")
 			return
 		}
-		calendar, err := store.NewsSource(request.Context(), news.Source{Key: "fomc_calendar", Name: "美联储会议日历", Category: "macro", URL: news.FOMCURL})
-		if err != nil {
-			apiError(writer, 500, "news_source_read_failed", "读取日历来源失败")
-			return
-		}
-		sources = append(sources, calendar)
 		writeJSON(writer, 200, map[string]any{"data": sources})
 	})
 }

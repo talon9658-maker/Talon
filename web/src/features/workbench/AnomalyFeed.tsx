@@ -54,7 +54,8 @@ function EpisodeDetails({ episode, onHistory, onNews }: ContextActions & { episo
   </details>;
 }
 
-type NewsWindow = { minutes: number; state: string; articles: { event_id: string; title: string; url: string; source: string; match: string; published_at: number; assessment: { credibility: number; importance: number | null } }[] };
+type RelatedArticle = { event_id: string; title: string; url: string; source: string; match: string; published_at: number; available_at: number; assessment: { credibility: number; importance: number | null } };
+type NewsWindow = { minutes: number; state: string; articles: RelatedArticle[]; unplaced?: RelatedArticle[]; matches: number; truncated?: boolean };
 
 function RelatedNews({ episodeID, asOf, onNews }: Pick<ContextActions, 'onNews'> & { episodeID: string; asOf: number }) {
   const [windows, setWindows] = useState<NewsWindow[]>();
@@ -62,7 +63,7 @@ function RelatedNews({ episodeID, asOf, onNews }: Pick<ContextActions, 'onNews'>
   useEffect(() => {
     const controller = new AbortController();
     void request<{ data: NewsWindow[] }>(`/anomaly-episodes/${encodeURIComponent(episodeID)}/news`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) }).then(
-      (result) => setWindows(result.data),
+      (result) => { if (!controller.signal.aborted) setWindows(result.data); },
       () => { if (!controller.signal.aborted) setFailed(true); },
     );
     return () => controller.abort();
@@ -75,7 +76,12 @@ function RelatedNews({ episodeID, asOf, onNews }: Pick<ContextActions, 'onNews'>
       {window.articles.length ? <ul>{window.articles.map((article) => <li key={article.event_id}>
         <a href={article.url} target="_blank" rel="noreferrer noopener">{article.title}</a> · {article.match === 'asset' ? '资产匹配' : '宏观主题'} · {datetime.format(article.published_at)}{article.assessment.importance != null ? ` · 重要度 ${article.assessment.importance}` : ''}
         {' '}<button className="local-action" onClick={() => onNews(article.event_id, asOf)}>查看当时新闻</button>
-      </li>)}</ul> : <p className="detail-note">{window.state === 'no_match_in_tracked_sources' ? '已覆盖的订阅中未检出匹配记录' : '未检出匹配记录，来源覆盖不足'}</p>}
+      </li>)}</ul> : <p className="detail-note">{window.state === 'no_match_in_tracked_sources' ? '已覆盖的订阅中未检出匹配记录' : window.state === 'publication_unknown' ? '有相关报道，但无法确定是否在该窗口发布' : '未检出匹配记录，来源覆盖不足'}</p>}
+      {!!window.unplaced?.length && <ul aria-label="发布时间待确认的报道">{window.unplaced.map((article) => <li key={article.event_id}>
+        <a href={article.url} target="_blank" rel="noreferrer noopener">{article.title}</a> · 发布时间待确认 · 采集 {datetime.format(article.available_at)}
+        {' '}<button className="local-action" onClick={() => onNews(article.event_id, asOf)}>查看当时新闻</button>
+      </li>)}</ul>}
+      {window.truncated ? <p className="detail-note">扫描达到上限，不能据此确认无相关报道。</p> : window.matches > window.articles.length && <p className="detail-note">匹配 {window.matches} 个事件，展示最近 {window.articles.length} 个。</p>}
     </section>)}
   </div>;
 }

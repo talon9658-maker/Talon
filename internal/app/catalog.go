@@ -5,26 +5,42 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"talon/internal/market"
 	"talon/internal/storage"
 )
 
 func registerCatalog(mux *http.ServeMux, store *storage.Store) {
-	mux.HandleFunc("GET /api/v1/instruments", func(writer http.ResponseWriter, request *http.Request) {
-		params := request.URL.Query()
-		kind := market.Kind(params.Get("kind"))
-		if kind != "" && kind != market.Spot && kind != market.Perpetual {
-			apiError(writer, 400, "invalid_kind", "市场类型无效")
+	mux.HandleFunc("GET /api/v1/assets", func(writer http.ResponseWriter, request *http.Request) {
+		filter, limit, after, ok := catalogPageParams(writer, request)
+		if !ok {
 			return
 		}
-		limit, after, err := pageParams(params.Get("limit"), params.Get("cursor"))
+		items, err := store.Assets(request.Context(), filter, after, limit+1)
 		if err != nil {
-			apiError(writer, 400, "invalid_page", "分页参数无效")
+			apiError(writer, 500, "catalog_read_failed", "读取资产目录失败")
 			return
 		}
-		items, err := store.Instruments(request.Context(), kind, after, limit+1)
+		var next *string
+		if len(items) > limit {
+			items = items[:limit]
+			next = &items[limit-1].ID
+		}
+		writeJSON(writer, 200, struct {
+			Data []market.Asset `json:"data"`
+			Next *string        `json:"next_cursor"`
+		}{items, next})
+	})
+	mux.HandleFunc("GET /api/v1/instruments", func(writer http.ResponseWriter, request *http.Request) {
+		filter, limit, after, ok := catalogPageParams(writer, request)
+		if !ok {
+			return
+		}
+		items, err := store.FilteredInstruments(request.Context(), filter, after, limit+1)
 		if err != nil {
 			apiError(writer, 500, "catalog_read_failed", "读取交易目录失败")
 			return
@@ -98,6 +114,39 @@ func registerCatalog(mux *http.ServeMux, store *storage.Store) {
 			writeJSON(writer, 200, map[string]any{"data": result})
 		}
 	})
+}
+
+func catalogPageParams(writer http.ResponseWriter, request *http.Request) (storage.CatalogFilter, int, int64, bool) {
+	params := request.URL.Query()
+	filter, ok := catalogFilterParams(writer, params)
+	if !ok {
+		return filter, 0, 0, false
+	}
+	limit, after, err := pageParams(params.Get("limit"), params.Get("cursor"))
+	if err != nil {
+		apiError(writer, 400, "invalid_page", "分页参数无效")
+		return filter, 0, 0, false
+	}
+	return filter, limit, after, true
+}
+
+func catalogFilterParams(writer http.ResponseWriter, params url.Values) (storage.CatalogFilter, bool) {
+	filter := storage.CatalogFilter{Kind: market.Kind(params.Get("kind")), Status: params.Get("status"), Search: strings.TrimSpace(params.Get("q"))}
+	if filter.Kind != "" && !validKind(filter.Kind) {
+		apiError(writer, 400, "invalid_kind", "市场类型无效")
+		return filter, false
+	}
+	switch filter.Status {
+	case "", "PENDING", "TRADING", "HALTED", "DELISTING", "DELISTED", "UNKNOWN":
+	default:
+		apiError(writer, 400, "invalid_instrument_status", "交易对状态无效")
+		return filter, false
+	}
+	if len(filter.Search) > 128 || !utf8.ValidString(filter.Search) {
+		apiError(writer, 400, "invalid_catalog_search", "搜索词须为最多 128 字节的 UTF-8 文本")
+		return filter, false
+	}
+	return filter, true
 }
 
 func pageParams(limitText, cursor string) (int, int64, error) {

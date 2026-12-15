@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"talon/internal/market"
@@ -80,5 +83,89 @@ func TestRadarIntensityUsesClosedVisibleHistory(t *testing.T) {
 		if !strings.Contains(body, coverage) {
 			t.Fatalf("coverage at %d: %s", sample.asOf, body)
 		}
+	}
+}
+
+func TestRankedRadarUsesExactFlowAndSnapshotCursor(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	mux := http.NewServeMux()
+	var queries []string
+	registerRadarQueries(mux, func(_ context.Context, now time.Time, scope string) (radarView, error) {
+		queries = append(queries, scope)
+		return radarView{AsOf: now.UnixMilli(), Rows: []radarRow{
+			{Symbol: "ALPHA", Market: market.Spot, FundingFlow: "9007199254740992.01"},
+			{Symbol: "BETA", Market: market.Spot, FundingFlow: "9007199254740992.02"},
+			{Symbol: "MISSING", Market: market.Spot},
+			{Symbol: "GAMMA", Market: market.Perpetual, FundingFlow: "8"},
+		}}, nil
+	}, func() time.Time { return now })
+	get := func(path string, status int) rankedRadarPage {
+		t.Helper()
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/radars/"+path, nil))
+		if response.Code != status {
+			t.Fatalf("%s got %d, want %d: %s", path, response.Code, status, response.Body)
+		}
+		var result rankedRadarPage
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first := get("flow?scope=SPOT&limit=1&window=5m", 200)
+	if first.Monitored != 3 || first.Ranked != 2 || len(first.Rows) != 1 || first.Rows[0].Symbol != "BETA" || first.NextCursor == "" || first.Window != "5m" {
+		t.Fatalf("unexpected first page: %+v", first)
+	}
+	perpetual := get("flow?scope=USDT_PERP", 200)
+	if perpetual.Monitored != 1 || len(perpetual.Rows) != 1 || perpetual.Rows[0].Symbol != "GAMMA" || len(queries) != 2 || queries[1] != "USDT_PERP" {
+		t.Fatalf("market scope did not get its own snapshot: %+v %v", perpetual, queries)
+	}
+	query := fmt.Sprintf("flow?scope=SPOT&limit=1&as_of=%d&cursor=%s", first.AsOf, url.QueryEscape(first.NextCursor))
+	get("oi?scope=SPOT&limit=1&cursor="+url.QueryEscape(first.NextCursor), 409)
+	if second := get(query, 200); len(second.Rows) != 1 || second.Rows[0].Symbol != "ALPHA" || second.AsOf != first.AsOf || second.NextCursor != "" || len(queries) != 2 {
+		t.Fatalf("second page did not retain snapshot: %+v %v", second, queries)
+	}
+	get("flow?window=1h", 400)
+	get("unknown", 400)
+	now = now.Add(time.Minute)
+	get(query, 409)
+}
+
+func TestPerpetualRadarUsesPerpetualTradesForPairedAsset(t *testing.T) {
+	ctx := t.Context()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	now := time.Now().Truncate(time.Minute)
+	const minute int64 = 60000
+	end := now.UnixMilli()
+	listing := market.Listing{AssetKey: "binance:BTC", Ticker: "BTC", Symbol: "BTCUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"}
+	for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
+		if err := store.SaveCatalog(ctx, "binance", kind, []market.Listing{listing}, now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SetMonitorLock(ctx, 1, 3, end); err != nil {
+		t.Fatal(err)
+	}
+	for index := int64(1); index <= 5; index++ {
+		row := market.TradeMinute{OpenAt: end - index*minute, AvailableAt: end - (index-1)*minute, Status: "OK", Buy: "30", Sell: "10", BaseVolume: "10"}
+		if err := store.SaveTradeMinute(ctx, 1, row); err != nil {
+			t.Fatal(err)
+		}
+		row.Buy, row.Sell = "10", "50"
+		if err := store.SaveTradeMinute(ctx, 2, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mux := http.NewServeMux()
+	registerRadar(mux, store, market.NewDepthCache())
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/radars/flow?scope=USDT_PERP", nil))
+	var view rankedRadarPage
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || response.Code != 200 || view.Monitored != 1 || len(view.Rows) != 1 || view.Rows[0].InstrumentID != "2" || view.Rows[0].FundingFlow != "-200" {
+		t.Fatalf("wrong perpetual ranking data: %d %+v %v", response.Code, view, err)
 	}
 }

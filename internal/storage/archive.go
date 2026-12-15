@@ -30,6 +30,7 @@ const (
 )
 
 var ErrArchiveSpace = errors.New("insufficient archive space")
+var ErrArchiveUnavailable = errors.New("archived market data unavailable")
 
 type archiveRow struct {
 	InstrumentID int64  `parquet:"instrument_id"`
@@ -326,12 +327,12 @@ func (store *Store) archivedBars(ctx context.Context, id, step, from, to, asOf i
 		}
 		file, err := root.Open(filepath.FromSlash(p.name))
 		if err != nil {
-			return nil, fmt.Errorf("open Parquet fragment %s: %w", p.name, err)
+			return nil, fmt.Errorf("%w: open Parquet fragment %s: %w", ErrArchiveUnavailable, p.name, err)
 		}
 		rows, err := readArchiveFile(file, p)
 		file.Close()
 		if err != nil {
-			return nil, fmt.Errorf("read Parquet fragment %s: %w", p.name, err)
+			return nil, fmt.Errorf("%w: read Parquet fragment %s: %w", ErrArchiveUnavailable, p.name, err)
 		}
 		for _, row := range rows {
 			if row.InstrumentID == id && row.OpenAt >= from && row.OpenAt < to && row.AvailableAt <= asOf {

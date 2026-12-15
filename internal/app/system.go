@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"runtime"
 	"sync"
@@ -34,12 +36,34 @@ type systemStatus struct {
 	WebSocket         feedMetrics                               `json:"websocket"`
 	QuotePipeline     map[market.Kind]market.QuoteStreamMetrics `json:"quote_pipeline"`
 	Queues            storage.QueueStatus                       `json:"queues"`
+	Research          storage.ResearchStatus                    `json:"research"`
 }
 
 func registerSystem(mux *http.ServeMux, store *storage.Store, quotes *market.Quotes, feed *feedCounters) {
 	var mu sync.Mutex
 	var process processSampler
 	status := backupStatus{State: "idle"}
+	mux.HandleFunc("PUT /api/v1/system/research", func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Paused   *bool  `json:"paused"`
+			Revision *int64 `json:"revision"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload); err != nil || payload.Paused == nil || payload.Revision == nil || *payload.Revision < 0 || decoder.Decode(new(any)) != io.EOF {
+			apiError(w, 400, "invalid_research_setting", "请提供暂停状态和当前修订号")
+			return
+		}
+		result, err := store.SetResearchPaused(r.Context(), *payload.Paused, *payload.Revision, time.Now())
+		switch {
+		case errors.Is(err, storage.ErrConflict):
+			apiError(w, 409, "research_revision_conflict", "研究状态已变更，请刷新后重试")
+		case err != nil:
+			apiError(w, 500, "research_setting_failed", "保存研究状态失败")
+		default:
+			writeJSON(w, 200, result)
+		}
+	})
 	mux.HandleFunc("GET /api/v1/system/archive-preview", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 		defer cancel()
@@ -53,7 +77,7 @@ func registerSystem(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 			writeJSON(w, 200, preview)
 		}
 	})
-	mux.HandleFunc("GET /api/v1/system", func(w http.ResponseWriter, r *http.Request) {
+	readResources := func(w http.ResponseWriter, r *http.Request) {
 		var stats runtime.MemStats
 		runtime.ReadMemStats(&stats)
 		disk, err := store.StorageUse(r.Context())
@@ -92,9 +116,11 @@ func registerSystem(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 		writeJSON(w, 200, systemStatus{
 			HeapBytes: stats.HeapAlloc, GoMemoryBytes: stats.Sys, Goroutines: runtime.NumGoroutine(), GCCount: stats.NumGC, GCPauseTotalNS: stats.PauseTotalNs,
 			Disk: disk, DiskGrowth: growth, Backup: snapshot, MinuteCompaction: minuteCompaction, ArchiveCompaction: compaction, Process: process.sample(),
-			WebSocket: feed.snapshot(), QuotePipeline: quotes.StreamMetrics(time.Now()), Queues: queues,
+			WebSocket: feed.snapshot(), QuotePipeline: quotes.StreamMetrics(time.Now()), Queues: queues, Research: store.ResearchStatus(),
 		})
-	})
+	}
+	mux.HandleFunc("GET /api/v1/system", readResources)
+	mux.HandleFunc("GET /api/v1/resources", readResources)
 	mux.HandleFunc("POST /api/v1/system/backups", func(w http.ResponseWriter, r *http.Request) {
 		scope := r.URL.Query().Get("scope")
 		if scope != "" && scope != "full" && scope != "core" {

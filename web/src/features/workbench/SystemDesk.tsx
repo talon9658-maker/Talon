@@ -7,6 +7,7 @@ type ArchiveCompaction = { source_interval_ms: number; target_interval_ms: numbe
 type QuotePipeline = { state: string; latency_samples: number; p99_ms: number | null; applied: number; ignored_stale: number; ignored_unlisted: number; interruptions: number };
 type FragmentPreview = { state: 'evaluated' | 'unreadable'; from_at: number; to_at: number; source_bytes: number; rows: number; candidate_rows: number; retained_rows: number; new_coarse_rows: number; keep_reasons: Record<string, number> | null };
 type ArchivePreview = { as_of: number; space_limited: boolean; tiers: { source_interval_ms: number; target_interval_ms: number; standard_days: number; focused_days: number; sample: FragmentPreview | null }[] };
+type Research = { paused: boolean; revision: number; updated_at: number };
 type Status = {
   heap_bytes: number; go_memory_bytes: number; goroutines: number; gc_count: number; gc_pause_total_ns: number;
   disk: { total_bytes: number; sqlite_bytes: number; archive_bytes: number; backup_bytes: number; budget_bytes: number; available_bytes: number; reserve_bytes: number; protected: boolean; history_paused: boolean; quarantine_bytes: number };
@@ -16,6 +17,7 @@ type Status = {
   quote_pipeline: Record<Kind, QuotePipeline>;
   queues: { station_pending: number; external_pending: number; external_sending: number; tracking_due: number };
   backup: Backup;
+  research: Research;
   archive_compaction: ArchiveCompaction | null;
 };
 const size = (value: number) => value >= 2 ** 30 ? `${(value / 2 ** 30).toFixed(2)} GiB` : value >= 2 ** 20 || value === 0 ? `${(value / 2 ** 20).toFixed(2)} MiB` : `${(value / 1024).toFixed(2)} KiB`;
@@ -33,6 +35,8 @@ export default function SystemDesk() {
   const [busy, setBusy] = useState(false);
   const [readError, setReadError] = useState('');
   const [backupError, setBackupError] = useState('');
+  const [researchBusy, setResearchBusy] = useState(false);
+  const [researchError, setResearchError] = useState('');
   const [scope, setScope] = useState<'full' | 'core'>('full');
   useEffect(() => {
     const controller = new AbortController();
@@ -40,7 +44,10 @@ export default function SystemDesk() {
     const read = async () => {
       try {
         const next = await request<Status>('/system', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
-        if (!controller.signal.aborted) { setStatus(next); setReadError(''); }
+        if (!controller.signal.aborted) {
+          setStatus((previous) => previous && previous.research.revision > next.research.revision ? { ...next, research: previous.research } : next);
+          setReadError('');
+        }
       } catch { if (!controller.signal.aborted) setReadError('暂时无法读取资源状态；已有读数可能过期'); }
       finally { if (!controller.signal.aborted) timer = window.setTimeout(() => void read(), 15000); }
     };
@@ -53,6 +60,18 @@ export default function SystemDesk() {
     try { setBackup(await request<Backup>(`/system/backups?scope=${scope}`, { method: 'POST', signal: AbortSignal.timeout(125000) })); }
     catch (failure) { setBackupError(failure instanceof Error ? failure.message : '本地备份失败'); }
     finally { setBusy(false); }
+  }
+
+  async function setResearch(research: Research) {
+    setResearchBusy(true); setResearchError('');
+    try {
+      const result = await request<Research>('/system/research', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused: !research.paused, revision: research.revision }), signal: AbortSignal.timeout(5000),
+      });
+      setStatus((previous) => previous && previous.research.revision <= result.revision ? { ...previous, research: result } : previous);
+    } catch (failure) { setResearchError(failure instanceof Error ? failure.message : '保存研究状态失败'); }
+    finally { setResearchBusy(false); }
   }
 
   const current = backup ?? status?.backup;
@@ -88,6 +107,12 @@ export default function SystemDesk() {
         <div><dt>近 24 小时磁盘净变化</dt><dd>{growing ? `${growing.bytes > 0 ? '+' : growing.bytes < 0 ? '−' : ''}${size(Math.abs(growing.bytes))} · ${(growing.window_ms / 3600000).toFixed(1)} 小时` : '等待基准样本'}</dd></div>
       </dl>{status.disk.protected && <p className="detail-error">已达到备份保护水位</p>}{status.disk.history_paused && <p className="detail-error">空间受保护，历史补采已暂停</p>}</>}
       {status && <p className="detail-note">{compaction ? <>最近 {intervalName(compaction.source_interval_ms)} → {intervalName(compaction.target_interval_ms)} 降采样：{new Date(compaction.completed_at).toLocaleString()} · 移除 {compaction.removed_rows.toLocaleString()} 行 · {compaction.pending_cleanup ? '旧文件待清理' : `释放 ${size(compaction.saved_bytes)} 归档空间`}</> : '尚无归档降采样记录'}</p>}
+      {status && <section aria-label="后台研究控制">
+        <div className="detail-toolbar"><h3>后台研究</h3><button type="button" className="local-action" disabled={researchBusy || !!readError} onClick={() => void setResearch(status.research)}>{researchBusy ? '正在保存…' : status.research.paused ? '恢复研究采样' : '暂停研究采样'}</button></div>
+        <p role="status">{status.research.paused ? '附加研究已暂停' : '允许附加研究'}{status.research.updated_at > 0 && ` · 北京时间 ${archiveDate.format(status.research.updated_at)}`}</p>
+        <p className="detail-note">仅控制异动后续附加采样和雷达扩展小时历史。不关闭实时行情、规则评估、信号追踪、告警或数据保留。恢复时仍受磁盘与来源状态限制。</p>
+        {researchError && <p role="alert" className="detail-error">{researchError}</p>}
+      </section>}
       <ArchiveCleanerPreview />
       <QuoteQualityPanel />
       {current?.state === 'ready' && <p role="status">备份 <code>backups/{current.name}</code> · {current.files} 个校验文件 · {current.scope === 'core' ? '核心数据' : '含归档'}</p>}

@@ -41,15 +41,25 @@ func pollOIHistory(ctx context.Context, client binance.Client, store *storage.St
 		}
 	}
 	var failures error
-	fetch := func(target storage.BarTarget, from, to int64) error {
+	fetch := func(target storage.BarTarget, from, to int64, historical bool) (bool, error) {
+		if historical {
+			if allowed, err := store.OptionalHistoryAllowed(ctx); err != nil || !allowed {
+				return false, err
+			}
+		}
 		rows, err := client.OpenInterestHistory(ctx, target.Symbol, from, to)
 		if err != nil {
-			return err
+			return false, err
 		}
-		return store.SaveOIHistory(ctx, target.ID, rows, retain)
+		if historical {
+			if allowed, err := store.OptionalHistoryAllowed(ctx); err != nil || !allowed {
+				return false, err
+			}
+		}
+		return true, store.SaveOIHistory(ctx, target.ID, rows, retain)
 	}
 	for _, target := range targets {
-		if err := fetch(target, end-4*step, end); err != nil {
+		if _, err := fetch(target, end-4*step, end, false); err != nil {
 			var failure *binance.HTTPError
 			if errors.As(err, &failure) && (failure.Status == 418 || failure.Status == 429 || failure.Status == 403 || failure.Status == 451) {
 				return err
@@ -81,8 +91,13 @@ func pollOIHistory(ctx context.Context, client binance.Client, store *storage.St
 		}
 		seedAfter[target.ID] = now.Add(30 * time.Minute)
 		for from := end - int64(29*24*time.Hour/time.Millisecond); from <= end-5*step; from += 500 * step {
-			if err := fetch(target, from, min(end-5*step, from+499*step)); err != nil {
+			completed, err := fetch(target, from, min(end-5*step, from+499*step), true)
+			if err != nil {
 				return errors.Join(failures, err)
+			}
+			if !completed {
+				seedAfter[target.ID] = now.Add(5 * time.Minute)
+				return failures
 			}
 			if !wait(ctx, 200*time.Millisecond) {
 				return ctx.Err()

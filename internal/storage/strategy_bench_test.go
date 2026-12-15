@@ -34,7 +34,7 @@ func TestReviewExcludesOverlapAndKeepsModesSeparate(t *testing.T) {
 		if _, err := store.db.Exec(`INSERT INTO strategy_signal(id,rule_id,version,instrument_id,cutoff_at,evaluated_at,mode,evidence) VALUES(?,1,1,1,?,?,?,'{}')`, key, sample.cutoff, sample.cutoff, sample.mode); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.db.Exec(`INSERT INTO strategy_track VALUES(?,300000,?)`, key, sample.cutoff+300000); err != nil {
+		if _, err := store.db.Exec(`INSERT INTO strategy_track(signal_id,horizon_ms,due_at) VALUES(?,300000,?)`, key, sample.cutoff+300000); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := store.db.Exec(`INSERT INTO strategy_track_result(signal_id,horizon_ms,measured_at,status,start_price,end_price,return_ratio,mfe,mae,covered_bars,expected_bars,benchmark_return,excess_return) VALUES(?,300000,?,'covered','10','11',?,'0.2','-0.1',5,5,'0.05','0.05')`, key, sample.cutoff+310000, sample.value); err != nil {

@@ -49,9 +49,17 @@ type ContractPair struct {
 }
 
 func (store *Store) ContractPair(ctx context.Context, id int64) (ContractPair, error) {
+	return store.contractPair(ctx, id, 0)
+}
+
+func (store *Store) ContractPairAsOf(ctx context.Context, id, asOf int64) (ContractPair, error) {
+	return store.contractPair(ctx, id, asOf)
+}
+
+func (store *Store) contractPair(ctx context.Context, id, asOf int64) (ContractPair, error) {
 	var pair ContractPair
 	var wantedAsset, venue int64
-	err := store.db.QueryRowContext(ctx, `SELECT asset_id,venue_id FROM instrument WHERE id=?`, id).Scan(&wantedAsset, &venue)
+	err := store.db.QueryRowContext(ctx, `SELECT asset_id,venue_id FROM instrument WHERE id=? AND (?=0 OR first_seen_at<=?)`, id, asOf, asOf).Scan(&wantedAsset, &venue)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pair, ErrNotFound
 	}
@@ -59,8 +67,12 @@ func (store *Store) ContractPair(ctx context.Context, id int64) (ContractPair, e
 		return pair, err
 	}
 	pair.AssetID = wantedAsset
-	rows, err := store.db.QueryContext(ctx, `SELECT i.id,i.kind,r.multiplier FROM instrument i JOIN instrument_rule r ON r.instrument_id=i.id
-		AND r.version=(SELECT MAX(n.version) FROM instrument_rule n WHERE n.instrument_id=i.id) WHERE i.asset_id=? AND i.venue_id=? AND i.status='TRADING' ORDER BY i.id`, wantedAsset, venue)
+	query := `SELECT i.id,i.kind,r.multiplier FROM instrument i JOIN instrument_rule r ON r.instrument_id=i.id
+		AND r.version=(SELECT MAX(n.version) FROM instrument_rule n WHERE n.instrument_id=i.id AND (?3=0 OR n.effective_at<=?3))
+		WHERE i.asset_id=?1 AND i.venue_id=?2 AND CASE WHEN ?3=0 THEN i.status ELSE (
+			SELECT h.status FROM instrument_status_history h WHERE h.instrument_id=i.id AND h.observed_at<=?3 ORDER BY h.observed_at DESC LIMIT 1
+		) END='TRADING' ORDER BY i.id`
+	rows, err := store.db.QueryContext(ctx, query, wantedAsset, venue, asOf)
 	if err != nil {
 		return pair, err
 	}

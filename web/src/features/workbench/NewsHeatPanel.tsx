@@ -3,8 +3,47 @@ import { request } from '../../shared/api/market';
 
 type Point = { from: number; to: number; status: string; events: number; total: number | null };
 type Heat = { version: number; status: string; current: Point; baseline: Point[]; baseline_samples: number; minimum_samples: number; percentile: number | null };
+type RankRow = { asset_id: string; ticker: string; current: Point; baseline_samples: number; percentile: number | null };
+type Ranking = { as_of: number; status: string; watched: number; ranked: number; maximum_watch: number; minimum_samples: number; data: RankRow[] };
 const clock = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
 const status: Record<string, string> = { ready: '覆盖完整', warmup: '历史样本预热中', coverage_insufficient: '跟踪来源覆盖不足', publication_unknown: '有相关报道缺少可核实的发布时间', scan_limit: '达到扫描上限' };
+
+export function NewsHeatRankingPanel() {
+  const [open, setOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [ranking, setRanking] = useState<Ranking>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    void request<Ranking>('/news-heat/ranking', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]) }).then(
+      (value) => { if (!controller.signal.aborted) setRanking(value); },
+      (failure) => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '无法读取新闻热度排行'); },
+    );
+    return () => controller.abort();
+  }, [open, revision]);
+  const refresh = () => { setRanking(undefined); setError(''); setRevision((value) => value + 1); };
+  return <details className="news-context" onToggle={(event) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.currentTarget.open) refresh();
+    setOpen(event.currentTarget.open);
+  }}>
+    <summary>自选新闻热度排行（I38）</summary>
+    {open && <>
+      <p className="detail-note">按各资产近 24 小时热度在自身历史中的分位排序，同分位按重要度合计排序；不代表方向或价格预测。</p>
+      {error ? <p role="alert" className="detail-error">{error} <button type="button" className="local-action" onClick={refresh}>重试</button></p>
+        : !ranking ? <p role="status">正在计算自选新闻热度</p> : <>
+          <p className="detail-note">北京时间 {clock.format(ranking.as_of)} · 可排名 {ranking.ranked}/{ranking.watched} · 至少 {ranking.minimum_samples} 个有效历史窗口</p>
+          {ranking.status !== 'ready' && <p role="status">{ranking.status === 'no_watch' ? '暂无自选资产' : ranking.status === 'watch_limit' ? `超过 ${ranking.maximum_watch} 个自选，未计算部分排行` : status[ranking.status]}</p>}
+          {ranking.data.length > 0 && <ul>{ranking.data.map((row, index) => <li key={row.asset_id}>
+            {row.percentile !== null ? `第 ${index + 1} 名 · ` : '未排名 · '}{row.ticker} · {row.current.total === null ? status[row.current.status] : `合计 ${row.current.total} · ${row.current.events} 个事件`}
+            {row.percentile === null ? ` · 有效历史 ${row.baseline_samples}` : ` · 分位 ${row.percentile.toFixed(1)}%`}
+          </li>)}</ul>}
+          <button type="button" className="local-action" onClick={refresh}>更新排行</button>
+        </>}
+    </>}
+  </details>;
+}
 
 export function NewsHeatPanel({ assetID, asOf }: { assetID: string; asOf?: number }) {
   const [open, setOpen] = useState(false);

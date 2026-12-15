@@ -2,6 +2,8 @@
 
 来源及版本风险见 [[01_免费数据源与能力评估]]。按 `venue+kind+symbol` 解析，外部 URL、流路径、限流权重按官方当前目录配置。公开市场数据不申请交易权限。
 
+现货使用 Binance 的 `data-api.binance.vision` 和 `data-stream.binance.vision` 公共数据端点。目录请求带 `showPermissionSets=false`，保留完整交易对及过滤规则。全市场实时现货使用 `!miniTicker@arr`，按滚动 24 小时开盘价与最新价计算涨跌幅。永续继续使用 USDⓈ-M 独立目录和行情流。
+
 | 数据 | 现货 REST | USDⓈ-M REST | 使用注意 |
 |---|---|---|---|
 | 交易规则 | `/api/v3/exchangeInfo` | `/fapi/v1/exchangeInfo` | 过滤报价、状态、合约类型；精度以 filters 的步长为准 |

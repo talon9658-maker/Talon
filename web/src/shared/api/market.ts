@@ -86,7 +86,7 @@ export type Feature = {
 export type WindowResult<T> = { data: T[]; gaps: { from: number; to: number }[]; as_of: number };
 
 export type ChartInstrument = Pick<Instrument, 'id' | 'asset_id' | 'symbol'>;
-export type HistoricalSlice = { item: ChartInstrument; kind: Kind; asOf: number; observedAt: number };
+export type HistoricalSlice = { item: ChartInstrument; kind: Kind; asOf: number; observedAt: number; compareLatest?: boolean };
 
 export function barWindow<T>(endpoint: 'bars' | 'features' | 'bars/backfill', item: Pick<Instrument, 'id'>, interval: Interval, from: number, to: number, signal: AbortSignal, asOf?: number) {
   const params = new URLSearchParams({ instrument_id: item.id, interval, from: String(from), to: String(to) });

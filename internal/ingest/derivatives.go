@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"strconv"
@@ -66,15 +67,20 @@ func sampleDerivatives(ctx context.Context, client binance.Client, store *storag
 	if err != nil {
 		return err
 	}
+	var failures error
 	for index, target := range targets {
 		if index != 0 && !wait(ctx, 250*time.Millisecond) {
-			return ctx.Err()
+			return errors.Join(failures, ctx.Err())
 		}
 		ctxRequest, cancel := context.WithTimeout(ctx, 5*time.Second)
 		sample, err := client.Derivatives(ctxRequest, target.Symbol)
 		cancel()
 		if err != nil {
-			return err
+			if historySourceLimited(err) || ctx.Err() != nil {
+				return errors.Join(err, failures)
+			}
+			failures = errors.Join(failures, err)
+			continue
 		}
 		if err := store.SaveDerivative(ctx, target.ID, sample, time.Now().Add(-7*24*time.Hour).UnixMilli()); err != nil {
 			return err
@@ -98,5 +104,5 @@ func sampleDerivatives(ctx context.Context, client binance.Client, store *storag
 			}
 		}
 	}
-	return nil
+	return failures
 }

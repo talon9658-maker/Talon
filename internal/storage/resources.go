@@ -78,13 +78,19 @@ func (usage *DiskUsage) applyPressure() {
 }
 
 func (store *Store) OptionalHistoryAllowed(ctx context.Context) (bool, error) {
+	return store.optionalHistoryAllowed(ctx, time.Now(), store.StorageUse)
+}
+
+func (store *Store) optionalHistoryAllowed(ctx context.Context, now time.Time, measure func(context.Context) (DiskUsage, error)) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	store.spaceMu.Lock()
 	defer store.spaceMu.Unlock()
-	now := time.Now()
-	if now.Sub(store.spaceAt) < 10*time.Second {
+	if elapsed := now.Sub(store.spaceAt); elapsed >= 0 && elapsed < 10*time.Second {
 		return !store.spacePaused, nil
 	}
-	usage, err := store.StorageUse(ctx)
+	usage, err := measure(ctx)
 	if err != nil {
 		return false, err
 	}

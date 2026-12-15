@@ -6,6 +6,7 @@ import {
 import { barWindow, derivatives, intervalMs, monitorPool, setMonitor, type Bar, type ChartInstrument, type Feature, type Interval, type Kind, type Monitor } from '../../shared/api/market';
 import { TradeFlow } from './TradeFlow';
 import { NewsHeatPanel } from './NewsHeatPanel';
+import { SectorTagsEditor } from './SectorTagsEditor';
 import { OrderBook } from './OrderBook';
 
 const barIntervals: Interval[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
@@ -15,7 +16,7 @@ const timestamp = (millis: number) => Math.floor(millis / 1000) as UTCTimestamp;
 
 type History = { bars: Bar[]; features: Feature[]; missing: number; at: number };
 
-export default function InstrumentDetail({ item, kind, onClose, historical }: { item: ChartInstrument; kind: Kind; onClose: () => void; historical?: { asOf: number; observedAt: number } }) {
+export default function InstrumentDetail({ item, kind, onClose, historical }: { item: ChartInstrument; kind: Kind; onClose: () => void; historical?: { asOf: number; observedAt: number; compareLatest?: boolean } }) {
   const [interval, setInterval] = useState<Interval>('1m');
   const [history, setHistory] = useState<History>();
   const [busy, setBusy] = useState(false);
@@ -27,6 +28,7 @@ export default function InstrumentDetail({ item, kind, onClose, historical }: { 
   const [allocation, setAllocation] = useState<Monitor | null>();
   const [monitorError, setMonitorError] = useState('');
   const [savingMonitor, setSavingMonitor] = useState(false);
+  const [compareLatest, setCompareLatest] = useState(false);
   const mount = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,15 +73,16 @@ export default function InstrumentDetail({ item, kind, onClose, historical }: { 
     const controller = new AbortController();
     const step = intervalMs[interval];
     const anchor = historical?.observedAt ?? Date.now();
-    const to = Math.floor(anchor / step) * step + step;
+    const to = Math.floor(anchor / step) * step + (historical?.compareLatest ? 0 : step);
     const from = Math.max(step, to - 120 * step);
+    const asOf = compareLatest ? undefined : historical?.asOf;
     const read = async (backfill: boolean) => {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(14000)]);
       try {
         if (backfill && !historical) await barWindow<Bar>('bars/backfill', item, interval, from, to, signal);
         const [bars, features] = await Promise.all([
-          barWindow<Bar>('bars', item, interval, from, to, signal, historical?.asOf),
-          barWindow<Feature>('features', item, interval, from, to, signal, historical?.asOf),
+          barWindow<Bar>('bars', item, interval, from, to, signal, asOf),
+          barWindow<Feature>('features', item, interval, from, to, signal, asOf),
         ]);
         if (controller.signal.aborted) return;
         setHistory({ bars: bars.data, features: features.data, missing: bars.gaps.reduce((total, gap) => total + (gap.to - gap.from) / step, 0), at: bars.as_of });
@@ -92,7 +95,7 @@ export default function InstrumentDetail({ item, kind, onClose, historical }: { 
     };
     void read(reload.backfill);
     return () => controller.abort();
-  }, [item, interval, reload, historical]);
+  }, [item, interval, reload, historical, compareLatest]);
 
   useEffect(() => {
     if (!mount.current || !history?.bars.length) return;
@@ -138,7 +141,7 @@ export default function InstrumentDetail({ item, kind, onClose, historical }: { 
   const sample = contract?.data[0];
 
   return <Drawer open onClose={onClose} title={`${item.symbol} · ${kind === 'SPOT' ? '现货' : 'USDT 永续'}${historical ? ' · 历史切片' : ''}`} size="large">
-    {historical && <p className="detail-note">事件观测：北京时间 {beijingDate.format(historical.observedAt)} · 仅显示 {beijingDate.format(historical.asOf)} 前已可用的闭合行情，不补采或展示实时数据。</p>}
+    {historical && <p className="detail-note">事件观测：北京时间 {beijingDate.format(historical.observedAt)} · {compareLatest ? '显示同一区间的当前缓存版本' : `显示 ${beijingDate.format(historical.asOf)} 前已可用的闭合行情`}</p>}
     {!historical && <div className="detail-toolbar">
       <Select<number> aria-label="人工监控等级" value={allocation?.manual_level || 1} loading={savingMonitor} disabled={savingMonitor || allocation === undefined} onChange={(level) => void changeMonitor(level)}
         options={[{ label: '自动分配', value: 1 }, ...[2, 3, 4].map((level) => ({ label: `固定 L${level}`, value: level }))]} />
@@ -151,6 +154,7 @@ export default function InstrumentDetail({ item, kind, onClose, historical }: { 
       }} />
       {!historical && <Button loading={busy} onClick={() => { setBusy(true); setReload((current) => ({ number: current.number + 1, backfill: true })); }}>补采区间</Button>}
       <Button disabled={busy} onClick={() => setReload((current) => ({ number: current.number + 1, backfill: false }))}>刷新缓存</Button>
+      {historical?.compareLatest && <Button onClick={() => { setHistory(undefined); setError(''); setCompareLatest((value) => !value); }}>{compareLatest ? '返回触发时版本' : '对比当前缓存'}</Button>}
     </div>
     {error && <p role="alert" className="detail-error">{error}</p>}
     {!history?.bars.length && !error && <p className="detail-empty">{history ? '这个区间还没有已缓存的 K 线。' : '正在读取历史行情。'}</p>}
@@ -165,6 +169,7 @@ export default function InstrumentDetail({ item, kind, onClose, historical }: { 
         <div><dt>成交额倍数</dt><dd>{number(last?.volume_ratio20)}</dd></div>
       </dl>
     </>}
+    {!historical && <SectorTagsEditor key={item.asset_id} assetID={item.asset_id} />}
     <NewsHeatPanel key={`${item.asset_id}:${historical?.asOf ?? 'current'}`} assetID={item.asset_id} asOf={historical?.asOf} />
     {!historical && <><TradeFlow instrumentID={item.id} /><OrderBook instrumentID={item.id} kind={kind} /></>}
     {!historical && kind === 'USDT_PERP' && <section aria-label="永续合约采样">

@@ -11,20 +11,42 @@ import (
 )
 
 func (store *Store) NewsSources(ctx context.Context) ([]news.Source, error) {
-	sources := news.Sources()
-	for index := range sources {
-		updated, err := store.NewsSource(ctx, sources[index])
-		if err != nil {
-			return nil, err
+	return store.sourceStates(ctx, news.Sources())
+}
+
+func (store *Store) NewsAndCalendarSources(ctx context.Context) ([]news.Source, error) {
+	sources := append(news.Sources(), news.Source{Key: "fomc_calendar", Name: "美联储会议日历", Category: "macro", URL: news.FOMCURL})
+	return store.sourceStates(ctx, sources)
+}
+
+type sourceQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (store *Store) sourceStates(ctx context.Context, sources []news.Source) ([]news.Source, error) {
+	err := transact(ctx, store.db, func(tx *sql.Tx) error {
+		for index := range sources {
+			updated, err := readSource(ctx, tx, sources[index])
+			if err != nil {
+				return err
+			}
+			sources[index] = updated
 		}
-		sources[index] = updated
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return sources, nil
 }
 
 func (store *Store) NewsSource(ctx context.Context, source news.Source) (news.Source, error) {
+	return readSource(ctx, store.db, source)
+}
+
+func readSource(ctx context.Context, query sourceQueryer, source news.Source) (news.Source, error) {
 	source.Status = "pending"
-	err := store.db.QueryRowContext(ctx, `SELECT etag,last_modified,status,checked_at,success_at,next_at,error FROM news_source WHERE key=?`, source.Key).
+	err := query.QueryRowContext(ctx, `SELECT etag,last_modified,status,checked_at,success_at,next_at,error FROM news_source WHERE key=?`, source.Key).
 		Scan(&source.ETag, &source.LastModified, &source.Status, &source.CheckedAt, &source.SuccessAt, &source.NextAt, &source.Error)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
@@ -71,8 +93,19 @@ func recordNewsCoverage(ctx context.Context, tx *sql.Tx, source news.Source) err
 }
 
 func (store *Store) TrackedNewsCoverage(ctx context.Context, from, asOf int64) (bool, error) {
+	return store.trackedNewsCoverage(ctx, from, asOf, false)
+}
+
+func (store *Store) TrackedPolicyCoverage(ctx context.Context, from, asOf int64) (bool, error) {
+	return store.trackedNewsCoverage(ctx, from, asOf, true)
+}
+
+func (store *Store) trackedNewsCoverage(ctx context.Context, from, asOf int64, policyOnly bool) (bool, error) {
 	const maximum = int64(7 * time.Minute / time.Millisecond)
 	for _, source := range news.Sources() {
+		if policyOnly && !news.OfficialPolicy(source.Key, source.Category) {
+			continue
+		}
 		var start, latest int64
 		var healthy bool
 		err := store.db.QueryRowContext(ctx, `SELECT started_at,sampled_at,healthy FROM news_coverage WHERE source=? AND sampled_at<=? ORDER BY sampled_at DESC LIMIT 1`, source.Key, asOf).Scan(&start, &latest, &healthy)
@@ -182,6 +215,7 @@ func scanNewsAlerts(rows *sql.Rows, err error) ([]NewsAlert, error) {
 }
 
 type NewsArticle struct {
+	RevisionID  string `json:"revision_id"`
 	Source      string `json:"source"`
 	Title       string `json:"title"`
 	URL         string `json:"url"`
@@ -190,13 +224,15 @@ type NewsArticle struct {
 }
 
 type NewsEvent struct {
-	ID               string               `json:"id"`
-	Category         string               `json:"category"`
-	FirstAvailableAt int64                `json:"first_available_at"`
-	Articles         []NewsArticle        `json:"articles"`
-	Assessment       news.Assessment      `json:"assessment"`
-	RevisionID       string               `json:"revision_id"`
-	DirectionReview  *NewsDirectionReview `json:"direction_review"`
+	ID                string                   `json:"id"`
+	Category          string                   `json:"category"`
+	FirstAvailableAt  int64                    `json:"first_available_at"`
+	Articles          []NewsArticle            `json:"articles"`
+	Assessment        news.Assessment          `json:"assessment"`
+	RevisionID        string                   `json:"revision_id"`
+	DirectionReview   *NewsDirectionReview     `json:"direction_review"`
+	Corroboration     *NewsCorroborationReview `json:"corroboration"`
+	ArticlesTruncated bool                     `json:"articles_truncated,omitempty"`
 }
 
 func (store *Store) NewsEvents(ctx context.Context, category string, asOf int64, limit int) ([]NewsEvent, error) {
@@ -205,7 +241,73 @@ func (store *Store) NewsEvents(ctx context.Context, category string, asOf int64,
 		WHERE a.available_at<=? AND (?='' OR e.category=?) GROUP BY e.id ORDER BY latest DESC,e.id DESC LIMIT ?
 	) SELECT e.id,e.category,e.first_available_at,a.source,a.title,a.url,a.published_at,a.available_at,a.id,`+newsReviewFields+` FROM newest e JOIN news_article a ON a.event_id=e.id`+newsReviewJoin+`
 	WHERE a.available_at<=? ORDER BY e.latest DESC,e.id DESC,a.available_at DESC,a.id DESC`, asOf, category, category, limit, asOf, asOf)
-	return scanNewsEvents(rows, err, asOf)
+	events, err := scanNewsEvents(rows, err, asOf)
+	if err == nil {
+		err = store.attachNewsCorroboration(ctx, events, asOf)
+	}
+	return events, err
+}
+
+type NewsEventFilter struct {
+	Category string
+	AssetID  int64
+	From, To int64
+}
+
+func (store *Store) FilterNewsEvents(ctx context.Context, filter NewsEventFilter, asOf int64, limit int) ([]NewsEvent, bool, error) {
+	var ticker string
+	if filter.AssetID != 0 {
+		var err error
+		ticker, err = store.AssetTicker(ctx, filter.AssetID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, ErrNotFound
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	const candidateLimit = 300
+	rows, err := store.db.QueryContext(ctx, `WITH visible AS (
+		SELECT a.* FROM news_article a JOIN news_event e ON a.event_id=e.id WHERE a.available_at<=$1 AND ($2='' OR e.category=$2)
+		AND NOT EXISTS (SELECT 1 FROM news_article next WHERE next.source=a.source AND next.external_id=a.external_id
+			AND next.available_at>a.available_at AND next.available_at<=$1)
+	), newest AS (
+		SELECT e.id,e.category,e.first_available_at,MAX(a.available_at) AS latest FROM news_event e JOIN visible a ON a.event_id=e.id
+		WHERE ($3=0 AND $4=0 OR a.published_at>0 AND a.published_at<=$1 AND ($3=0 OR a.published_at>=$3) AND ($4=0 OR a.published_at<$4))
+		GROUP BY e.id ORDER BY latest DESC,e.id DESC LIMIT $5
+	), ranked AS (
+		SELECT a.*,ROW_NUMBER() OVER(PARTITION BY a.event_id ORDER BY a.available_at DESC,a.id DESC) AS position
+		FROM visible a JOIN newest e ON e.id=a.event_id
+	) SELECT e.id,e.category,e.first_available_at,a.source,a.title,a.url,a.published_at,a.available_at,a.id,`+newsReviewFields+`
+		FROM newest e JOIN ranked a ON a.event_id=e.id`+newsReviewJoin+`WHERE a.position<=101
+		ORDER BY e.latest DESC,e.id DESC,a.available_at DESC,a.id DESC`, asOf, filter.Category, filter.From, filter.To, candidateLimit+1, asOf)
+	events, err := scanNewsEvents(rows, err, asOf)
+	if err != nil {
+		return nil, false, err
+	}
+	result := make([]NewsEvent, 0, min(limit, len(events)))
+	truncated := len(events) > candidateLimit
+	for _, event := range events[:min(len(events), candidateLimit)] {
+		truncated = truncated || event.ArticlesTruncated
+		for _, article := range event.Articles {
+			if (filter.From != 0 || filter.To != 0) && (article.PublishedAt <= 0 || article.PublishedAt > asOf || article.PublishedAt < filter.From || filter.To != 0 && article.PublishedAt >= filter.To) {
+				continue
+			}
+			if ticker != "" && !news.MatchesAsset(article.Title, ticker, ticker+"USDT") {
+				continue
+			}
+			if len(result) == limit {
+				truncated = true
+				break
+			}
+			result = append(result, event)
+			break
+		}
+	}
+	if err := store.attachNewsCorroboration(ctx, result, asOf); err != nil {
+		return nil, false, err
+	}
+	return result, truncated, nil
 }
 
 func (store *Store) NewsEvent(ctx context.Context, id, asOf int64) (NewsEvent, error) {
@@ -217,6 +319,9 @@ func (store *Store) NewsEvent(ctx context.Context, id, asOf int64) (NewsEvent, e
 	}
 	if len(items) != 1 {
 		return NewsEvent{}, ErrNotFound
+	}
+	if err := store.attachNewsCorroboration(ctx, items, asOf); err != nil {
+		return NewsEvent{}, err
 	}
 	return items[0], nil
 }
@@ -239,9 +344,12 @@ func scanNewsEvents(rows *sql.Rows, err error, asOf int64) ([]NewsEvent, error) 
 			event.DirectionReview = review.exists()
 			events = append(events, event)
 		}
+		article.RevisionID = event.RevisionID
 		last := &events[len(events)-1]
 		if len(last.Articles) < 100 {
 			last.Articles = append(last.Articles, article)
+		} else {
+			last.ArticlesTruncated = true
 		}
 	}
 	return events, rows.Err()

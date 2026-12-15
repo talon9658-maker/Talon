@@ -74,6 +74,8 @@ type TradeAccumulator struct {
 
 func NewTradeAccumulator(tick string) *TradeAccumulator { return &TradeAccumulator{tick: tick} }
 
+func (accumulator *TradeAccumulator) LastTradeID() int64 { return accumulator.lastID }
+
 const minuteMS = int64(time.Minute / time.Millisecond)
 const hourMS = 60 * minuteMS
 const amountRatio = 1.02

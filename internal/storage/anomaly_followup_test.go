@@ -64,6 +64,19 @@ func TestAnomalyFollowupFreezesOnlyVisiblePostTriggerSamples(t *testing.T) {
 	depth := market.NewDepthCache()
 	depth.Set(1, market.DepthView{Status: "OK", AvailableAt: seal - 10, ObservedAt: seal - 20, Spread: .003})
 	store.AttachDepthCache(depth)
+	paused, err := store.SetResearchPaused(ctx, true, 0, time.UnixMilli(seal-1))
+	if err != nil || !paused.Paused {
+		t.Fatalf("pause: %+v %v", paused, err)
+	}
+	if err := store.CaptureAnomalyFollowups(ctx, time.UnixMilli(seal)); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := store.AnomalyFollowup(ctx, 1, seal); err != nil || result.Status != "awaiting_capture" {
+		t.Fatalf("optional followup captured during pause: %+v %v", result, err)
+	}
+	if _, err := store.SetResearchPaused(ctx, false, paused.Revision, time.UnixMilli(seal)); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.CaptureAnomalyFollowups(ctx, time.UnixMilli(seal)); err != nil {
 		t.Fatal(err)
 	}

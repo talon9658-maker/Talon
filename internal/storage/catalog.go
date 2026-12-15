@@ -3,9 +3,11 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"talon/internal/market"
@@ -84,12 +86,40 @@ func saveListing(ctx context.Context, tx *sql.Tx, venueID int64, kind market.Kin
 }
 
 func (store *Store) Instruments(ctx context.Context, kind market.Kind, after int64, limit int) ([]market.Instrument, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT i.id,a.id,i.kind,i.symbol,a.ticker,i.status,r.tick,r.step,r.multiplier,r.version,
+	return store.FilteredInstruments(ctx, CatalogFilter{Kind: kind}, after, limit)
+}
+
+type CatalogFilter struct {
+	Kind          market.Kind
+	Status        string
+	Search        string
+	InstrumentIDs []int64
+}
+
+func (filter CatalogFilter) parameters(after int64, limit int) []any {
+	return []any{filter.Kind, filter.Status, strings.ToUpper(filter.Search), after, limit}
+}
+
+const catalogMatch = `(?1='' OR i.kind=?1) AND (?2='' OR i.status=?2)
+	AND (?3='' OR instr(upper(a.ticker),?3)>0 OR instr(upper(i.symbol),?3)>0)`
+
+func (store *Store) FilteredInstruments(ctx context.Context, filter CatalogFilter, after int64, limit int) ([]market.Instrument, error) {
+	query := `SELECT i.id,a.id,i.kind,i.symbol,a.ticker,i.status,r.tick,r.step,r.multiplier,r.version,
 		COALESCE(w.watched,0),COALESCE(w.revision,0)
 		FROM instrument i JOIN asset a ON a.id=i.asset_id
 		JOIN instrument_rule r ON r.instrument_id=i.id AND r.version=(SELECT MAX(version) FROM instrument_rule WHERE instrument_id=i.id)
 		LEFT JOIN watch w ON w.asset_id=a.id
-		WHERE (?='' OR i.kind=?) AND i.id>? ORDER BY i.id LIMIT ?`, kind, kind, after, limit)
+		WHERE i.id>?4 AND ` + catalogMatch
+	params := filter.parameters(after, limit)
+	if len(filter.InstrumentIDs) > 0 {
+		ids, err := json.Marshal(filter.InstrumentIDs)
+		if err != nil {
+			return nil, err
+		}
+		query += ` AND i.id IN (SELECT value FROM json_each(?6))`
+		params = append(params, string(ids))
+	}
+	rows, err := store.db.QueryContext(ctx, query+` ORDER BY i.id LIMIT ?5`, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +128,26 @@ func (store *Store) Instruments(ctx context.Context, kind market.Kind, after int
 	for rows.Next() {
 		var item market.Instrument
 		if err := rows.Scan(&item.ID, &item.AssetID, &item.Kind, &item.Symbol, &item.Ticker, &item.Status, &item.Tick, &item.Step, &item.Multiplier, &item.RuleVersion, &item.Watched, &item.WatchRevision); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (store *Store) Assets(ctx context.Context, filter CatalogFilter, after int64, limit int) ([]market.Asset, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT a.id,a.asset_key,a.ticker,coalesce(w.watched,0),coalesce(w.revision,0)
+		FROM asset a LEFT JOIN watch w ON w.asset_id=a.id
+		WHERE a.id>?4 AND EXISTS (SELECT 1 FROM instrument i WHERE i.asset_id=a.id AND `+catalogMatch+`)
+		ORDER BY a.id LIMIT ?5`, filter.parameters(after, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]market.Asset, 0)
+	for rows.Next() {
+		var item market.Asset
+		if err := rows.Scan(&item.ID, &item.Key, &item.Ticker, &item.Watched, &item.WatchRevision); err != nil {
 			return nil, err
 		}
 		items = append(items, item)

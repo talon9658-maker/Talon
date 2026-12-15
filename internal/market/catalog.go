@@ -17,6 +17,14 @@ type Listing struct {
 	Multiplier string
 }
 
+type Asset struct {
+	ID            string `json:"id"`
+	Key           string `json:"asset_key"`
+	Ticker        string `json:"ticker"`
+	Watched       bool   `json:"watched"`
+	WatchRevision int    `json:"watch_revision"`
+}
+
 type Instrument struct {
 	ID            string `json:"id"`
 	AssetID       string `json:"asset_id"`

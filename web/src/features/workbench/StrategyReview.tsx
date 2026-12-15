@@ -3,10 +3,11 @@ import { request } from '../../shared/api/market';
 
 type Review = { rule_id: string; name: string; version: number; mode: string; horizon_ms: number; total: number; pending: number; due_unmeasured: number;
   missing: number; partial: number; covered: number; overlap: number; false_positive: number; return_count: number; benchmark_count: number; average_return: number | null; average_excess: number | null };
+export type ReviewGroup = Pick<Review, 'rule_id' | 'name' | 'version' | 'mode'>;
 type Feedback = { verdict: 'unreviewed' | 'useful' | 'false_positive'; note: string; updated_at: number };
 const percent = (value: number | null) => value == null ? '—' : `${(100 * value).toFixed(2)}%`;
 
-export function StrategyReview() {
+export function StrategyReview({ onSignals }: { onSignals: (group: ReviewGroup) => void }) {
   const [rows, setRows] = useState<Review[]>();
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -25,11 +26,12 @@ export function StrategyReview() {
     {error && <p className="detail-error">复盘暂时不可读</p>}
     {!error && !rows?.length && <p className="detail-note">{rows ? '暂无可复盘信号' : '正在读取'}</p>}
     {!!rows?.length && <div className="table-scroll"><table className="quotes-table"><thead><tr>
-      <th>策略</th><th>期限（分钟）</th><th>待到期 / 待处理</th><th>缺价 / 部分 / 覆盖</th><th>重叠</th><th>误报</th><th>平均收益</th><th>平均超额</th>
+      <th>策略</th><th>期限（分钟）</th><th>待到期 / 待处理</th><th>缺价 / 部分 / 覆盖</th><th>重叠</th><th>误报</th><th>平均收益</th><th>平均超额</th><th>信号</th>
     </tr></thead><tbody>{rows.map((row) => <tr key={`${row.rule_id}:${row.version}:${row.mode}:${row.horizon_ms}`}>
       <td>{row.name} v{row.version} · {row.mode === 'strict' ? '正式' : '观察'}</td><td>{row.horizon_ms / 60000}</td>
       <td>{row.pending} / {row.due_unmeasured}</td><td>{row.missing} / {row.partial} / {row.covered}</td><td>{row.overlap}</td><td>{row.false_positive}</td>
       <td>{percent(row.average_return)} · {row.return_count}/{row.total}</td><td>{percent(row.average_excess)} · {row.benchmark_count}/{row.total}</td>
+      <td><button className="local-action" onClick={() => onSignals(row)}>查看信号</button></td>
     </tr>)}</tbody></table></div>}
   </section>;
 }

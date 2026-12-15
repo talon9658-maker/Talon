@@ -50,6 +50,9 @@ func (client Client) TradeStream(ctx context.Context, symbols []string, receive 
 		if trade.Type != "aggTrade" || !allowed[trade.Symbol] || trade.ID <= 0 || trade.ObservedAt <= 0 || trade.ObservedAt > now+30000 || trade.BuyerMaker == nil || positiveDecimal(trade.Price) == "" || positiveDecimal(trade.Quantity) == "" {
 			return errors.New("invalid aggregate trade event")
 		}
-		return receive(market.Trade{Symbol: trade.Symbol, ID: trade.ID, ObservedAt: trade.ObservedAt, Price: trade.Price, Quantity: trade.Quantity, BuyerMaker: *trade.BuyerMaker}, max(now, trade.ObservedAt))
+		if trade.ObservedAt > now {
+			return nil
+		}
+		return receive(market.Trade{Symbol: trade.Symbol, ID: trade.ID, ObservedAt: trade.ObservedAt, Price: trade.Price, Quantity: trade.Quantity, BuyerMaker: *trade.BuyerMaker}, now)
 	})
 }

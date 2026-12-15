@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"talon/internal/market"
@@ -19,7 +20,6 @@ func runStrategySchedule(ctx context.Context, store *storage.Store, logger *slog
 	completed := map[evaluation]int64{}
 	for ctx.Err() == nil {
 		now := time.Now().UTC()
-		trackDue(ctx, store, logger, now.UnixMilli())
 		if err := store.DeliverStrategyAlerts(ctx, now.UnixMilli()); err != nil && ctx.Err() == nil {
 			logger.Warn("发出站内策略提醒失败", "error", err)
 		}
@@ -65,18 +65,47 @@ func runStrategySchedule(ctx context.Context, store *storage.Store, logger *slog
 	}
 }
 
-func trackDue(ctx context.Context, store *storage.Store, logger *slog.Logger, now int64) {
-	tasks, err := store.DueTracks(ctx, now-(time.Minute).Milliseconds(), 16)
-	if err != nil {
-		if ctx.Err() == nil {
-			logger.Warn("读取到期策略追踪失败", "error", err)
+func runTrackingSchedule(ctx context.Context, store *storage.Store, logger *slog.Logger) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		trackDue(ctx, store, logger, time.Now().UnixMilli())
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
-		return
 	}
-	for _, task := range tasks {
+}
+
+func trackDue(ctx context.Context, store *storage.Store, logger *slog.Logger, now int64) {
+	started := time.Now()
+	for range 16 {
+		if ctx.Err() != nil {
+			return
+		}
+		current := now + time.Since(started).Milliseconds()
+		claim, stopClaim := context.WithTimeout(ctx, time.Second)
+		task, found, err := store.ClaimDueTrack(claim, current)
+		stopClaim()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("领取到期策略追踪失败", "error", err)
+		}
+		if err != nil || !found {
+			return
+		}
 		asOf := task.Due + time.Minute.Milliseconds()
-		if err := store.FinishTrack(ctx, task, asOf); err != nil && ctx.Err() == nil {
+		operation, cancel := context.WithTimeout(ctx, 4*time.Second)
+		err = store.FinishTrack(operation, task, asOf)
+		cancel()
+		if err != nil && ctx.Err() == nil && !errors.Is(err, storage.ErrTrackLeaseLost) {
 			logger.Warn("计算信号追踪失败", "signal", task.Signal, "error", err)
+			retry, stop := context.WithTimeout(ctx, time.Second)
+			deferErr := store.DeferTrack(retry, task, now+time.Since(started).Milliseconds())
+			stop()
+			if deferErr != nil && ctx.Err() == nil && !errors.Is(deferErr, storage.ErrTrackLeaseLost) {
+				logger.Warn("记录信号追踪退避失败", "signal", task.Signal, "error", deferErr)
+			}
 		}
 	}
 }

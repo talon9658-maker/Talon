@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { request, type HistoricalSlice, type Kind } from '../../shared/api/market';
+import { NewsHeatRankingPanel } from './NewsHeatPanel';
+import { NewsCorroboration, type Corroboration } from './NewsCorroboration';
 
-type Article = { source: string; title: string; url: string; published_at: number; available_at: number };
+type Article = { revision_id: string; source: string; title: string; url: string; published_at: number; available_at: number };
 type Direction = 'positive' | 'negative' | 'neutral' | 'unknown';
 type DirectionReview = { id: string; direction: Direction; note: string; reviewed_at: number };
-type Event = { id: string; category: string; first_available_at: number; revision_id: string; direction_review: DirectionReview | null; articles: Article[]; assessment: { credibility: number; importance: number | null; reason: string } };
+type Event = { id: string; category: string; first_available_at: number; revision_id: string; direction_review: DirectionReview | null; corroboration: Corroboration | null; articles: Article[]; assessment: { credibility: number; importance: number | null; reason: string } };
 type Source = { key: string; name: string; status: string; success_at: number; error?: string };
 type Alert = { event_id: string; title: string; url: string; importance: number; emitted_at: number; rule: string; monitor_count: number };
 type NewsAnomaly = { episode_id: string; asset_id: string; instrument_id: string; symbol: string; market: Kind; direction: string; kind: string; observed_at: number; as_of: number; match: string };
@@ -75,13 +77,15 @@ export default function NewsDesk({ historical, onHistory, onLatest }: { historic
 
   const selected = events?.find((event) => event.id === selectedID) ?? events?.[0];
   const origin = new Map(sources.map((source) => [source.key, source.name]));
-  const fingerprint = (event: Event) => `${event.id}:${event.revision_id}:${event.direction_review?.id ?? ''}:${event.articles.length}`;
+  const fingerprint = (event: Event) => `${event.id}:${event.revision_id}:${event.direction_review?.id ?? ''}:${event.corroboration?.id ?? ''}:${event.corroboration?.superseded ?? false}:${event.articles.length}`;
+  const candidates = events?.flatMap((event) => event.id === selected?.id ? event.articles.slice(1) : event.articles.slice(0, 1)) ?? [];
   const seen = new Set(events?.map(fingerprint));
   const count = unseen?.filter((event) => !seen.has(fingerprint(event))).length ?? 0;
 
   return <section className="panel news-desk" aria-labelledby="news-heading">
     <header className="panel-heading"><h2 id="news-heading">新闻情报</h2>{historical ? <button className="local-action" onClick={onLatest}>返回最新新闻</button> : <button className="local-action" onClick={() => { setManualError(''); setManual({ title: '', url: '', category: 'exchange', published: '' }); }}>录入新闻</button>}</header>
     {historical && <p className="detail-note">按异动时点查看：北京时间 {date.format(historical.asOf)} · 不显示之后采集的版本。</p>}
+    {!historical && <NewsHeatRankingPanel />}
     {error && <p className="table-error" role="alert">暂时无法读取情报</p>}
     {manual && <form className="calendar-editor" onSubmit={(event) => void submit(event)}>
       <label>标题<input required value={manual.title} onChange={(event) => setManual({ ...manual, title: event.target.value })} /></label>
@@ -118,10 +122,11 @@ export default function NewsDesk({ historical, onHistory, onLatest }: { historic
           <h3>{selected.articles[0].title}</h3>
           <p className="detail-note">首次采集于 {date.format(selected.first_available_at)}</p>
           <p className="detail-note" title={selected.assessment.reason}>来源可信参考 {selected.assessment.credibility} · 重要度 {selected.assessment.importance ?? '待判断'}</p>
-          <ul>{selected.articles.map((article) => <li key={`${article.source}:${article.url}:${article.available_at}:${article.title}`}>
+          <ul>{selected.articles.map((article) => <li key={article.revision_id}>
             <a href={article.url} target="_blank" rel="noreferrer noopener">{article.title}</a>
-            <span>{origin.get(article.source) ?? (article.source === 'manual' ? '手动录入' : article.source)} · {article.published_at ? `发布 ${date.format(article.published_at)}` : '来源未提供有效发布时间'} · 采集 {date.format(article.available_at)}</span>
+            <span>{origin.get(article.source) ?? (article.source === 'manual' ? '手动录入' : article.source)} · 版本 #{article.revision_id} · {article.published_at ? `发布 ${date.format(article.published_at)}` : '来源未提供有效发布时间'} · 采集 {date.format(article.available_at)}</span>
           </li>)}</ul>
+          <NewsCorroboration key={fingerprint(selected)} eventID={selected.id} revisionID={selected.revision_id} review={selected.corroboration} candidates={candidates} historical={!!historical} onSaved={() => setReload((value) => value + 1)} />
           <NewsDirection key={fingerprint(selected)} event={selected} historical={!!historical} onSaved={() => setReload((value) => value + 1)} />
           <NewsAnomalies key={selected.id} eventID={selected.id} asOf={historical?.asOf} onHistory={onHistory} />
         </>}

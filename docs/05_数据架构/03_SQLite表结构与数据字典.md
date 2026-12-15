@@ -18,6 +18,11 @@
 | watch | asset_id, monitor_status, pool?, pinned, expires_at?, reason | U(asset_id)，运行时 pool 1–4；忽略冲突须先解除锁定 |
 | watch_group / group_asset | name, filter_json? / group_id, asset_id | U(name) / K(group_id,asset_id) |
 | sector_member | asset_id, sector_code, valid_from_at, valid_to_at?, source | K(asset_id,sector_code,valid_from_at) |
+| sector_assignment | asset_id, revision, updated_at | K(asset_id)，标签整体替换的乐观锁 |
+| sector_breadth_report | window_at, sector_code, direction, sample | K(window_at,sector_code,direction)，冻结观测值；最近扫描在 `market_breadth_latest.sample.sectors` |
+| news_corroboration_review | id, article_id, compared_article_id, verdict, note, reviewed_at | K(id)，两篇文章版本及核验时间；追加，不覆盖旧结论 |
+| research_control | singleton, paused, revision, updated_at | 单行，随库备份；只控制可选研究，不控制策略或来源 |
+| strategy_track_retry | signal_id, horizon_ms, attempts, retry_at | K(signal_id,horizon_ms)，仅未完成且退避的任务有行；结果提交时原子清除 |
 | state_change | entity_type, entity_key, dimension, old_value?, new_value, reason, changed_at | I(entity_key,changed_at) |
 | stream_state | instrument_id, stream, epoch, cursor?, watermark_at?, received_at?, quality | K(instrument_id,stream) |
 | gap | instrument_id, stream, start_at, end_at?, reason, status | I(status,start_at)，区间左闭右开 |

@@ -21,6 +21,14 @@ func (store *Store) InstrumentTarget(ctx context.Context, id int64) (market.Kind
 }
 
 func (store *Store) SaveBars(ctx context.Context, id, step int64, bars []market.Bar) error {
+	return store.saveBars(ctx, id, step, bars, nil)
+}
+
+func (store *Store) SaveBarBackfillPage(ctx context.Context, job BarBackfillJob, id, step int64, bars []market.Bar) error {
+	return store.saveBars(ctx, id, step, bars, &job)
+}
+
+func (store *Store) saveBars(ctx context.Context, id, step int64, bars []market.Bar, job *BarBackfillJob) error {
 	store.archiveMu.RLock()
 	defer store.archiveMu.RUnlock()
 	for _, bar := range bars {
@@ -80,6 +88,12 @@ func (store *Store) SaveBars(ctx context.Context, id, step int64, bars []market.
 		return nil
 	}
 	return transact(ctx, store.db, func(tx *sql.Tx) error {
+		if job != nil {
+			var running bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bar_backfill_job WHERE id=? AND state='running' AND next_at=?)`, job.ID, job.Next).Scan(&running); err != nil || !running {
+				return err
+			}
+		}
 		statement, err := tx.PrepareContext(ctx, `INSERT INTO bar_stage VALUES(?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(instrument_id,interval_ms,open_at) DO UPDATE SET
 			open_value=excluded.open_value,high_value=excluded.high_value,low_value=excluded.low_value,close_value=excluded.close_value,
@@ -145,10 +159,22 @@ func (store *Store) MonitorTargetsAtLevel(ctx context.Context, kind market.Kind,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT i.id,i.symbol,i.asset_id,r.tick FROM instrument i
+	available, err := monitorInstruments(ctx, store.db, kind)
+	if err != nil {
+		return nil, err
+	}
+	return selectMonitorTargets(pool, available, limit, level), nil
+}
+
+type monitorQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func monitorInstruments(ctx context.Context, query monitorQueryer, kind market.Kind) (map[string]BarTarget, error) {
+	rows, err := query.QueryContext(ctx, `SELECT i.id,i.symbol,i.asset_id,r.tick FROM instrument i
 		JOIN venue v ON v.id=i.venue_id
 		JOIN instrument_rule r ON r.instrument_id=i.id AND r.version=(SELECT MAX(version) FROM instrument_rule WHERE instrument_id=i.id)
-		WHERE v.code='binance' AND i.kind=? AND i.status='TRADING'`, kind)
+		WHERE v.code='binance' AND i.kind=? AND i.status='TRADING' ORDER BY i.id`, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -160,11 +186,17 @@ func (store *Store) MonitorTargetsAtLevel(ctx context.Context, kind market.Kind,
 		if err := rows.Scan(&target.ID, &target.Symbol, &assetID, &target.Tick); err != nil {
 			return nil, err
 		}
-		available[assetID] = target
+		if _, exists := available[assetID]; !exists {
+			available[assetID] = target
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	return available, nil
+}
+
+func selectMonitorTargets(pool []market.MonitorAllocation, available map[string]BarTarget, limit, level int) []BarTarget {
 	var targets []BarTarget
 	for _, entry := range pool {
 		if target, ok := available[entry.AssetID]; ok && entry.Assigned >= level {
@@ -174,7 +206,7 @@ func (store *Store) MonitorTargetsAtLevel(ctx context.Context, kind market.Kind,
 			}
 		}
 	}
-	return targets, nil
+	return targets
 }
 
 func (store *Store) BarsAsOf(ctx context.Context, id, step, from, to, asOf int64) ([]market.Bar, error) {

@@ -174,7 +174,7 @@ func TestStrategyVersionSignalOutboxAndTracking(t *testing.T) {
 	if err != nil || feedback.Verdict != "false_positive" {
 		t.Fatalf("feedback: %+v %v", feedback, err)
 	}
-	summary, err := store.StrategyReview(ctx, from+9*minute)
+	summary, err := store.StrategyReview(ctx, time.Now().UnixMilli())
 	if err != nil {
 		t.Fatal(err)
 	}

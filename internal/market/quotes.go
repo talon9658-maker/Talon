@@ -159,8 +159,15 @@ type Quote struct {
 }
 
 func (quotes *Quotes) Snapshot(kind Kind, instruments []Instrument, now time.Time) []Quote {
+	rows, _, _ := quotes.Capture(kind, instruments, func() time.Time { return now })
+	return rows
+}
+
+func (quotes *Quotes) Capture(kind Kind, instruments []Instrument, clock func() time.Time) ([]Quote, SourceState, time.Time) {
 	quotes.mu.RLock()
 	defer quotes.mu.RUnlock()
+	now := clock()
+	stamp := now.UnixMilli()
 	result := make([]Quote, 0, len(instruments))
 	book := quotes.markets[kind]
 	for _, instrument := range instruments {
@@ -169,10 +176,10 @@ func (quotes *Quotes) Snapshot(kind Kind, instruments []Instrument, now time.Tim
 			continue
 		}
 		quality := "STALE"
-		if book.state.Stream == "online" && book.live[instrument.Symbol] && freshTimestamp(value.ReceivedAt, now.UnixMilli(), 20*time.Second) && freshTimestamp(value.ObservedAt, now.UnixMilli(), QuoteFreshness) && instrument.Status == "TRADING" {
+		if book.state.Stream == "online" && book.live[instrument.Symbol] && freshTimestamp(value.ReceivedAt, stamp, 20*time.Second) && freshTimestamp(value.ObservedAt, stamp, QuoteFreshness) && instrument.Status == "TRADING" {
 			quality = "OK"
 		}
 		result = append(result, Quote{InstrumentID: instrument.ID, Kind: kind, Ticker: value, Quality: quality})
 	}
-	return result
+	return result, book.state, now
 }

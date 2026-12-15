@@ -24,7 +24,7 @@ func PublicEndpoint(kind market.Kind) Endpoint {
 	if kind == market.Perpetual {
 		return Endpoint{"https://fapi.binance.com/fapi/v1", "wss://fstream.binance.com/market/ws/!ticker@arr", "wss://fstream.binance.com/market/stream"}
 	}
-	return Endpoint{"https://api.binance.com/api/v3", "wss://stream.binance.com:9443/ws/!ticker@arr", "wss://stream.binance.com:9443/stream"}
+	return Endpoint{"https://data-api.binance.vision/api/v3", "wss://data-stream.binance.vision/ws/!miniTicker@arr", "wss://data-stream.binance.vision/stream"}
 }
 
 type Catalog struct {
@@ -106,7 +106,11 @@ func (client Client) Catalog(ctx context.Context, kind market.Kind) (Catalog, er
 	var payload struct {
 		Symbols []symbol `json:"symbols"`
 	}
-	if err := client.get(ctx, "/exchangeInfo", &payload); err != nil {
+	path := "/exchangeInfo"
+	if kind == market.Spot {
+		path += "?showPermissionSets=false"
+	}
+	if err := client.get(ctx, path, &payload); err != nil {
 		return Catalog{}, err
 	}
 	return normalize(payload.Symbols, kind)

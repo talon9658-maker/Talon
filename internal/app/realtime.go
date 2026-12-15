@@ -59,35 +59,7 @@ func (feed *feedCounters) snapshot() feedMetrics {
 
 func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quotes, counters *feedCounters) {
 	available := make(chan struct{}, feedConnectionLimit)
-	mux.HandleFunc("GET /api/v1/quotes", func(writer http.ResponseWriter, request *http.Request) {
-		kind := market.Kind(request.URL.Query().Get("kind"))
-		if !validKind(kind) {
-			apiError(writer, 400, "invalid_kind", "请选择现货或 USDT 永续")
-			return
-		}
-		limit, after, err := pageParams(request.URL.Query().Get("limit"), request.URL.Query().Get("cursor"))
-		if err != nil {
-			apiError(writer, 400, "invalid_page", "分页参数无效")
-			return
-		}
-		instruments, err := store.Instruments(request.Context(), kind, after, limit+1)
-		if err != nil {
-			apiError(writer, 500, "quote_read_failed", "读取行情失败")
-			return
-		}
-		var next *string
-		if len(instruments) > limit {
-			instruments = instruments[:limit]
-			next = &instruments[limit-1].ID
-		}
-		now := time.Now()
-		writeJSON(writer, 200, struct {
-			Data   []market.Quote     `json:"data"`
-			Next   *string            `json:"next_cursor"`
-			AsOf   int64              `json:"as_of"`
-			Source market.SourceState `json:"source"`
-		}{quotes.Snapshot(kind, instruments, now), next, now.UnixMilli(), quotes.Sources()[kind]})
-	})
+	mux.Handle("GET /api/v1/quotes", newQuotePageHandler(store, quotes, time.Now))
 	mux.HandleFunc("GET /ws/v1", func(writer http.ResponseWriter, request *http.Request) {
 		select {
 		case available <- struct{}{}:

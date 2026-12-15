@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 
 	"talon/internal/market"
@@ -37,6 +38,16 @@ type MarketBreadthSample struct {
 	Up          int                    `json:"up"`
 	Down        int                    `json:"down"`
 	Examples    []MarketBreadthExample `json:"examples,omitempty"`
+	Sectors     []SectorBreadth        `json:"sectors,omitempty"`
+}
+
+type breadthHit struct {
+	id      int64
+	example MarketBreadthExample
+}
+
+type breadthTrigger struct {
+	up, down int64
 }
 
 func (store *Store) RecordPriceScan(ctx context.Context, now time.Time, sourcesReady bool, spot, perpetual map[string][]market.AnomalyCandidate) error {
@@ -51,22 +62,21 @@ func (store *Store) RecordPriceScan(ctx context.Context, now time.Time, sourcesR
 		if previous >= observed {
 			return nil
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT i.id,i.asset_id,i.kind,i.symbol FROM instrument i JOIN venue v ON v.id=i.venue_id
+		rows, err := tx.QueryContext(ctx, `SELECT i.id,i.asset_id,i.kind,i.symbol,a.ticker FROM instrument i JOIN venue v ON v.id=i.venue_id JOIN asset a ON a.id=i.asset_id
 			WHERE v.code='binance' AND i.status='TRADING' ORDER BY i.asset_id,i.kind='SPOT' DESC,i.id`)
 		if err != nil {
 			return err
 		}
-		var lastAsset string
-		type hit struct {
-			id      int64
-			example MarketBreadthExample
-		}
-		var rising, falling []hit
+		var lastAsset int64
+		var rising, falling []breadthHit
+		preferred := make(map[int64]sectorAsset)
 		batch := map[int64][]market.AnomalyCandidate{}
 		for rows.Next() {
 			var id int64
+			var assetID int64
+			var ticker string
 			var entry MarketBreadthExample
-			if err := rows.Scan(&id, &entry.AssetID, &entry.Market, &entry.Symbol); err != nil {
+			if err := rows.Scan(&id, &assetID, &entry.Market, &entry.Symbol, &ticker); err != nil {
 				return errors.Join(err, rows.Close())
 			}
 			series := spot
@@ -77,11 +87,13 @@ func (store *Store) RecordPriceScan(ctx context.Context, now time.Time, sourcesR
 			if len(candidates) > 0 {
 				batch[id] = candidates
 			}
-			if entry.AssetID == lastAsset {
+			if assetID == lastAsset {
 				continue
 			}
-			lastAsset = entry.AssetID
+			lastAsset = assetID
+			entry.AssetID = strconv.FormatInt(assetID, 10)
 			sample.Universe++
+			preferred[assetID] = sectorAsset{sample: breadthHit{id, entry}, ticker: ticker}
 			if len(candidates) == 0 {
 				continue
 			}
@@ -91,10 +103,11 @@ func (store *Store) RecordPriceScan(ctx context.Context, now time.Time, sourcesR
 			}
 			sample.Eligible++
 			entry.Change = point.Value
+			preferred[assetID] = sectorAsset{sample: breadthHit{id, entry}, ticker: ticker, eligible: true}
 			if entry.Change >= .05 {
-				rising = append(rising, hit{id, entry})
+				rising = append(rising, breadthHit{id, entry})
 			} else if entry.Change <= -.05 {
-				falling = append(falling, hit{id, entry})
+				falling = append(falling, breadthHit{id, entry})
 			}
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
@@ -110,29 +123,34 @@ func (store *Store) RecordPriceScan(ctx context.Context, now time.Time, sourcesR
 		if sample.Universe == 0 {
 			return nil
 		}
-		var recentlyTriggered map[int64]uint8
+		var recentlyTriggered map[int64]breadthTrigger
 		if len(rising)+len(falling) > 0 {
 			recentlyTriggered, err = recentMarketTriggers(ctx, tx, observed, stamp)
 			if err != nil {
 				return err
 			}
 		}
-		confirmed := func(list []hit, flag uint8) []MarketBreadthExample {
+		confirmed := func(list []breadthHit, direction string) []MarketBreadthExample {
 			var result []MarketBreadthExample
 			for _, candidate := range list {
-				if recentlyTriggered[candidate.id]&flag != 0 {
+				trigger := recentlyTriggered[candidate.id]
+				if direction == "up" && trigger.up > 0 || direction == "down" && trigger.down > 0 {
 					result = append(result, candidate.example)
 				}
 			}
 			return result
 		}
-		up, down := confirmed(rising, 1), confirmed(falling, 2)
+		up, down := confirmed(rising, "up"), confirmed(falling, "down")
 		sample.Up, sample.Down = len(up), len(down)
 		if sourcesReady {
 			sample.Status = "coverage_insufficient"
 			if sample.Eligible >= breadthMinimumAssets && sample.Eligible*100 >= sample.Universe*breadthCoveragePercent {
 				sample.Status = "ready"
 			}
+		}
+		sample.Sectors, err = recordSectorBreadth(ctx, tx, sample, preferred, recentlyTriggered, sourcesReady)
+		if err != nil {
+			return err
 		}
 		body, err := json.Marshal(sample)
 		if err != nil {
@@ -156,6 +174,7 @@ func (store *Store) RecordPriceScan(ctx context.Context, now time.Time, sourcesR
 					continue
 				}
 				report := sample
+				report.Sectors = nil
 				report.Direction = side.direction
 				slices.SortFunc(side.entries, func(left, right MarketBreadthExample) int {
 					if order := cmp.Compare(math.Abs(right.Change), math.Abs(left.Change)); order != 0 {
@@ -180,25 +199,27 @@ func (store *Store) RecordPriceScan(ctx context.Context, now time.Time, sourcesR
 	})
 }
 
-func recentMarketTriggers(ctx context.Context, tx *sql.Tx, observed, stamp int64) (map[int64]uint8, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT instrument_id,kind FROM anomaly_event WHERE phase='triggered'
+func recentMarketTriggers(ctx context.Context, tx *sql.Tx, observed, stamp int64) (map[int64]breadthTrigger, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT instrument_id,kind,observed_at FROM anomaly_event WHERE phase='triggered'
 		AND kind IN ('scan_price_up','scan_price_down') AND observed_at>? AND observed_at<=? AND available_at<=?`, observed-int64(breadthWindow), observed, stamp)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := map[int64]uint8{}
+	result := map[int64]breadthTrigger{}
 	for rows.Next() {
-		var id int64
+		var id, at int64
 		var kind string
-		if err := rows.Scan(&id, &kind); err != nil {
+		if err := rows.Scan(&id, &kind, &at); err != nil {
 			return nil, err
 		}
+		trigger := result[id]
 		if kind == "scan_price_up" {
-			result[id] |= 1
+			trigger.up = max(trigger.up, at)
 		} else {
-			result[id] |= 2
+			trigger.down = max(trigger.down, at)
 		}
+		result[id] = trigger
 	}
 	return result, rows.Err()
 }

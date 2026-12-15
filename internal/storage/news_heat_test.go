@@ -98,3 +98,75 @@ func TestNewsCoverageRetainsEnoughDaysForHeatAndNothingOlder(t *testing.T) {
 		t.Fatalf("rolling coverage retention: count=%d earliest=%d error=%v", samples, earliest, err)
 	}
 }
+
+func TestNewsHeatRankingSharesSingleAssetRulesAndWithholdsIncompleteRanks(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	end := time.Now().UnixMilli()
+	read := func() NewsHeatRanking {
+		t.Helper()
+		result, err := store.NewsHeatRanking(ctx, end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if result := read(); result.Status != "no_watch" || len(result.Data) != 0 {
+		t.Fatalf("empty scope: %+v", result)
+	}
+	if _, err := store.db.Exec(`INSERT INTO asset VALUES (1,'binance:BTC','BTC'),(2,'binance:ETH','ETH'),(3,'binance:SOL','SOL'),(4,'binance:BNB','BNB');
+		INSERT INTO watch VALUES (1,1,1,1),(2,1,1,1),(3,1,1,1),(4,0,1,1);`); err != nil {
+		t.Fatal(err)
+	}
+	if result := read(); result.Status != "coverage_insufficient" || result.Watched != 3 || result.Ranked != 0 || result.Data[0].Current.Total != nil {
+		t.Fatalf("uncovered scope: %+v", result)
+	}
+	for _, source := range news.Sources() {
+		for offset := int64(newsHeatBaseline); offset >= 0; offset-- {
+			if _, err := store.db.Exec(`INSERT INTO news_coverage VALUES(?,?,?,1)`, source.Key, end-32*newsHeatDay, end-offset*newsHeatDay); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	articles := []news.Article{
+		{ExternalID: "btc", Title: "SEC rejects Bitcoin exchange application", URL: "https://example.com/btc", PublishedAt: end - 60},
+		{ExternalID: "eth", Title: "Ethereum ETF update", URL: "https://example.com/eth"},
+	}
+	if err := store.SaveNews(ctx, news.Source{Key: "sec", Category: "regulation", CheckedAt: end - 30}, articles); err != nil {
+		t.Fatal(err)
+	}
+	result := read()
+	if result.Status != "ready" || result.Watched != 3 || result.Ranked != 2 || len(result.Data) != 3 {
+		t.Fatalf("scope: %+v", result)
+	}
+	for index, ticker := range []string{"BTC", "SOL", "ETH"} {
+		row := result.Data[index]
+		single, err := store.NewsHeat(ctx, ticker, end)
+		if err != nil || ticker != row.Ticker || row.Samples != single.BaselineSamples || row.Current.Status != single.Current.Status || row.Current.Events != single.Current.Events || (row.Percentile == nil) != (single.Percentile == nil) {
+			t.Fatalf("%s: inconsistent rank %+v / %+v (%v)", ticker, row, single, err)
+		}
+		if row.Percentile != nil && (*row.Percentile != *single.Percentile || *row.Current.Total != *single.Current.Total) {
+			t.Fatalf("%s: inconsistent values %+v / %+v", ticker, row, single)
+		}
+	}
+	if *result.Data[0].Percentile != 100 || *result.Data[1].Percentile != 50 || *result.Data[1].Current.Total != 0 || result.Data[2].Current.Status != "publication_unknown" || result.Data[2].Percentile != nil {
+		t.Fatalf("positive, confirmed zero and unknown must differ: %+v", result)
+	}
+	if _, err := store.db.Exec(`DELETE FROM news_coverage WHERE sampled_at<?`, end-25*newsHeatDay); err != nil {
+		t.Fatal(err)
+	}
+	if warm := read(); warm.Status != "warmup" || warm.Ranked != 0 {
+		t.Fatalf("insufficient history must not produce ranks: %+v", warm)
+	}
+	if _, err := store.db.Exec(`WITH RECURSIVE ids(id) AS (SELECT 5 UNION ALL SELECT id+1 FROM ids WHERE id<52)
+		INSERT INTO asset SELECT id,'extra:'||id,'extra'||id FROM ids; INSERT INTO watch SELECT id,1,1,1 FROM asset WHERE id>=5;`); err != nil {
+		t.Fatal(err)
+	}
+	if limited := read(); limited.Status != "watch_limit" || limited.Watched != 51 || len(limited.Data) != 0 {
+		t.Fatalf("must not rank a truncated universe: %+v", limited)
+	}
+}

@@ -18,9 +18,12 @@ type RelatedArticle struct {
 }
 
 type NewsWindow struct {
-	Minutes  int              `json:"minutes"`
-	State    string           `json:"state"`
-	Articles []RelatedArticle `json:"articles"`
+	Minutes   int              `json:"minutes"`
+	State     string           `json:"state"`
+	Articles  []RelatedArticle `json:"articles"`
+	Unplaced  []RelatedArticle `json:"unplaced,omitempty"`
+	Matches   int              `json:"matches"`
+	Truncated bool             `json:"truncated,omitempty"`
 }
 
 func (store *Store) NewsContext(ctx context.Context, episodeID int64) ([]NewsWindow, error) {
@@ -48,23 +51,24 @@ func (store *Store) NewsWindowsForAsset(ctx context.Context, ticker string, asOf
 
 func (store *Store) newsWindows(ctx context.Context, ticker string, asOf int64) ([]NewsWindow, error) {
 	const minute = int64(time.Minute / time.Millisecond)
-	rows, err := store.db.QueryContext(ctx, `SELECT a.event_id,a.source,a.title,a.url,a.published_at,a.available_at,e.category
+	rows, err := store.db.QueryContext(ctx, `SELECT a.event_id,a.id,a.source,a.title,a.url,a.published_at,a.available_at,e.category
 		FROM news_article a JOIN news_event e ON e.id=a.event_id WHERE a.available_at<=?
-		AND a.published_at BETWEEN ? AND ? AND NOT EXISTS(
+		AND (a.published_at>0 AND a.published_at BETWEEN ? AND ? OR a.published_at=0 AND a.available_at>=?) AND NOT EXISTS(
 			SELECT 1 FROM news_article newer WHERE newer.source=a.source AND newer.external_id=a.external_id AND newer.available_at>a.available_at AND newer.available_at<=?
-		) ORDER BY a.published_at DESC,a.id DESC LIMIT 301`, asOf, asOf-1440*minute, asOf, asOf)
+		) ORDER BY coalesce(nullif(a.published_at,0),a.available_at) DESC,a.id DESC LIMIT 301`, asOf, asOf-1440*minute, asOf, asOf-1440*minute, asOf)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	windows := []NewsWindow{{Minutes: 30, State: "coverage_insufficient", Articles: []RelatedArticle{}}, {Minutes: 120, State: "coverage_insufficient", Articles: []RelatedArticle{}}, {Minutes: 1440, State: "coverage_insufficient", Articles: []RelatedArticle{}}}
 	seen := [3]map[string]bool{{}, {}, {}}
+	undated := [3]map[string]bool{{}, {}, {}}
 	count := 0
 	for rows.Next() {
 		count++
 		var article RelatedArticle
 		var category string
-		if err := rows.Scan(&article.EventID, &article.Source, &article.Title, &article.URL, &article.PublishedAt, &article.AvailableAt, &category); err != nil {
+		if err := rows.Scan(&article.EventID, &article.RevisionID, &article.Source, &article.Title, &article.URL, &article.PublishedAt, &article.AvailableAt, &category); err != nil {
 			return nil, err
 		}
 		article.Assessment = news.Assess(article.Source, category, article.Title, article.PublishedAt, asOf)
@@ -74,12 +78,24 @@ func (store *Store) newsWindows(ctx context.Context, ticker string, asOf int64) 
 		}
 		for index := range windows {
 			window := &windows[index]
-			if asOf-article.PublishedAt > int64(window.Minutes)*minute || len(window.Articles) >= 12 || seen[index][article.EventID] {
+			ageLimit := int64(window.Minutes) * minute
+			if article.PublishedAt == 0 {
+				if asOf-article.AvailableAt <= ageLimit && !undated[index][article.EventID] {
+					undated[index][article.EventID] = true
+					if len(window.Unplaced) < 12 {
+						window.Unplaced = append(window.Unplaced, article)
+					}
+				}
+				continue
+			}
+			if asOf-article.PublishedAt > ageLimit || seen[index][article.EventID] {
 				continue
 			}
 			seen[index][article.EventID] = true
-			window.State = "related"
-			window.Articles = append(window.Articles, article)
+			window.Matches++
+			if len(window.Articles) < 12 {
+				window.Articles = append(window.Articles, article)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -90,7 +106,16 @@ func (store *Store) newsWindows(ctx context.Context, ticker string, asOf int64) 
 	}
 	for index := range windows {
 		window := &windows[index]
-		if len(window.Articles) > 0 || count > 300 {
+		window.Truncated = count > 300
+		if window.Matches > 0 {
+			window.State = "related"
+			continue
+		}
+		if window.Truncated {
+			continue
+		}
+		if len(window.Unplaced) > 0 {
+			window.State = "publication_unknown"
 			continue
 		}
 		covered, err := store.TrackedNewsCoverage(ctx, asOf-int64(window.Minutes)*minute, asOf)

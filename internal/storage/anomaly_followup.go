@@ -81,6 +81,18 @@ func (store *Store) AnomalyFollowup(ctx context.Context, event, asOf int64) (Ano
 }
 
 func (store *Store) CaptureAnomalyFollowups(ctx context.Context, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	operation, cancel, start := store.BeginOptionalResearch(ctx)
+	if !start {
+		return nil
+	}
+	defer cancel()
+	return store.captureAnomalyFollowups(operation, now)
+}
+
+func (store *Store) captureAnomalyFollowups(ctx context.Context, now time.Time) error {
 	stamp := now.UnixMilli()
 	type task struct{ event, instrument, seal int64 }
 	rows, err := store.db.QueryContext(ctx, `SELECT f.event_id,e.instrument_id,f.seal_at FROM anomaly_followup f

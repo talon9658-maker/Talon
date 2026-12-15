@@ -74,3 +74,56 @@ func TestTradeCollectorRestoresCheckpointFromSQLiteOnFirstFrame(t *testing.T) {
 	}
 	t.Fatal("no resumed trade minutes")
 }
+
+func TestTradeGapRecoversOnlyAfterFreshCompleteMinute(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	base := time.Now().Truncate(time.Minute).UnixMilli()
+	listing := market.Listing{AssetKey: "binance:BTC", Ticker: "BTC", Symbol: "BTCUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"}
+	if err := store.SaveCatalog(ctx, "binance", market.Spot, []market.Listing{listing}, time.UnixMilli(base)); err != nil {
+		t.Fatal(err)
+	}
+	allowClose := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		conn, err := websocket.Accept(writer, request, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		send := func(id, stamp int64) error {
+			data := map[string]any{"e": "aggTrade", "s": "BTCUSDT", "a": id, "T": stamp, "p": "100", "q": "2", "m": false}
+			return wsjson.Write(ctx, conn, map[string]any{"data": data})
+		}
+		if send(10, base-120000) != nil || send(12, base-119000) != nil || send(13, base-60000) != nil || send(13, base-60000) != nil {
+			return
+		}
+		select {
+		case <-allowClose:
+			_ = send(14, min(time.Now().UnixMilli(), base+59999))
+		case <-ctx.Done():
+			return
+		}
+		<-ctx.Done()
+	}))
+	defer server.Close()
+	target := storage.BarTarget{ID: 1, Symbol: "BTCUSDT", Tick: "0.01"}
+	client := binance.Client{HTTP: server.Client(), Endpoint: binance.Endpoint{Combined: "ws" + strings.TrimPrefix(server.URL, "http")}}
+	stop := startTradeCollector(ctx, market.Spot, client, store, slog.Default(), []storage.BarTarget{target}, map[string]*tradeCollectorState{target.Symbol: {target: target}})
+	defer func() { cancel(); stop() }()
+	await(t, ctx, func() bool {
+		rows, err := store.QuoteQualityIncidents(ctx)
+		minutes, minuteErr := store.TradeMinutes(ctx, 1, base-120000, base, time.Now().UnixMilli())
+		return err == nil && minuteErr == nil && len(rows) == 1 && rows[0].State == "gap" && rows[0].EndedAt == nil && len(minutes) == 1 && minutes[0].Status == "GAP"
+	})
+	close(allowClose)
+	await(t, ctx, func() bool {
+		rows, err := store.QuoteQualityIncidents(ctx)
+		minutes, minuteErr := store.TradeMinutes(ctx, 1, base-120000, base, time.Now().UnixMilli())
+		return err == nil && minuteErr == nil && len(rows) == 1 && rows[0].EndState == "recovered" && len(minutes) == 2 && minutes[1].Status == "OK"
+	})
+}

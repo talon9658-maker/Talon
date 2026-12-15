@@ -171,12 +171,16 @@ func (store *Store) ChangeStrategy(ctx context.Context, id int64, change RuleCha
 				change.Tree = &tree
 			}
 			if change.Tree != nil {
-				if err := strategy.Validate(*change.Tree); err != nil {
+				tree := *change.Tree
+				if change.Restore == 0 && tree.SampleGroup == "" {
+					tree.SampleGroup = current.Tree.SampleGroup
+				}
+				if err := strategy.Validate(tree); err != nil {
 					return err
 				}
 				version++
 				state = "draft"
-				if err := addStrategyVersion(ctx, tx, id, version, *change.Tree, now); err != nil {
+				if err := addStrategyVersion(ctx, tx, id, version, tree, now); err != nil {
 					return err
 				}
 			} else if change.State != "" {

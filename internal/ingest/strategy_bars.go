@@ -15,7 +15,9 @@ type strategyBarLookback struct {
 	count    int64
 }
 
-var backgroundStrategyBars = []strategyBarLookback{{"1d", 31}, {"4h", 181}, {"1h", 25}, {"5m", 22}}
+const strategyCoreHours = int64(7 * 24)
+
+var backgroundStrategyBars = []strategyBarLookback{{"1d", 31}, {"4h", 181}, {"1h", strategyCoreHours}, {"5m", 22}}
 
 func runStrategyBars(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, logger *slog.Logger) {
 	for wait(ctx, time.Minute) {
@@ -56,42 +58,79 @@ func seedStrategyBars(ctx context.Context, kind market.Kind, client binance.Clie
 	}
 	var failures error
 	for _, target := range targets {
+		var coreHourStart, hourEnd int64
 		for _, lookback := range backgroundStrategyBars {
 			step := market.Interval(lookback.interval).Milliseconds()
 			end := now.UnixMilli() / step * step
 			count := lookback.count
 			if lookback.interval == "1h" && radarIDs[target.ID] {
-				count = market.RadarHistoryHours + 2
+				coreHourStart, hourEnd = end-count*step, end
 			}
-			start := end - count*step
-			rows, err := store.BarsAsOf(ctx, target.ID, step, start, end, now.UnixMilli())
-			if err != nil {
-				failures = errors.Join(failures, err)
-				continue
+			err := seedBarRange(ctx, client, store, target, lookback.interval, end-count*step, end, now.UnixMilli())
+			if historySourceLimited(err) || ctx.Err() != nil {
+				return errors.Join(failures, err, ctx.Err())
 			}
-			gaps := market.MissingBars(rows, start, end, step, now.UnixMilli())
-			if len(gaps) == 0 {
-				continue
+			failures = errors.Join(failures, err)
+		}
+		if coreHourStart == 0 {
+			continue
+		}
+		operation, cancel, allowed := store.BeginOptionalResearch(ctx)
+		if !allowed {
+			continue
+		}
+		err := seedBarRange(operation, client, store, target, "1h", hourEnd-(market.RadarHistoryHours+2)*market.RadarHour, coreHourStart, now.UnixMilli())
+		cancel()
+		if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			continue
+		}
+		if historySourceLimited(err) || ctx.Err() != nil {
+			return errors.Join(failures, err, ctx.Err())
+		}
+		failures = errors.Join(failures, err)
+	}
+	return failures
+}
+
+func seedBarRange(ctx context.Context, client binance.Client, store *storage.Store, target storage.BarTarget, interval string, start, end, asOf int64) error {
+	if allowed, err := store.OptionalHistoryAllowed(ctx); err != nil || !allowed {
+		return err
+	}
+	step := market.Interval(interval).Milliseconds()
+	rows, err := store.BarsAsOf(ctx, target.ID, step, start, end, asOf)
+	if err != nil {
+		return err
+	}
+	gaps := market.MissingBars(rows, start, end, step, asOf)
+	if len(gaps) == 0 {
+		return nil
+	}
+	left, right := gaps[0].From, gaps[len(gaps)-1].To
+	var failures error
+	for from := left; from < right; from += 500 * step {
+		if allowed, err := store.OptionalHistoryAllowed(ctx); err != nil || !allowed {
+			return errors.Join(failures, err)
+		}
+		to := min(right, from+500*step)
+		bars, err := client.Bars(ctx, target.Symbol, interval, from, to, int((to-from)/step))
+		if err == nil {
+			if allowed, err := store.OptionalHistoryAllowed(ctx); err != nil || !allowed {
+				return errors.Join(failures, err)
 			}
-			left, right := gaps[0].From, gaps[len(gaps)-1].To
-			for from := left; from < right; from += 500 * step {
-				to := min(right, from+500*step)
-				bars, err := client.Bars(ctx, target.Symbol, lookback.interval, from, to, int((to-from)/step))
-				if err == nil {
-					err = store.SaveBars(ctx, target.ID, step, bars)
-				}
-				if err != nil {
-					var failure *binance.HTTPError
-					if errors.As(err, &failure) && (failure.Status == 418 || failure.Status == 429 || failure.Status == 403 || failure.Status == 451) {
-						return err
-					}
-					failures = errors.Join(failures, err)
-				}
-				if !wait(ctx, 200*time.Millisecond) {
-					return ctx.Err()
-				}
-			}
+			err = store.SaveBars(ctx, target.ID, step, bars)
+		}
+		if historySourceLimited(err) {
+			return errors.Join(failures, err)
+		}
+		failures = errors.Join(failures, err)
+		if !wait(ctx, 200*time.Millisecond) {
+			return errors.Join(failures, ctx.Err())
 		}
 	}
 	return failures
+}
+
+func historySourceLimited(err error) bool {
+	var failure *binance.HTTPError
+	return errors.As(err, &failure) && (failure.Status == 418 || failure.Status == 429 || failure.Status == 403 || failure.Status == 451)
 }

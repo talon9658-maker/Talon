@@ -24,6 +24,10 @@ try {
     (Get-Content -Raw -LiteralPath '.env.example') -replace '(?m)^TALON_VERSION=.*$', "TALON_VERSION=$Version" |
         Set-Content -LiteralPath (Join-Path $stage '.env.example') -Encoding ascii
     Copy-Item -LiteralPath 'docs/10_部署与运维/04_Windows_Docker_Compose部署.md' -Destination (Join-Path $stage 'DOCKER.md')
+    Copy-Item -LiteralPath 'docs/09_测试与验收/03_Compose候选现场验收.md' -Destination (Join-Path $stage 'ACCEPTANCE.md')
+    $packageScripts = Join-Path $stage 'scripts'
+    New-Item -ItemType Directory -Path $packageScripts | Out-Null
+    Copy-Item -LiteralPath 'scripts/soak-compose.ps1' -Destination $packageScripts
     docker image save --output (Join-Path $stage 'talon-image.tar') $image
     if ($LASTEXITCODE -ne 0) { throw 'Docker image export failed.' }
     [ordered]@{ image = $image; imageId = $metadata.Id; architecture = $metadata.Architecture } | ConvertTo-Json |

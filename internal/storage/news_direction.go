@@ -71,6 +71,7 @@ type directionalNewsEntry struct {
 	category       string
 	assessed       news.Assessment
 	direction      string
+	conflicted     bool
 	previousTitles []string
 }
 
@@ -91,10 +92,11 @@ func (store *Store) DirectionalNews(ctx context.Context, cutoff int64) (Directio
 	rows, err := store.db.QueryContext(ctx, `WITH candidates AS (
 		SELECT event_id,title FROM news_article WHERE available_at<=? AND (published_at>? AND published_at<=? OR published_at=0 AND available_at>?)
 		LIMIT 301
-	) SELECT a.event_id,a.source,a.title,a.published_at,e.category,COALESCE(review.direction,''),candidates.title
+	) SELECT a.event_id,a.source,a.title,a.published_at,e.category,COALESCE(review.direction,''),candidates.title,
+		coalesce((SELECT v.verdict='conflict' FROM news_corroboration_review v WHERE v.article_id=a.id AND v.reviewed_at<=? ORDER BY v.reviewed_at DESC,v.id DESC LIMIT 1),0)
 		FROM candidates JOIN news_event e ON e.id=candidates.event_id JOIN news_article a ON a.id=(
 			SELECT current.id FROM news_article current WHERE current.event_id=e.id AND current.available_at<=? ORDER BY current.available_at DESC,current.id DESC LIMIT 1
-		)`+newsReviewJoin+`ORDER BY a.available_at DESC,a.id DESC`, cutoff, start, cutoff, start, cutoff, cutoff)
+		)`+newsReviewJoin+`ORDER BY a.available_at DESC,a.id DESC`, cutoff, start, cutoff, start, cutoff, cutoff, cutoff)
 	if err != nil {
 		return result, err
 	}
@@ -105,7 +107,7 @@ func (store *Store) DirectionalNews(ctx context.Context, cutoff int64) (Directio
 		var entry directionalNewsEntry
 		var source, category, prior string
 		var published int64
-		if err := rows.Scan(&entry.id, &source, &entry.title, &published, &category, &entry.direction, &prior); err != nil {
+		if err := rows.Scan(&entry.id, &source, &entry.title, &published, &category, &entry.direction, &prior, &entry.conflicted); err != nil {
 			return result, err
 		}
 		last := len(result.entries) - 1
@@ -140,7 +142,7 @@ func (window DirectionalNewsWindow) ForAsset(ticker string) DirectionalNewsImpac
 		if match == "" {
 			for _, title := range entry.previousTitles {
 				if matchNewsToAsset(news.Assess("", entry.category, title, 0, 0), title, ticker) != "" {
-					if entry.direction != "neutral" {
+					if entry.direction != "neutral" || entry.conflicted {
 						return DirectionalNewsImpact{State: "unreviewed"}
 					}
 					break
@@ -148,7 +150,7 @@ func (window DirectionalNewsWindow) ForAsset(ticker string) DirectionalNewsImpac
 			}
 			continue
 		}
-		if entry.direction == "" || entry.direction == "unknown" || entry.assessed.Importance == nil && entry.direction != "neutral" {
+		if entry.conflicted || entry.direction == "" || entry.direction == "unknown" || entry.assessed.Importance == nil && entry.direction != "neutral" {
 			return DirectionalNewsImpact{State: "unreviewed"}
 		}
 		switch entry.direction {

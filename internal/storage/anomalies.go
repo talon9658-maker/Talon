@@ -73,6 +73,11 @@ func applyAnomaly(ctx context.Context, tx *sql.Tx, id int64, candidate market.An
 		open = true
 		cooldown = candidate.ObservedAt + int64(30*time.Minute/time.Millisecond)
 	}
+	if phase == "" && open && candidate.Active && candidate.ObservedAt-last <= continuity && anomalyAlertSeverity(candidate) == 1 {
+		if err := upgradeAnomalyAlert(ctx, tx, id, candidate); err != nil {
+			return err
+		}
+	}
 	if phase != "" {
 		var eventID int64
 		if err := tx.QueryRowContext(ctx, `INSERT INTO anomaly_event(instrument_id,kind,phase,observed_at,available_at,value,baseline,threshold)
@@ -83,6 +88,9 @@ func applyAnomaly(ctx context.Context, tx *sql.Tx, id int64, candidate market.An
 			return err
 		}
 		if phase == "triggered" {
+			if err := recordAnomalyAlert(ctx, tx, eventID, candidate, anomalyAlertSeverity(candidate)); err != nil {
+				return err
+			}
 			if err := freezeAnomalyAnalysis(ctx, tx, id, eventID, candidate.AvailableAt, depth); err != nil {
 				return err
 			}

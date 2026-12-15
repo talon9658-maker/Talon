@@ -43,6 +43,12 @@ func TestStrategyPathUpgradeKeepsLegacyEvidenceUnknown(t *testing.T) {
 		INSERT INTO strategy_track_result VALUES(1,300000,?,'covered','100','101','0.01','0.02','-0.01',4,4,'','')`, stamp+300000, stamp+360000); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := legacy.Exec(`INSERT INTO strategy_feedback VALUES(1,'false_positive','旧版标记',?)`, stamp+370000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`INSERT INTO strategy_alert(signal_id,created_at,acknowledged_at) VALUES(1,?,?)`, stamp+21000, stamp+22000); err != nil {
+		t.Fatal(err)
+	}
 	if err := legacy.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +73,12 @@ func TestStrategyPathUpgradeKeepsLegacyEvidenceUnknown(t *testing.T) {
 	signals, err := upgraded.StrategySignals(ctx, stamp+400000)
 	if err != nil || len(signals) != 1 || signals[0].RecoveredAt == nil || *signals[0].RecoveredAt != stamp+80000 || signals[0].RecoveredCutoff != nil || signals[0].RecoveryEvidence != nil {
 		t.Fatalf("legacy recovery became detailed evidence: %+v, %v", signals, err)
+	}
+	if feedback, err := upgraded.StrategyFeedback(ctx, 1); err != nil || feedback.Verdict != "false_positive" || feedback.Note != "旧版标记" || feedback.UpdatedAt != stamp+370000 {
+		t.Fatalf("migration lost legacy feedback: %+v, %v", feedback, err)
+	}
+	if alerts, err := upgraded.StrategyAlertPage(ctx, 0, 2); err != nil || len(alerts) != 1 || alerts[0].AcknowledgedAt == nil || *alerts[0].AcknowledgedAt != stamp+22000 || alerts[0].Revision != 0 || alerts[0].ConditionState != "recovered" || alerts[0].ResolvedAt != nil || alerts[0].MutedUntil != nil {
+		t.Fatalf("migration changed legacy alert state: %+v, %v", alerts, err)
 	}
 	if databaseSHA(t, path) != before {
 		t.Fatal("migration changed the old database")

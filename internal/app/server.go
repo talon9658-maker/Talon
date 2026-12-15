@@ -138,8 +138,10 @@ func (instance *Server) Run(ctx context.Context) (err error) {
 		workers.Go(func() { ingest.RunBackupRotation(workerCtx, instance.store, instance.logger) })
 		workers.Go(func() { ingest.RunStorageSampling(workerCtx, instance.store, instance.logger) })
 		workers.Go(func() { runStrategySchedule(workerCtx, instance.store, instance.logger) })
+		workers.Go(func() { runTrackingSchedule(workerCtx, instance.store, instance.logger) })
 		workers.Go(func() { ingest.RunCalendar(workerCtx, instance.store, instance.logger, instance.marketEnabled) })
 		if instance.marketEnabled {
+			workers.Go(func() { runBarBackfillJobs(workerCtx, instance.store, instance.logger) })
 			workers.Go(func() { ingest.RunAnomalyFollowups(workerCtx, instance.store, instance.logger) })
 			workers.Go(func() { runNotifications(workerCtx, instance.store, instance.channels, instance.logger) })
 			workers.Go(func() { ingest.Run(workerCtx, instance.store, instance.quotes, instance.depth, instance.logger) })

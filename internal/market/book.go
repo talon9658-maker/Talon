@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strconv"
 	"sync"
+	"time"
 )
 
 type DepthLevel [2]string
@@ -96,6 +97,9 @@ func (book *DepthBook) Apply(update DepthUpdate) (bool, error) {
 		}
 	} else if update.Last < book.last {
 		return false, nil
+	}
+	if book.bridged && update.At < book.lastAt {
+		return false, ErrDepthGap
 	}
 	if book.kind == Spot {
 		if update.First > book.last+1 || update.Last < book.last+1 {
@@ -219,6 +223,10 @@ type DepthCache struct {
 	views map[int64]DepthView
 }
 
+func FreshDepth(view DepthView, asOf int64) bool {
+	return view.Status == "OK" && freshTimestamp(view.AvailableAt, asOf, 15*time.Second) && freshTimestamp(view.ObservedAt, asOf, 20*time.Second)
+}
+
 func NewDepthCache() *DepthCache { return &DepthCache{views: map[int64]DepthView{}} }
 func (cache *DepthCache) Set(id int64, view DepthView) {
 	cache.mu.Lock()
@@ -237,7 +245,7 @@ func (cache *DepthCache) Get(id, now int64) DepthView {
 	if !ok {
 		return DepthView{Status: "WARMUP"}
 	}
-	if view.Status == "OK" && (now-view.AvailableAt > 15000 || now-view.ObservedAt > 20000) {
+	if view.Status == "OK" && !FreshDepth(view, now) {
 		return DepthView{Status: "STALE", ObservedAt: view.ObservedAt, AvailableAt: view.AvailableAt}
 	}
 	return view

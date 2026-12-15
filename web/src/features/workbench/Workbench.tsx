@@ -51,6 +51,10 @@ export function Workbench() {
   }, [check]);
 
   const label = status.kind === 'online' ? status.data.ready ? '后端在线' : '后端未就绪' : status.kind === 'offline' ? '后端连接失败' : '正在检查';
+  function openHistoricalNews(id: string, asOf: number) {
+    setNewsContext({ id, asOf });
+    setPage('news');
+  }
 
   return (
     <div className="workbench">
@@ -85,9 +89,9 @@ export function Workbench() {
           <MarketTable key={kind} kind={kind} />
         </section>
 
-        <AnomalyFeed onHistory={setHistorical} onNews={(id, asOf) => { setNewsContext({ id, asOf }); setPage('news'); }} /></> : <Suspense fallback={<p className="detail-empty">正在加载</p>}>{page === 'news' ? <NewsDesk key={newsContext ? `${newsContext.id}:${newsContext.asOf}` : 'now'} historical={newsContext} onHistory={setHistorical} onLatest={() => setNewsContext(undefined)} /> : page === 'calendar' ? <CalendarDesk /> : page === 'radar' ? <RadarDesk /> : page === 'strategy' ? <StrategyPreview /> : <SystemDesk />}</Suspense>}
+        <AnomalyFeed onHistory={setHistorical} onNews={openHistoricalNews} /></> : <Suspense fallback={<p className="detail-empty">正在加载</p>}>{page === 'news' ? <NewsDesk key={newsContext ? `${newsContext.id}:${newsContext.asOf}` : 'now'} historical={newsContext} onHistory={setHistorical} onLatest={() => setNewsContext(undefined)} /> : page === 'calendar' ? <CalendarDesk /> : page === 'radar' ? <RadarDesk /> : page === 'strategy' ? <StrategyPreview onHistory={setHistorical} onNews={openHistoricalNews} /> : <SystemDesk />}</Suspense>}
         {historical && <Suspense fallback={<p className="detail-empty">正在加载历史切片</p>}>
-          <InstrumentDetail item={historical.item} kind={historical.kind} historical={historical} onClose={() => setHistorical(undefined)} />
+          <InstrumentDetail key={`${historical.item.id}:${historical.asOf}:${historical.observedAt}`} item={historical.item} kind={historical.kind} historical={historical} onClose={() => setHistorical(undefined)} />
         </Suspense>}
         <dl className="metadata">
           <div><dt>构建版本</dt><dd>{status.kind === 'online' ? status.data.version : '—'}</dd></div>

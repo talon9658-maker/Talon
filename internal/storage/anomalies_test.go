@@ -75,3 +75,44 @@ func TestAnomalyConfirmationRecoveryAndCooldown(t *testing.T) {
 		t.Fatalf("expiry or manual lock: %+v %v", pool, err)
 	}
 }
+
+func TestAnomalyAlertInsertFailureRollsBackTriggerAndPromotion(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().Truncate(time.Minute)
+	listing := market.Listing{AssetKey: "binance:BTC", Ticker: "BTC", Symbol: "BTCUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"}
+	if err := store.SaveCatalog(ctx, "binance", market.Spot, []market.Listing{listing}, now); err != nil {
+		t.Fatal(err)
+	}
+	candidate := market.AnomalyCandidate{Kind: "price_down", ObservedAt: now.UnixMilli(), AvailableAt: now.UnixMilli(), Value: -.04, Threshold: .03, Active: true}
+	if err := store.ApplyAnomalies(ctx, 1, []market.AnomalyCandidate{candidate}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `CREATE TRIGGER test_fail_station_alert BEFORE INSERT ON anomaly_station_alert BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	candidate.ObservedAt += 60000
+	candidate.AvailableAt += 60000
+	if err := store.ApplyAnomalies(ctx, 1, []market.AnomalyCandidate{candidate}); err == nil {
+		t.Fatal("injected alert write failure did not fail transaction")
+	}
+	if events, err := store.Anomalies(ctx, 5); err != nil || len(events) != 0 {
+		t.Fatalf("failed alert left an event: %+v %v", events, err)
+	}
+	if pool, err := store.MonitorPool(ctx, now.Add(time.Minute).UnixMilli()); err != nil || len(pool) != 0 {
+		t.Fatalf("failed alert promoted an instrument: %+v %v", pool, err)
+	}
+	if _, err := store.db.ExecContext(ctx, `DROP TRIGGER test_fail_station_alert`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyAnomalies(ctx, 1, []market.AnomalyCandidate{candidate}); err != nil {
+		t.Fatal(err)
+	}
+	if alerts, err := store.AnomalyAlertPage(ctx, 0, 5); err != nil || len(alerts) != 1 || alerts[0].Severity != "P2" || alerts[0].Direction != "down" {
+		t.Fatalf("retry did not produce exactly one alert: %+v %v", alerts, err)
+	}
+}

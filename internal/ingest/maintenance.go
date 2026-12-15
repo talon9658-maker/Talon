@@ -13,11 +13,11 @@ func RunAnomalyFollowups(ctx context.Context, store *storage.Store, logger *slog
 	memory := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}, {Name: "/gc/gomemlimit:bytes"}}
 	for ctx.Err() == nil {
 		metrics.Read(memory)
-		if followupMemoryHeadroom(memory[0].Value.Uint64(), memory[1].Value.Uint64(), memory[2].Value.Uint64()) {
+		if !store.ResearchStatus().Paused && followupMemoryHeadroom(memory[0].Value.Uint64(), memory[1].Value.Uint64(), memory[2].Value.Uint64()) {
 			operation, cancel := context.WithTimeout(ctx, 3*time.Second)
 			err := store.CaptureAnomalyFollowups(operation, time.Now())
 			cancel()
-			if err != nil && ctx.Err() == nil {
+			if err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
 				logger.Warn("异动后续采样暂缓", "error", err)
 			}
 		}

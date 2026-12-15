@@ -3,6 +3,8 @@ package app
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"math/big"
 	"net/http"
 	"slices"
 	"strconv"
@@ -15,6 +17,7 @@ import (
 type radarRow struct {
 	Symbol          string                   `json:"symbol"`
 	InstrumentID    string                   `json:"instrument_id"`
+	Market          market.Kind              `json:"market"`
 	FundingFlow     string                   `json:"funding_flow,omitempty"`
 	OIChange        *float64                 `json:"oi_change,omitempty"`
 	Opportunity     market.RadarScore        `json:"opportunity"`
@@ -37,25 +40,182 @@ type radarView struct {
 }
 
 func registerRadar(mux *http.ServeMux, store *storage.Store, depth *market.DepthCache) {
+	registerRadarQueries(mux, func(ctx context.Context, now time.Time, scope string) (radarView, error) {
+		return computeRadarForScope(ctx, store, depth, now, scope)
+	}, time.Now)
+}
+
+type rankedRadarPage struct {
+	Rows       []radarRow `json:"data"`
+	AsOf       int64      `json:"as_of"`
+	Kind       string     `json:"kind"`
+	Scope      string     `json:"scope"`
+	Window     string     `json:"window"`
+	Monitored  int        `json:"monitored"`
+	Ranked     int        `json:"ranked"`
+	NextCursor string     `json:"next_cursor"`
+}
+
+func registerRadarQueries(mux *http.ServeMux, compute func(context.Context, time.Time, string) (radarView, error), clock func() time.Time) {
 	var mu sync.Mutex
-	var cached radarView
-	mux.HandleFunc("GET /api/v1/radar", func(writer http.ResponseWriter, request *http.Request) {
+	type entry struct {
+		view radarView
+		id   string
+	}
+	cache := make(map[string]entry, 3)
+	load := func(ctx context.Context, scope, expected, identity string, explicit int64) (radarView, string, bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		now := time.Now().UTC()
-		if cached.AsOf == 0 || now.UnixMilli()-cached.AsOf >= 60000 {
-			result, err := computeRadar(request.Context(), store, depth, now)
+		now := clock().UTC()
+		cached := cache[scope]
+		if expected != "" || explicit != 0 {
+			usable := cached.view.AsOf > 0 && now.UnixMilli()-cached.view.AsOf < 60000 &&
+				(expected == "" || expected == cached.id+identity) && (explicit == 0 || explicit == cached.view.AsOf)
+			return cached.view, cached.id, usable, nil
+		}
+		if cached.view.AsOf == 0 || now.UnixMilli()-cached.view.AsOf >= 60000 {
+			result, err := compute(ctx, now, scope)
 			if err != nil {
-				apiError(writer, 500, "radar_read_failed", "读取雷达数据失败")
+				return radarView{}, "", false, err
+			}
+			cached = entry{view: result, id: rand.Text()}
+			cache[scope] = cached
+		}
+		return cached.view, cached.id, true, nil
+	}
+	mux.HandleFunc("GET /api/v1/radar", func(writer http.ResponseWriter, request *http.Request) {
+		view, _, _, err := load(request.Context(), "all", "", "", 0)
+		if err != nil {
+			apiError(writer, 500, "radar_read_failed", "读取雷达数据失败")
+			return
+		}
+		writeJSON(writer, 200, view)
+	})
+	mux.HandleFunc("GET /api/v1/radars/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		kind := r.PathValue("kind")
+		window := "1h"
+		switch kind {
+		case "flow", "oi":
+			window = "5m"
+		case "opportunity", "risk", "intensity":
+		default:
+			apiError(w, 400, "invalid_radar_kind", "未知雷达榜单")
+			return
+		}
+		params := r.URL.Query()
+		if raw := params.Get("window"); raw != "" && raw != window {
+			apiError(w, 400, "invalid_radar_window", "查询周期与该榜单的计算窗口不一致")
+			return
+		}
+		scope := params.Get("scope")
+		if scope == "" {
+			scope = "all"
+		}
+		if scope != "all" && !validKind(market.Kind(scope)) {
+			apiError(w, 400, "invalid_radar_scope", "榜单范围无效")
+			return
+		}
+		limit, _, err := pageParams(params.Get("limit"), "")
+		if err != nil || limit > 100 {
+			apiError(w, 400, "invalid_radar_limit", "榜单每页最多 100 条")
+			return
+		}
+		var explicit int64
+		if raw := params.Get("as_of"); raw != "" {
+			explicit, err = strconv.ParseInt(raw, 10, 64)
+			if err != nil || explicit <= 0 || explicit > clock().UnixMilli() {
+				apiError(w, 400, "invalid_as_of", "as_of 必须是当前时刻以前的 UTC 毫秒")
 				return
 			}
-			cached = result
 		}
-		writeJSON(writer, 200, cached)
+		var expected string
+		var offset int
+		if cursor := params.Get("cursor"); cursor != "" {
+			var ok bool
+			expected, offset, ok = parseQuoteCursor(cursor)
+			if !ok || offset%limit != 0 {
+				apiError(w, 400, "invalid_radar_cursor", "榜单游标无效")
+				return
+			}
+		}
+		identity := kind + "-" + scope + "-" + strconv.Itoa(limit)
+		view, generation, usable, err := load(r.Context(), scope, expected, identity, explicit)
+		if err != nil {
+			apiError(w, 500, "radar_read_failed", "读取雷达数据失败")
+			return
+		}
+		if !usable {
+			apiError(w, 409, "radar_snapshot_unavailable", "榜单水位已过期或查询条件已变更")
+			return
+		}
+		rows, monitored := rankRadar(view.Rows, kind, scope)
+		if offset > 0 && offset >= len(rows) {
+			apiError(w, 400, "invalid_radar_cursor", "榜单游标超出结果范围")
+			return
+		}
+		end := min(len(rows), offset+limit)
+		result := rankedRadarPage{Rows: rows[offset:end], AsOf: view.AsOf, Kind: kind, Scope: scope, Window: window, Monitored: monitored, Ranked: len(rows)}
+		if end < len(rows) {
+			result.NextCursor = generation + identity + "." + strconv.Itoa(end)
+		}
+		writeJSON(w, 200, result)
 	})
 }
 
+func rankRadar(rows []radarRow, kind, scope string) ([]radarRow, int) {
+	type candidate struct {
+		row   radarRow
+		flow  *big.Rat
+		value *float64
+	}
+	monitored := 0
+	ranks := make([]candidate, 0, len(rows))
+	for _, row := range rows {
+		if scope != "all" && market.Kind(scope) != row.Market {
+			continue
+		}
+		monitored++
+		item := candidate{row: row}
+		switch kind {
+		case "flow":
+			item.flow, _ = new(big.Rat).SetString(row.FundingFlow)
+		case "oi":
+			item.value = row.OIChange
+		case "opportunity":
+			item.value = row.Opportunity.Value
+		case "risk":
+			item.value = row.Risk.Value
+		case "intensity":
+			item.value = row.Intensity.Value
+		}
+		if item.flow != nil || item.value != nil {
+			ranks = append(ranks, item)
+		}
+	}
+	slices.SortFunc(ranks, func(left, right candidate) int {
+		difference := 0
+		if kind == "flow" {
+			difference = right.flow.Cmp(left.flow)
+		} else {
+			difference = cmp.Compare(*right.value, *left.value)
+		}
+		if difference != 0 {
+			return difference
+		}
+		return cmp.Compare(left.row.Symbol, right.row.Symbol)
+	})
+	result := make([]radarRow, 0, len(ranks))
+	for _, item := range ranks {
+		result = append(result, item.row)
+	}
+	return result, monitored
+}
+
 func computeRadar(ctx context.Context, store *storage.Store, depth *market.DepthCache, now time.Time) (radarView, error) {
+	return computeRadarForScope(ctx, store, depth, now, "all")
+}
+
+func computeRadarForScope(ctx context.Context, store *storage.Store, depth *market.DepthCache, now time.Time, scope string) (radarView, error) {
 	result := radarView{Rows: []radarRow{}, AsOf: now.UnixMilli()}
 	spot, err := store.MonitorTargetsAtLevel(ctx, market.Spot, 20, 3)
 	if err != nil {
@@ -66,11 +226,20 @@ func computeRadar(ctx context.Context, store *storage.Store, depth *market.Depth
 		return result, err
 	}
 	bySymbol := make(map[string]int64, len(spot)+len(perpetual))
+	marketBySymbol := make(map[string]market.Kind, len(spot)+len(perpetual))
 	for _, target := range perpetual {
+		if scope == string(market.Spot) {
+			break
+		}
 		bySymbol[target.Symbol] = target.ID
+		marketBySymbol[target.Symbol] = market.Perpetual
 	}
 	for _, target := range spot {
+		if scope == string(market.Perpetual) {
+			break
+		}
 		bySymbol[target.Symbol] = target.ID
+		marketBySymbol[target.Symbol] = market.Spot
 	}
 	result.Monitored = len(bySymbol)
 	if result.Monitored == 0 {
@@ -87,15 +256,18 @@ func computeRadar(ctx context.Context, store *storage.Store, depth *market.Depth
 		if err != nil {
 			return result, err
 		}
-		row := radarRow{Symbol: symbol, InstrumentID: strconv.FormatInt(id, 10)}
+		row := radarRow{Symbol: symbol, InstrumentID: strconv.FormatInt(id, 10), Market: marketBySymbol[symbol]}
 		primary := pair.Spot
 		if primary == 0 {
 			primary = pair.Perpetual
 		}
+		if scope != "all" {
+			primary = id
+		}
 		var hourly []market.Bar
 		if primary != 0 {
 			row.IntensityMarket = market.Spot
-			if pair.Spot == 0 {
+			if row.Market == market.Perpetual && primary == id || primary == pair.Perpetual {
 				row.IntensityMarket = market.Perpetual
 			}
 			hourly, err = store.BarsAsOf(ctx, primary, hour, hourEnd-(market.RadarHistoryHours+2)*hour, hourEnd, result.AsOf)

@@ -13,15 +13,27 @@ type PositionRatio struct {
 }
 
 type ContractView struct {
-	Spot                  DepthView       `json:"spot"`
-	Perpetual             DepthView       `json:"perpetual"`
-	Basis                 *float64        `json:"basis,omitempty"`
-	OIChange              *float64        `json:"oi_change_5m,omitempty"`
-	Ratios                []PositionRatio `json:"ratios"`
-	RatioDisagreement     *float64        `json:"ratio_disagreement,omitempty"`
-	SpotTakerBalance      *float64        `json:"spot_taker_balance,omitempty"`
-	PerpetualTakerBalance *float64        `json:"perpetual_taker_balance,omitempty"`
-	Divergence            *bool           `json:"flow_divergence,omitempty"`
+	AsOf                  int64             `json:"as_of"`
+	AssetID               string            `json:"asset_id"`
+	SpotInstrumentID      string            `json:"spot_instrument_id,omitempty"`
+	PerpetualInstrumentID string            `json:"perpetual_instrument_id,omitempty"`
+	ContractMultiplier    string            `json:"contract_multiplier,omitempty"`
+	FlowFrom              int64             `json:"flow_from"`
+	FlowTo                int64             `json:"flow_to"`
+	SpotFlowCoverage      int               `json:"spot_flow_coverage"`
+	PerpetualFlowCoverage int               `json:"perpetual_flow_coverage"`
+	Spot                  DepthView         `json:"spot"`
+	Perpetual             DepthView         `json:"perpetual"`
+	Basis                 *float64          `json:"basis,omitempty"`
+	OIChange              *float64          `json:"oi_change_5m,omitempty"`
+	LatestDerivative      *DerivativeSample `json:"latest_derivative,omitempty"`
+	OpenInterestQuality   string            `json:"open_interest_quality"`
+	FundingQuality        string            `json:"funding_quality"`
+	Ratios                []PositionRatio   `json:"ratios"`
+	RatioDisagreement     *float64          `json:"ratio_disagreement,omitempty"`
+	SpotTakerBalance      *float64          `json:"spot_taker_balance,omitempty"`
+	PerpetualTakerBalance *float64          `json:"perpetual_taker_balance,omitempty"`
+	Divergence            *bool             `json:"flow_divergence,omitempty"`
 }
 
 func ContractBasis(spot, perpetual DepthView, multiplier string) *float64 {

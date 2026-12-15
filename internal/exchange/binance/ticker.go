@@ -84,6 +84,7 @@ func streamTickers(data []byte) ([]market.Ticker, error) {
 		Type   string `json:"e"`
 		Symbol string `json:"s"`
 		Last   string `json:"c"`
+		Open   string `json:"o"`
 		Change string `json:"P"`
 		Volume string `json:"q"`
 		Close  int64  `json:"C"`
@@ -94,14 +95,19 @@ func streamTickers(data []byte) ([]market.Ticker, error) {
 	}
 	items := make([]market.Ticker, 0, len(raw))
 	for _, item := range raw {
-		if item.Type != "24hrTicker" {
-			continue
-		}
 		stamp := item.Event
 		if stamp == 0 {
 			stamp = item.Close
 		}
-		if row, valid := ticker(item.Symbol, item.Last, item.Change, item.Volume, stamp); valid {
+		var row market.Ticker
+		var valid bool
+		switch item.Type {
+		case "24hrTicker":
+			row, valid = ticker(item.Symbol, item.Last, item.Change, item.Volume, stamp)
+		case "24hrMiniTicker":
+			row, valid = miniTicker(item.Symbol, item.Last, item.Open, item.Volume, stamp)
+		}
+		if valid {
 			items = append(items, row)
 		}
 	}
@@ -109,9 +115,6 @@ func streamTickers(data []byte) ([]market.Ticker, error) {
 }
 
 func ticker(symbol, last, percent, volume string, stamp int64) (market.Ticker, bool) {
-	if !token.MatchString(symbol) || positiveDecimal(last) == "" || !decimal.MatchString(volume) || stamp <= 0 || stamp > time.Now().Add(time.Minute).UnixMilli() {
-		return market.Ticker{}, false
-	}
 	if !decimal.MatchString(strings.TrimPrefix(percent, "-")) {
 		return market.Ticker{}, false
 	}
@@ -120,5 +123,22 @@ func ticker(symbol, last, percent, volume string, stamp int64) (market.Ticker, b
 		return market.Ticker{}, false
 	}
 	ratio.Quo(ratio, big.NewRat(100, 1))
+	return quoteTicker(symbol, last, volume, stamp, ratio)
+}
+
+func miniTicker(symbol, last, open, volume string, stamp int64) (market.Ticker, bool) {
+	if !decimal.MatchString(last) || positiveDecimal(open) == "" {
+		return market.Ticker{}, false
+	}
+	closePrice, _ := new(big.Rat).SetString(last)
+	openPrice, _ := new(big.Rat).SetString(open)
+	change := closePrice.Sub(closePrice, openPrice)
+	return quoteTicker(symbol, last, volume, stamp, change.Quo(change, openPrice))
+}
+
+func quoteTicker(symbol, last, volume string, stamp int64, ratio *big.Rat) (market.Ticker, bool) {
+	if !token.MatchString(symbol) || positiveDecimal(last) == "" || !decimal.MatchString(volume) || stamp <= 0 || stamp > time.Now().Add(time.Minute).UnixMilli() {
+		return market.Ticker{}, false
+	}
 	return market.Ticker{Symbol: symbol, Last: normalizeDecimal(last), Change24h: ratio.FloatString(26), QuoteVolume: normalizeDecimal(volume), ObservedAt: stamp}, true
 }

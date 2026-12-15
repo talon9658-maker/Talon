@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -20,6 +21,8 @@ func runDepth(ctx context.Context, kind market.Kind, client binance.Client, stor
 		}
 	}()
 	var schedule snapshotSchedule
+	var prior []storage.BarTarget
+	var reconciled bool
 	for ctx.Err() == nil {
 		targets, err := store.MonitorTargetsAtLevel(ctx, kind, 20, 3)
 		if err == nil {
@@ -29,6 +32,10 @@ func runDepth(ctx context.Context, kind market.Kind, client binance.Client, stor
 					delete(active, target)
 					cache.Delete(target.ID)
 				}
+			}
+			if !reconciled || !slices.Equal(prior, targets) {
+				reconciled = reconcileMarketQuality(ctx, store, logger, kind, "depth", targets)
+				prior = targets
 			}
 			for _, target := range targets {
 				if _, ok := active[target]; !ok {
@@ -90,8 +97,13 @@ func startDepth(ctx context.Context, kind market.Kind, client binance.Client, ta
 	go func() {
 		defer close(done)
 		cache.Set(target.ID, market.DepthView{Status: "WARMUP"})
+		var diagnostics quoteQualityRecorder
+		source := storage.MarketQualitySource{Market: kind, Component: "depth", Symbol: target.Symbol}
+		observe := func(state string) {
+			diagnostics.observeMarket(worker, store, logger, source, state, 0, time.Now())
+		}
 		for worker.Err() == nil {
-			err := syncDepth(worker, kind, client, target, cache, schedule, func(view market.DepthView) error {
+			err := syncDepth(worker, kind, client, target, cache, schedule, observe, func(view market.DepthView) error {
 				if kind != market.Spot || store == nil {
 					return nil
 				}
@@ -107,6 +119,7 @@ func startDepth(ctx context.Context, kind market.Kind, client binance.Client, ta
 				return
 			}
 			cache.Set(target.ID, market.DepthView{Status: "GAP"})
+			diagnostics.observeMarket(worker, store, logger, source, streamFailureStatus(err), quoteFailureCode(err), time.Now())
 			logger.Debug("盘口重新同步", "kind", kind, "symbol", target.Symbol, "error", err)
 			if !wait(worker, retryDelay(err, 3*time.Second)) {
 				return
@@ -116,7 +129,7 @@ func startDepth(ctx context.Context, kind market.Kind, client binance.Client, ta
 	return func() { cancel(); <-done }
 }
 
-func syncDepth(ctx context.Context, kind market.Kind, client binance.Client, target storage.BarTarget, cache *market.DepthCache, schedule *snapshotSchedule, record func(market.DepthView) error) error {
+func syncDepth(ctx context.Context, kind market.Kind, client binance.Client, target storage.BarTarget, cache *market.DepthCache, schedule *snapshotSchedule, observe func(string), record func(market.DepthView) error) error {
 	worker, cancel := context.WithCancel(ctx)
 	defer cancel()
 	updates := make(chan market.DepthUpdate, 128)
@@ -147,27 +160,43 @@ func syncDepth(ctx context.Context, kind market.Kind, client binance.Client, tar
 	}
 	book, err := market.NewDepthBook(kind, target.Tick, snapshot)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", market.ErrDepthGap, err)
 	}
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	bridgingSince := time.Now()
 	series := depthSeries{}
 	var lastStatHour int64
 	apply := func(update market.DepthUpdate) error {
+		if update.At > time.Now().UnixMilli() {
+			return market.ErrDepthGap
+		}
 		applied, err := book.Apply(update)
-		if err != nil || !applied {
-			return err
+		if err != nil {
+			return fmt.Errorf("%w: %w", market.ErrDepthGap, err)
+		}
+		if !applied {
+			return nil
 		}
 		now := time.Now().UnixMilli()
 		if now-series.last < 1000 {
 			return nil
 		}
 		view := book.View(now)
+		if !market.FreshDepth(view, now) {
+			cache.Set(target.ID, market.DepthView{Status: "STALE", ObservedAt: view.ObservedAt, AvailableAt: now})
+			series = depthSeries{last: now}
+			observe("stale")
+			return nil
+		}
 		series.record(&view)
 		cache.Set(target.ID, view)
+		observe("healthy")
 		if hour := now / 3600000; record != nil && lastStatHour != hour {
 			for _, band := range view.Bands {
 				if band.BasisPoints == 100 && band.BidDrop5m != nil {
 					if err := record(view); err != nil {
-						return err
+						return fmt.Errorf("%w: %w", errMarketProcessing, err)
 					}
 					lastStatHour = hour
 					break
@@ -186,6 +215,11 @@ func syncDepth(ctx context.Context, kind market.Kind, client binance.Client, tar
 		case err := <-done:
 			done <- err
 			return err
+		case <-ticker.C:
+			now := time.Now()
+			if now.Sub(bridgingSince) > 20*time.Second && cache.Get(target.ID, now.UnixMilli()).Status != "OK" {
+				observe("stale")
+			}
 		case update := <-updates:
 			if err := apply(update); err != nil {
 				return err

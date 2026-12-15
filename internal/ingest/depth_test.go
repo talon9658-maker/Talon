@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"talon/internal/exchange/binance"
 	"talon/internal/market"
 	"talon/internal/storage"
@@ -18,8 +20,16 @@ import (
 )
 
 func TestDepthWorkerClearsInvalidBookDuringResync(t *testing.T) {
-	now := time.Now().UnixMilli()
+	var connections atomic.Int32
 	allowGap := make(chan struct{})
+	allowRebuild := make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/depth":
@@ -35,7 +45,16 @@ func TestDepthWorkerClearsInvalidBookDuringResync(t *testing.T) {
 			}
 			defer conn.CloseNow()
 			send := func(sequence int64) error {
-				return wsjson.Write(request.Context(), conn, map[string]any{"data": map[string]any{"e": "depthUpdate", "s": "BTCUSDT", "U": sequence, "u": sequence, "E": now, "b": [][]string{}, "a": [][]string{}}})
+				return wsjson.Write(request.Context(), conn, map[string]any{"data": map[string]any{"e": "depthUpdate", "s": "BTCUSDT", "U": sequence, "u": sequence, "E": time.Now().UnixMilli(), "b": [][]string{}, "a": [][]string{}}})
+			}
+			if connections.Add(1) > 1 {
+				select {
+				case <-allowRebuild:
+					_ = send(101)
+				case <-ctx.Done():
+				}
+				<-ctx.Done()
+				return
 			}
 			if err := send(101); err != nil {
 				return
@@ -48,17 +67,26 @@ func TestDepthWorkerClearsInvalidBookDuringResync(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
 	cache := market.NewDepthCache()
 	client := binance.Client{HTTP: server.Client(), Endpoint: binance.Endpoint{REST: server.URL, Combined: "ws" + strings.TrimPrefix(server.URL, "http") + "/stream"}}
-	stop := startDepth(ctx, market.Spot, client, storage.BarTarget{ID: 1, Symbol: "BTCUSDT", Tick: "1"}, cache, nil, &snapshotSchedule{}, slog.Default())
-	defer stop()
+	stop := startDepth(ctx, market.Spot, client, storage.BarTarget{ID: 1, Symbol: "BTCUSDT", Tick: "1"}, cache, store, &snapshotSchedule{}, slog.Default())
+	defer func() { cancel(); stop() }()
 	await(t, ctx, func() bool { return cache.Get(1, time.Now().UnixMilli()).Status == "OK" })
 	close(allowGap)
 	await(t, ctx, func() bool {
 		view := cache.Get(1, time.Now().UnixMilli())
-		return view.Status == "GAP" && view.Mid == 0 && len(view.Bands) == 0
+		rows, err := store.QuoteQualityIncidents(ctx)
+		return view.Status == "GAP" && view.Mid == 0 && len(view.Bands) == 0 && err == nil && len(rows) == 1 && rows[0].State == "gap" && rows[0].Symbol == "BTCUSDT" && rows[0].EndedAt == nil
+	})
+	await(t, ctx, func() bool { return connections.Load() >= 2 })
+	rows, err := store.QuoteQualityIncidents(ctx)
+	if err != nil || len(rows) != 1 || rows[0].EndedAt != nil {
+		t.Fatalf("connection alone closed a depth gap: %+v %v", rows, err)
+	}
+	close(allowRebuild)
+	await(t, ctx, func() bool {
+		rows, err := store.QuoteQualityIncidents(ctx)
+		return cache.Get(1, time.Now().UnixMilli()).Status == "OK" && err == nil && len(rows) == 1 && rows[0].EndState == "recovered"
 	})
 }
 

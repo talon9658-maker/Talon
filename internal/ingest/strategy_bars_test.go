@@ -64,16 +64,37 @@ func TestHourlyRadarBackfillUsesBoundedPagesForL3Only(t *testing.T) {
 	defer server.Close()
 	client := binance.Client{HTTP: server.Client(), Endpoint: binance.Endpoint{REST: server.URL}}
 	targets := []storage.BarTarget{{ID: 1, Symbol: "BTCUSDT"}, {ID: 2, Symbol: "ETHUSDT"}}
+	paused, err := store.SetResearchPaused(ctx, true, 0, now)
+	if err != nil || !paused.Paused {
+		t.Fatalf("pause: %+v %v", paused, err)
+	}
 	if err := seedStrategyBars(ctx, market.Spot, client, store, targets, now); err != nil {
 		t.Fatal(err)
 	}
 	limitsMu.Lock()
 	btc, eth := limits["BTCUSDT"], limits["ETHUSDT"]
 	limitsMu.Unlock()
-	if !reflect.DeepEqual(btc, []int{500, 222}) || !reflect.DeepEqual(eth, []int{25}) {
-		t.Fatalf("requested hourly page limits: BTC %v, ETH %v", btc, eth)
+	if !reflect.DeepEqual(btc, []int{168}) || !reflect.DeepEqual(eth, []int{168}) {
+		t.Fatalf("pause affected core baseline or fetched extended research: BTC %v, ETH %v", btc, eth)
 	}
-	end := now.Truncate(time.Hour).UnixMilli()
+	if _, err := store.SetResearchPaused(ctx, false, paused.Revision, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	resumedAt := time.Now()
+	if err := seedStrategyBars(ctx, market.Spot, client, store, targets, resumedAt); err != nil {
+		t.Fatal(err)
+	}
+	limitsMu.Lock()
+	btc, eth = limits["BTCUSDT"], limits["ETHUSDT"]
+	limitsMu.Unlock()
+	wantBTC, wantETH := []int{168, 500, 54}, []int{168}
+	if resumedAt.Truncate(time.Hour).After(now.Truncate(time.Hour)) {
+		wantBTC, wantETH = []int{168, 1, 500, 53}, []int{168, 1}
+	}
+	if !reflect.DeepEqual(btc, wantBTC) || !reflect.DeepEqual(eth, wantETH) {
+		t.Fatalf("resumed research did not fill only bounded excess history: BTC %v, ETH %v", btc, eth)
+	}
+	end := resumedAt.Truncate(time.Hour).UnixMilli()
 	rows, err := store.BarsAsOf(ctx, 1, market.RadarHour, end-722*market.RadarHour, end, time.Now().UnixMilli())
 	if err != nil || len(rows) != 722 {
 		t.Fatalf("read back %d hourly bars: %v", len(rows), err)

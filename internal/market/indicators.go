@@ -2,6 +2,8 @@ package market
 
 import (
 	"math"
+	"math/big"
+	"slices"
 	"strconv"
 )
 
@@ -9,7 +11,9 @@ type Feature struct {
 	OpenAt           int64    `json:"open_at"`
 	Return           *float64 `json:"return"`
 	Range            *float64 `json:"range"`
+	MA5              *float64 `json:"ma5"`
 	MA20             *float64 `json:"ma20"`
+	MA60             *float64 `json:"ma60"`
 	EMA20            *float64 `json:"ema20"`
 	DIF              *float64 `json:"macd_dif"`
 	DEA              *float64 `json:"macd_dea"`
@@ -63,7 +67,7 @@ type Indicators struct {
 	step                                      int64
 	last                                      int64
 	previous                                  float64
-	close20, volume20                         sampleWindow
+	close5, close20, close60, volume20        sampleWindow
 	ema12, ema26, ema20, dea, gain, loss, atr smoother
 }
 
@@ -75,7 +79,7 @@ func NewIndicators(step int64) *Indicators {
 
 func (state *Indicators) reset() {
 	step := state.step
-	*state = Indicators{step: step, close20: window(20), volume20: window(20),
+	*state = Indicators{step: step, close5: window(5), close20: window(20), close60: window(60), volume20: window(20),
 		ema12: smoother{period: 12, alpha: 2.0 / 13}, ema26: smoother{period: 26, alpha: 2.0 / 27}, ema20: smoother{period: 20, alpha: 2.0 / 21},
 		dea: smoother{period: 9, alpha: 0.2}, gain: smoother{period: 14, alpha: 1.0 / 14}, loss: smoother{period: 14, alpha: 1.0 / 14}, atr: smoother{period: 14, alpha: 1.0 / 14}}
 }
@@ -109,7 +113,15 @@ func (state *Indicators) Push(bar Bar, asOf int64) Feature {
 		feature.ATR = state.atr.push(max(high-low, math.Abs(high-state.previous), math.Abs(low-state.previous)))
 	}
 	state.last, state.previous = bar.OpenAt, close
+	state.close5.push(close)
 	state.close20.push(close)
+	state.close60.push(close)
+	if state.close5.count == 5 {
+		feature.MA5 = number(state.close5.sum / 5)
+	}
+	if state.close60.count == 60 {
+		feature.MA60 = number(state.close60.sum / 60)
+	}
 	if state.close20.count == 20 {
 		mean := state.close20.sum / 20
 		variance := 0.0
@@ -136,36 +148,136 @@ func (state *Indicators) Push(bar Bar, asOf int64) Feature {
 	return feature
 }
 
+const VolumeRankLookback = int64(30 * 24 * 60 * 60 * 1000)
+
 func VolumeRank(bars []Bar, target Bar, step, asOf int64) *float64 {
-	if step <= 0 || !target.Closed || target.AvailableAt > asOf {
+	if step <= 0 {
 		return nil
 	}
-	const month = 2592000000
-	minimum := int((month/step*9 + 9) / 10)
-	volume, err := strconv.ParseFloat(target.QuoteVolume, 64)
-	if err != nil {
+	minimum := volumeRankMinimum(step)
+	value := closedVolume(target, asOf)
+	if value == nil || len(bars) < minimum {
 		return nil
 	}
 	count, below, equal := 0, 0, 0
 	for _, bar := range bars {
-		if bar.OpenAt >= target.OpenAt || bar.OpenAt < target.OpenAt-month || !bar.Closed || bar.AvailableAt > asOf {
+		if bar.OpenAt < target.OpenAt-VolumeRankLookback || bar.OpenAt >= target.OpenAt {
 			continue
 		}
-		prior, err := strconv.ParseFloat(bar.QuoteVolume, 64)
-		if err != nil {
+		prior := closedVolume(bar, asOf)
+		if prior == nil {
 			continue
 		}
 		count++
-		if prior < volume {
+		switch prior.Cmp(value) {
+		case -1:
 			below++
-		} else if prior == volume {
+		case 0:
 			equal++
 		}
 	}
-	if count < max(minimum, 100) {
+	if count < minimum {
 		return nil
 	}
-	return number((float64(below) + 0.5*float64(equal)) / float64(count))
+	return rankFraction(below, equal, count)
+}
+
+func VolumeRanks(bars, targets []Bar, step, asOf int64) []*float64 {
+	result := make([]*float64, len(targets))
+	if step <= 0 || len(targets) == 0 {
+		return result
+	}
+	if len(targets) == 1 {
+		result[0] = VolumeRank(bars, targets[0], step, asOf)
+		return result
+	}
+	minimum := volumeRankMinimum(step)
+	if len(bars) < minimum {
+		return result
+	}
+	points := make([]volumePoint, 0, len(bars))
+	values := make([]*big.Rat, 0, len(bars))
+	for _, bar := range bars {
+		if bar.OpenAt < targets[0].OpenAt-VolumeRankLookback || bar.OpenAt >= targets[len(targets)-1].OpenAt {
+			continue
+		}
+		value := closedVolume(bar, asOf)
+		if value == nil {
+			continue
+		}
+		points = append(points, volumePoint{open: bar.OpenAt, value: value})
+		values = append(values, value)
+	}
+	if len(points) < minimum {
+		return result
+	}
+	slices.SortFunc(values, (*big.Rat).Cmp)
+	values = slices.CompactFunc(values, func(left, right *big.Rat) bool { return left.Cmp(right) == 0 })
+	for index := range points {
+		points[index].index, _ = slices.BinarySearchFunc(values, points[index].value, (*big.Rat).Cmp)
+	}
+	counts := make(volumeCounts, len(values)+1)
+	left, right := 0, 0
+	for index, target := range targets {
+		for right < len(points) && points[right].open < target.OpenAt {
+			counts.add(points[right].index, 1)
+			right++
+		}
+		for left < right && points[left].open < target.OpenAt-VolumeRankLookback {
+			counts.add(points[left].index, -1)
+			left++
+		}
+		value := closedVolume(target, asOf)
+		if right-left < minimum || value == nil {
+			continue
+		}
+		rank, equal := slices.BinarySearchFunc(values, value, (*big.Rat).Cmp)
+		below := counts.prefix(rank)
+		atOrBelow := below
+		if equal {
+			atOrBelow = counts.prefix(rank + 1)
+		}
+		result[index] = rankFraction(below, atOrBelow-below, right-left)
+	}
+	return result
+}
+
+func volumeRankMinimum(step int64) int {
+	return max(int((VolumeRankLookback/step*9+9)/10), 100)
+}
+
+func rankFraction(below, equal, count int) *float64 {
+	return number((float64(below) + float64(equal)/2) / float64(count))
+}
+
+func closedVolume(bar Bar, asOf int64) *big.Rat {
+	if !bar.Closed || bar.AvailableAt > asOf || !barDecimal.MatchString(bar.QuoteVolume) {
+		return nil
+	}
+	value, _ := new(big.Rat).SetString(bar.QuoteVolume)
+	return value
+}
+
+type volumePoint struct {
+	open  int64
+	value *big.Rat
+	index int
+}
+
+type volumeCounts []int
+
+func (counts volumeCounts) add(index, delta int) {
+	for node := index + 1; node < len(counts); node += node & -node {
+		counts[node] += delta
+	}
+}
+
+func (counts volumeCounts) prefix(length int) int {
+	total := 0
+	for node := length; node > 0; node -= node & -node {
+		total += counts[node]
+	}
+	return total
 }
 
 func number(value float64) *float64 { return &value }

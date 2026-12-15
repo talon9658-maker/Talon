@@ -11,7 +11,7 @@ import (
 	"talon/internal/storage"
 )
 
-const watchedBarLimit = 20
+const watchedBarLimit = market.DefaultCollectorLimit
 const realtimeBarStep int64 = 60000
 
 func runWatchedBars(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, logger *slog.Logger) {
@@ -54,7 +54,7 @@ func runWatchedBars(ctx context.Context, kind market.Kind, client binance.Client
 		done = make(chan struct{})
 		go func(finished chan struct{}) {
 			defer close(finished)
-			collectBars(streamCtx, kind, client, store, logger, targets)
+			collectBars(streamCtx, kind, client, store, logger, targets, store.OptionalHistoryAllowed)
 		}(done)
 	}
 	defer func() {
@@ -101,7 +101,9 @@ func barTargets(ctx context.Context, store *storage.Store, kind market.Kind, now
 	return result, nil
 }
 
-func collectBars(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, logger *slog.Logger, targets []storage.BarTarget) {
+type historyAllowance func(context.Context) (bool, error)
+
+func collectBars(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, logger *slog.Logger, targets []storage.BarTarget, allowHistory historyAllowance) {
 	ids := make(map[string]int64, len(targets))
 	symbols := make([]string, 0, len(targets))
 	for _, target := range targets {
@@ -109,18 +111,22 @@ func collectBars(ctx context.Context, kind market.Kind, client binance.Client, s
 		symbols = append(symbols, target.Symbol)
 	}
 	backoff := time.Second
+	var repairAfter time.Time
+	repair := func(scope []storage.BarTarget, end int64) bool {
+		if time.Now().Before(repairAfter) {
+			return false
+		}
+		completed, err := fillRecentBars(ctx, client, store, scope, end, allowHistory)
+		if err != nil && ctx.Err() == nil {
+			repairAfter = time.Now().Add(retryDelay(err, time.Minute))
+			logger.Warn("K 线短窗口补采失败，实时订阅继续", "kind", kind, "error", err)
+		}
+		return completed
+	}
 	for ctx.Err() == nil {
-		start := time.Now().Truncate(time.Minute).UnixMilli()
-		if err := fillRecentBars(ctx, client, store, targets, start); err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			logger.Warn("K 线短窗口补采失败", "kind", kind, "error", err)
-			if !wait(ctx, retryDelay(err, backoff)) {
-				return
-			}
-			backoff = min(backoff*2, time.Minute)
-			continue
+		repair(targets, time.Now().Truncate(time.Minute).UnixMilli())
+		if ctx.Err() != nil {
+			return
 		}
 		lastPreview := map[string]int64{}
 		lastRepair := map[string]int64{}
@@ -148,9 +154,8 @@ func collectBars(ctx context.Context, kind market.Kind, client binance.Client, s
 					previous = 0
 				}
 				if previous > 0 && previous > lastRepair[symbol] {
-					lastRepair[symbol] = previous
-					if err := fillRecentBars(ctx, client, store, []storage.BarTarget{{ID: instrument, Symbol: symbol}}, bar.OpenAt+realtimeBarStep); err != nil {
-						return err
+					if repair([]storage.BarTarget{{ID: instrument, Symbol: symbol}}, bar.OpenAt+realtimeBarStep) {
+						lastRepair[symbol] = previous
 					}
 				}
 			}
@@ -169,12 +174,15 @@ func collectBars(ctx context.Context, kind market.Kind, client binance.Client, s
 	}
 }
 
-func fillRecentBars(ctx context.Context, client binance.Client, store *storage.Store, targets []storage.BarTarget, to int64) error {
+func fillRecentBars(ctx context.Context, client binance.Client, store *storage.Store, targets []storage.BarTarget, to int64, allowHistory historyAllowance) (bool, error) {
 	from := to - 60*realtimeBarStep
 	for _, target := range targets {
+		if allowed, err := allowHistory(ctx); err != nil || !allowed {
+			return false, err
+		}
 		rows, err := store.Bars(ctx, target.ID, realtimeBarStep, from, to)
 		if err != nil {
-			return err
+			return false, err
 		}
 		gaps := market.MissingBars(rows, from, to, realtimeBarStep, time.Now().UnixMilli())
 		if len(gaps) == 0 {
@@ -183,20 +191,23 @@ func fillRecentBars(ctx context.Context, client binance.Client, store *storage.S
 		left, right := gaps[0].From, gaps[len(gaps)-1].To
 		bars, err := client.Bars(ctx, target.Symbol, "1m", left, right, int((right-left)/realtimeBarStep))
 		if err != nil {
-			return err
+			return false, err
+		}
+		if allowed, err := allowHistory(ctx); err != nil || !allowed {
+			return false, err
 		}
 		if err := store.SaveBars(ctx, target.ID, realtimeBarStep, bars); err != nil {
-			return err
+			return false, err
 		}
 		for end := max(left+realtimeBarStep, to-60*realtimeBarStep); end <= right; end += realtimeBarStep {
 			if end%(5*realtimeBarStep) == 0 {
 				if err := rollupClosedBars(ctx, store, target.ID, end); err != nil {
-					return err
+					return false, err
 				}
 			}
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func rollupClosedBars(ctx context.Context, store *storage.Store, id, end int64) error {

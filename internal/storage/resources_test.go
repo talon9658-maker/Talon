@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,6 +19,48 @@ func TestDiskPressureWatermarks(t *testing.T) {
 		if disk.Protected != test.protect || disk.HistoryPaused != test.pause {
 			t.Fatalf("%+v: %+v", test, disk)
 		}
+	}
+}
+
+func TestOptionalHistoryWatermarksFailClosedAndResumeBelow85(t *testing.T) {
+	ctx := t.Context()
+	store := &Store{}
+	start := time.Now()
+	reading := DiskUsage{Budget: 100, Available: 100, Reserve: 2}
+	var failure error
+	reads := 0
+	measure := func(context.Context) (DiskUsage, error) {
+		reads++
+		reading.applyPressure()
+		return reading, failure
+	}
+	assert := func(seconds int, used int64, want bool) {
+		t.Helper()
+		reading.Total = used
+		allowed, err := store.optionalHistoryAllowed(ctx, start.Add(time.Duration(seconds)*time.Second), measure)
+		if err != failure || allowed != want {
+			t.Fatalf("at %d, used %d%%: allowed=%t err=%v", seconds, used, allowed, err)
+		}
+	}
+	assert(0, 95, false)
+	assert(1, 83, false)
+	if reads != 1 {
+		t.Fatal("storage usage should be shared across near-simultaneous checks")
+	}
+	assert(10, 89, false)
+	assert(20, 85, false)
+	assert(30, 84, true)
+	reading.Available = 1
+	assert(40, 2, false)
+	reading.Available = 100
+	failure = errors.New("volume usage unavailable")
+	assert(50, 2, false)
+	failure = nil
+	assert(51, 2, true)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if allowed, err := store.optionalHistoryAllowed(canceled, start.Add(52*time.Second), measure); allowed || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled call passed cached watermark: %t %v", allowed, err)
 	}
 }
 

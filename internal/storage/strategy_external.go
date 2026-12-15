@@ -22,7 +22,11 @@ func (store *Store) queueExternal(ctx context.Context, tx *sql.Tx, signal, now, 
 		status = "muted"
 	}
 	for _, target := range store.externalTargets {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO strategy_external(signal_id,channel,profile,status,next_at,expires_at) VALUES(?,?,?,?,?,?)`, signal, target.Channel, target.Profile, status, now, expires); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO strategy_external(signal_id,channel,profile,status,next_at,expires_at,last_status)
+			VALUES(?1,?2,?3,
+			CASE WHEN EXISTS(SELECT 1 FROM notification_channel_state WHERE channel=?2 AND enabled=0) THEN 'muted' ELSE ?4 END,?5,?6,
+			CASE WHEN EXISTS(SELECT 1 FROM notification_channel_state WHERE channel=?2 AND enabled=0) THEN 'channel_disabled' ELSE '' END)`,
+			signal, target.Channel, target.Profile, status, now, expires); err != nil {
 			return err
 		}
 	}
@@ -89,7 +93,12 @@ func (store *Store) FinishExternal(ctx context.Context, job ExternalDelivery, re
 			status, reason = "expired", "retry_after_expiry"
 		}
 	}
-	_, err := store.db.ExecContext(ctx, `UPDATE strategy_external SET status=?,next_at=?,last_status=? WHERE id=? AND status='sending'`, status, next, reason, job.ID)
+	_, err := store.db.ExecContext(ctx, `UPDATE strategy_external SET (status,next_at,last_status)=(
+		SELECT CASE WHEN muted_reason<>'' THEN 'muted' ELSE ?1 END,?2,CASE WHEN muted_reason<>'' THEN muted_reason ELSE ?3 END
+		FROM (SELECT CASE WHEN ?1<>'pending' THEN ''
+			WHEN strategy_external.retry_suppressed=1 OR EXISTS(SELECT 1 FROM notification_channel_state c WHERE c.channel=strategy_external.channel AND c.enabled=0) THEN 'channel_disabled'
+			WHEN EXISTS(SELECT 1 FROM strategy_alert a WHERE a.signal_id=strategy_external.signal_id AND a.muted_until>?4) THEN 'alert_muted' ELSE '' END AS muted_reason)
+		) WHERE id=?5 AND status='sending'`, status, next, reason, now.UnixMilli(), job.ID)
 	return err
 }
 
