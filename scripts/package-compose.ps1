@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $image = "talon-local:$Version"
+if ($Version -eq 'dev') { throw 'Choose an explicit release version; the dev image is not a release candidate.' }
 
 Push-Location $ProjectRoot
 try {

@@ -104,6 +104,8 @@
 
 最新值成批推送，未出现字段保持不变，显式 null 清除旧值。若 `prev_seq` 不连续、epoch 改变或重放缓存过期，标记过期、重新拉基线、切换新游标。重复帧不重复渲染。告警和信号以持久 ID 反查，前端漏帧不造成业务丢失。心跳超时退避重连；浏览器未订阅时不生成专用展示增量。
 
+行情 `source.stream_at` 是最近收到有效格式的实时批次时间，`source.quote_at` 是当前连接最近接受的目录内报价的交易所观测时间。行情订阅的 `quote_fresh` 由服务器判定：连接在线，观测时间不晚于评估时刻且不早于 30 秒前。不因 REST 快照或重复报价而刷新；从新鲜变为过期时，即使没有行变化也发送增量。只读 `GET /quote-quality-incidents` 最多返回 50 条目录及实时报价流事件，未关闭记录优先；`end_state` 为 `changed` 或 `recovered`，未结束时为空且 `ended_at: null`。
+
 ## 内部事件信封
 
 `event_id, schema, kind, venue_id, instrument_id?, source_id, source_seq?, event_at, received_at, available_at, trace_id, parent_id?, mode, quality, payload`。新闻另有 `published_at?`；不可靠时不改原值。事件类型分 `market.trade/market.bar_closed/book.gap/feature.ready/news.revised/anomaly.detected/signal.created/alert.enqueued/track.matured`。来源 ID 和本地事件 ID 分离，去重键由具体流规定。版本不兼容进入隔离和质量告警，不将错误流转成正常空数据。

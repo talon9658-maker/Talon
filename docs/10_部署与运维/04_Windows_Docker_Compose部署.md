@@ -17,18 +17,23 @@ docker compose ps
 
 ## 从源码构建
 
-在仓库根目录复制 `.env.example`，然后运行：
+从源码开发默认使用 `dev` 标签。只在新工作区复制 `.env.example`，不要覆盖已有实例的 `.env`。以下示例使用单独的 Compose 项目、端口和数据卷，避免替换日常实例：
 
 ```powershell
-Copy-Item .env.example .env
-docker compose up -d --build --wait
+Copy-Item .env.example .env.dev
+```
+
+在 `.env.dev` 中设置 `TALON_PORT=18761`、`TALON_OFFLINE=true`，然后执行：
+
+```powershell
+docker compose --env-file .env.dev --project-name talon-dev up -d --build --wait
 ```
 
 如果 Docker Hub 无法拉取构建镜像，可直接使用交付包，或在已有 Go、Node.js 和依赖缓存的 Windows 环境中交叉构建。示例：
 
 ```powershell
 .\scripts\build-docker-local.ps1 -SkipInstall -GoExe 'C:\path\to\go.exe'
-docker compose up -d --no-build --wait
+docker compose --env-file .env.dev --project-name talon-dev up -d --no-build --wait
 ```
 
 本地脚本用 Git for Windows 的公共 CA 或 `-CABundle` 指定的可信 PEM。不要传入私钥或个人证书。只有 `web/node_modules` 已安装时才用 `-SkipInstall`；Go 模块没有缓存时仍需能够访问已有 Go 模块源。
@@ -52,7 +57,7 @@ docker compose stop
 
 健康表示服务与存储就绪，不表示 Binance 或新闻源已连接。若行情空白，检查市场状态、Docker Desktop 网络、`TALON_OFFLINE`，不要用缓存或测试行情冒充实时报价。系统页在 Linux 容器报告当前 RSS 和 TALON 进程 CPU，不报告 Windows 私有提交；Docker 镜像与 Docker 日志不计入应用 20 GiB 数据目录预算。容器日志由 Docker 轮换。
 
-系统页的「行情源质量事件」分别记录现货/永续目录和实时流的中断、限流、访问受限与迟滞；重试不重复报，连接打开不算恢复。打开独立明细不会触发外部请求或补采。当前发布包和验证记录见 [Compose 候选交付](../08_研发实施/10_Docker_Compose候选交付.md)。
+包含迁移 036 的版本在系统页提供「行情源质量事件」，分别记录现货/永续目录和实时报价流的中断、限流、访问受限与迟滞；重试不重复报，连接打开不算恢复。查看明细不会触发外部请求或补采。当前候选状态与切换流程见仓库 `docs/08_研发实施/10_Docker_Compose候选交付.md`。
 
 ## 数据目录、备份与升级
 
