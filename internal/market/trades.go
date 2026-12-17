@@ -76,6 +76,12 @@ func NewTradeAccumulator(tick string) *TradeAccumulator { return &TradeAccumulat
 
 func (accumulator *TradeAccumulator) LastTradeID() int64 { return accumulator.lastID }
 
+func (accumulator *TradeAccumulator) RestoreSequence(lastID int64) {
+	if accumulator.lastID == 0 && lastID > 0 {
+		accumulator.lastID = lastID
+	}
+}
+
 const minuteMS = int64(time.Minute / time.Millisecond)
 const hourMS = 60 * minuteMS
 const amountRatio = 1.02
@@ -99,9 +105,11 @@ func (accumulator *TradeAccumulator) Push(trade Trade, received int64) (*TradeMi
 	open := trade.ObservedAt - trade.ObservedAt%minuteMS
 	continuous := accumulator.lastID != 0 && trade.ID == accumulator.lastID+1
 	var closed *TradeMinute
-	minuteContinuous := continuous && open-accumulator.current.openAt <= minuteMS
+	minuteContinuous := continuous && accumulator.current != nil && open-accumulator.current.openAt <= minuteMS
 	if !minuteContinuous && accumulator.lastID != 0 {
-		accumulator.current.complete = false
+		if accumulator.current != nil {
+			accumulator.current.complete = false
+		}
 		accumulator.activeHour.full = false
 	}
 	newHour := trade.ObservedAt - trade.ObservedAt%hourMS

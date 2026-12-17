@@ -45,6 +45,22 @@ func (store *Store) SaveTradeProgress(ctx context.Context, id int64, row market.
 	})
 }
 
+func (store *Store) LatestTradeID(ctx context.Context, id int64) (int64, error) {
+	var payload string
+	err := store.db.QueryRowContext(ctx, `SELECT payload FROM trade_minute WHERE instrument_id=? ORDER BY open_at DESC LIMIT 1`, id).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var minute market.TradeMinute
+	if err := json.Unmarshal([]byte(payload), &minute); err != nil {
+		return 0, err
+	}
+	return minute.LastID, nil
+}
+
 type RadarHour struct {
 	OpenAt   int64
 	LargeNet *float64

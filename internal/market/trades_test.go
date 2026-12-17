@@ -43,6 +43,24 @@ func TestTradeDirectionDeduplicationAndMissingSequence(t *testing.T) {
 	}
 }
 
+func TestTradeAccumulatorRestoresSequenceWithoutClaimingUnknownMinuteCoverage(t *testing.T) {
+	base := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC).UnixMilli()
+	engine := NewTradeAccumulator("0.1")
+	engine.RestoreSequence(10)
+	first, err := engine.Push(Trade{ID: 11, ObservedAt: base, Price: "100", Quantity: "2"}, base)
+	if err != nil || first != nil || engine.LastTradeID() != 11 {
+		t.Fatalf("restored ID checkpoint: %+v, %v, last=%d", first, err, engine.LastTradeID())
+	}
+	closed, err := engine.Push(Trade{ID: 12, ObservedAt: base + minuteMS, Price: "100", Quantity: "2"}, base+minuteMS)
+	if err != nil || closed == nil || closed.Status != "GAP" {
+		t.Fatalf("restart must leave the first resumed minute unverified: %+v, %v", closed, err)
+	}
+	closed, err = engine.Push(Trade{ID: 13, ObservedAt: base + 2*minuteMS, Price: "100", Quantity: "2"}, base+2*minuteMS)
+	if err != nil || closed == nil || closed.Status != "OK" {
+		t.Fatalf("continuous post-restart minute was not confirmed: %+v, %v", closed, err)
+	}
+}
+
 func TestTradeProfileUsesBaseVolumeAndExactBoundary(t *testing.T) {
 	rows := []TradeMinute{{OpenAt: 60000, Status: "OK", Buy: "20", Sell: "33", BaseVolume: "5", BinWidth: "1", ProfileStatus: "OK", Bins: []PriceBin{{10, "2"}, {11, "3"}}}}
 	result := SummarizeTrades(rows, 60000, 120000)

@@ -11,7 +11,7 @@
 | 最优报价 | `/api/v3/ticker/bookTicker` | `/fapi/v1/ticker/bookTicker` | 双边价格数量，不是完整深度 |
 | K 线 | `/api/v3/klines` | `/fapi/v1/klines` | 按 symbol、interval、startTime、endTime 分页，校验闭合时间和粒度 |
 | 深度基线 | `/api/v3/depth` | `/fapi/v1/depth` | 按标的，记录 lastUpdateId 和覆盖边界 |
-| 聚合成交 | `/api/v3/aggTrades` | `/fapi/v1/aggTrades` | 以聚合 ID 去重；不能与逐笔合并统计单笔大小 |
+| 聚合成交 | `/api/v3/aggTrades` | `/fapi/v1/aggTrades` | 以聚合 ID 去重；实时 ID 缺口不超过 1000 个时按 `fromId` 有界回补并顺序重放。较大缺口、限流或回补不完整保留 GAP；不能与逐笔合并统计单笔大小 |
 | OI 与标记 | 不适用 | `/fapi/v1/openInterest`、`/fapi/v1/premiumIndex` | OI 逐个标的，标记/指数/费率字段分开 |
 | 历史费率 | 不适用 | `/fapi/v1/fundingRate` | 只用已发布结算记录评历史 |
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,9 @@ func TestTradeCollectorRestoresCheckpointFromSQLiteOnFirstFrame(t *testing.T) {
 	for offset := int64(24); offset > 0; offset-- {
 		sample := market.TradeAmountHour{OpenAt: base - offset*hour, Count: 300, Bins: map[int]int64{30: 300}}
 		row := market.TradeMinute{OpenAt: sample.OpenAt + hour - minute, AvailableAt: sample.OpenAt + hour + 1, Status: "OK"}
+		if offset == 1 {
+			row.FirstID, row.LastID = 9, 9
+		}
 		if err := store.SaveTradeProgress(ctx, 1, row, &sample); err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +79,7 @@ func TestTradeCollectorRestoresCheckpointFromSQLiteOnFirstFrame(t *testing.T) {
 	t.Fatal("no resumed trade minutes")
 }
 
-func TestTradeGapRecoversOnlyAfterFreshCompleteMinute(t *testing.T) {
+func TestTradeGapBackfillsAggregateTradesBeforeClassifyingGap(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
@@ -90,6 +94,13 @@ func TestTradeGapRecoversOnlyAfterFreshCompleteMinute(t *testing.T) {
 	}
 	allowClose := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/v3/aggTrades" {
+			if request.URL.Query().Get("symbol") != "BTCUSDT" || request.URL.Query().Get("fromId") != "11" {
+				t.Errorf("unexpected gap recovery request: %s", request.URL.String())
+			}
+			_, _ = writer.Write([]byte(`[{"a":11,"p":"100","q":"2","f":11,"l":11,"T":` + strconv.FormatInt(base-119500, 10) + `,"m":false}]`))
+			return
+		}
 		conn, err := websocket.Accept(writer, request, nil)
 		if err != nil {
 			return
@@ -99,7 +110,7 @@ func TestTradeGapRecoversOnlyAfterFreshCompleteMinute(t *testing.T) {
 			data := map[string]any{"e": "aggTrade", "s": "BTCUSDT", "a": id, "T": stamp, "p": "100", "q": "2", "m": false}
 			return wsjson.Write(ctx, conn, map[string]any{"data": data})
 		}
-		if send(10, base-120000) != nil || send(12, base-119000) != nil || send(13, base-60000) != nil || send(13, base-60000) != nil {
+		if send(9, base-180000) != nil || send(10, base-120000) != nil || send(12, base-119000) != nil || send(13, base-60000) != nil || send(13, base-60000) != nil {
 			return
 		}
 		select {
@@ -112,18 +123,18 @@ func TestTradeGapRecoversOnlyAfterFreshCompleteMinute(t *testing.T) {
 	}))
 	defer server.Close()
 	target := storage.BarTarget{ID: 1, Symbol: "BTCUSDT", Tick: "0.01"}
-	client := binance.Client{HTTP: server.Client(), Endpoint: binance.Endpoint{Combined: "ws" + strings.TrimPrefix(server.URL, "http")}}
+	client := binance.Client{HTTP: server.Client(), Endpoint: binance.Endpoint{REST: server.URL + "/api/v3", Combined: "ws" + strings.TrimPrefix(server.URL, "http")}}
 	stop := startTradeCollector(ctx, market.Spot, client, store, slog.Default(), []storage.BarTarget{target}, map[string]*tradeCollectorState{target.Symbol: {target: target}})
 	defer func() { cancel(); stop() }()
 	await(t, ctx, func() bool {
 		rows, err := store.QuoteQualityIncidents(ctx)
 		minutes, minuteErr := store.TradeMinutes(ctx, 1, base-120000, base, time.Now().UnixMilli())
-		return err == nil && minuteErr == nil && len(rows) == 1 && rows[0].State == "gap" && rows[0].EndedAt == nil && len(minutes) == 1 && minutes[0].Status == "GAP"
+		return err == nil && minuteErr == nil && len(rows) == 0 && len(minutes) == 1 && minutes[0].Status == "OK" && minutes[0].Count == 3
 	})
 	close(allowClose)
 	await(t, ctx, func() bool {
 		rows, err := store.QuoteQualityIncidents(ctx)
 		minutes, minuteErr := store.TradeMinutes(ctx, 1, base-120000, base, time.Now().UnixMilli())
-		return err == nil && minuteErr == nil && len(rows) == 1 && rows[0].EndState == "recovered" && len(minutes) == 2 && minutes[1].Status == "OK"
+		return err == nil && minuteErr == nil && len(rows) == 0 && len(minutes) == 2 && minutes[1].Status == "OK"
 	})
 }

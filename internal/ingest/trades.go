@@ -13,8 +13,10 @@ import (
 )
 
 type tradeCollectorState struct {
-	target      storage.BarTarget
-	accumulator *market.TradeAccumulator
+	target            storage.BarTarget
+	accumulator       *market.TradeAccumulator
+	backfillFrom      int64
+	backfillAttemptAt time.Time
 }
 
 func runTrades(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, logger *slog.Logger) {
@@ -77,6 +79,22 @@ func collectTrades(ctx context.Context, kind market.Kind, client binance.Client,
 	for _, symbol := range symbols {
 		targetQuality[symbol] = &quoteQualityRecorder{}
 	}
+	persist := func(state *tradeCollectorState, minute *market.TradeMinute, received int64) error {
+		if minute == nil {
+			return nil
+		}
+		if err := store.SaveTradeProgress(ctx, state.target.ID, *minute, state.accumulator.TakeAmountHour()); err != nil {
+			state.accumulator = nil
+			return err
+		}
+		end := minute.OpenAt + 60000
+		if end%3600000 == 0 {
+			if err := store.SaveTradeHour(ctx, state.target.ID, end-3600000, end, received); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for ctx.Err() == nil {
 		confirmedConnection := false
 		err := client.TradeStream(ctx, symbols, func(trade market.Trade, received int64) error {
@@ -97,10 +115,47 @@ func collectTrades(ctx context.Context, kind market.Kind, client binance.Client,
 				if err != nil {
 					return processing(err)
 				}
+				lastTradeID, err := store.LatestTradeID(ctx, state.target.ID)
+				if err != nil {
+					return processing(err)
+				}
 				state.accumulator = market.NewTradeAccumulator(state.target.Tick)
 				state.accumulator.RestoreAmountHours(history)
+				state.accumulator.RestoreSequence(lastTradeID)
 			}
 			lastID := state.accumulator.LastTradeID()
+			if lastID > 0 && trade.ID > lastID+1 && trade.ID-lastID <= 1001 {
+				fromID := lastID + 1
+				if state.backfillFrom != fromID {
+					state.backfillFrom = fromID
+					state.backfillAttemptAt = time.Time{}
+				}
+				if time.Now().After(state.backfillAttemptAt) {
+					state.backfillAttemptAt = time.Now().Add(10 * time.Second)
+					missing, err := client.AggregateTrades(ctx, trade.Symbol, fromID)
+					if err != nil {
+						logger.Warn("补采聚合成交断档失败", "symbol", trade.Symbol, "from_id", fromID, "error", err)
+					} else {
+						for _, historical := range missing {
+							if historical.ID >= trade.ID || historical.ObservedAt > trade.ObservedAt {
+								break
+							}
+							closed, err := state.accumulator.Push(historical, received)
+							if err != nil {
+								return processing(err)
+							}
+							if err := persist(state, closed, received); err != nil {
+								return processing(err)
+							}
+						}
+						if state.accumulator.LastTradeID() >= trade.ID-1 {
+							state.backfillFrom = 0
+							state.backfillAttemptAt = time.Time{}
+						}
+					}
+				}
+			}
+			lastID = state.accumulator.LastTradeID()
 			minute, err := state.accumulator.Push(trade, received)
 			if err != nil {
 				observe("gap")
@@ -119,16 +174,9 @@ func collectTrades(ctx context.Context, kind market.Kind, client binance.Client,
 			if minute == nil {
 				return nil
 			}
-			id := state.target.ID
-			if err := store.SaveTradeProgress(ctx, id, *minute, state.accumulator.TakeAmountHour()); err != nil {
-				state.accumulator = nil
-				return processing(err)
-			}
 			end := minute.OpenAt + 60000
-			if end%3600000 == 0 {
-				if err := store.SaveTradeHour(ctx, id, end-3600000, end, received); err != nil {
-					return processing(err)
-				}
+			if err := persist(state, minute, received); err != nil {
+				return processing(err)
 			}
 			if !gap && fresh && minute.Status == "OK" && received-end <= (2*time.Minute).Milliseconds() {
 				observe("healthy")
