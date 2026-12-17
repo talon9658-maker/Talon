@@ -94,7 +94,7 @@ func TestNotificationChannelSettingsPersistWithoutResumingSuppressedDelivery(t *
 	mux = http.NewServeMux()
 	registerNotifications(mux, store, channels)
 	var listed struct {
-		Data map[string]bool `json:"data"`
+		Data   map[string]bool                             `json:"data"`
 		States map[string]storage.NotificationChannelState `json:"states"`
 	}
 	call(http.MethodGet, "/api/v1/notification-channels", "", 200, &listed)
