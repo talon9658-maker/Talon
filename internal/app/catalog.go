@@ -168,7 +168,11 @@ func pageParams(limitText, cursor string) (int, int64, error) {
 }
 
 func apiError(writer http.ResponseWriter, status int, code, message string) {
-	writeJSON(writer, status, map[string]string{"code": code, "message": message})
+	response := map[string]string{"code": code, "message": message}
+	if requestID := writer.Header().Get("X-Request-ID"); requestID != "" {
+		response["request_id"] = requestID
+	}
+	writeJSON(writer, status, response)
 }
 
 func writeJSON(writer http.ResponseWriter, status int, data any) {

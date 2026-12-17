@@ -59,6 +59,8 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 		http.ServeFileFS(writer, request, assets, "index.html")
 	})
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requestID := newRequestID()
+		writer.Header().Set("X-Request-ID", requestID)
 		writer.Header().Set("X-Content-Type-Options", "nosniff")
 		if request.Host != address {
 			http.Error(writer, "Invalid host", http.StatusForbidden)
