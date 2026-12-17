@@ -99,3 +99,52 @@ func TestContractAnalysisKeepsHistoryAlignmentAndPartialCoverage(t *testing.T) {
 	}
 	get(fmt.Sprintf("&as_of=%d", end-11*minute), 404)
 }
+
+func TestDepthEndpointReturnsCoverageAndRejectsInvalidInstrument(t *testing.T) {
+	ctx := t.Context()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "depth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	now := time.Now()
+	listing := market.Listing{AssetKey: "binance:BTC", Ticker: "BTC", Symbol: "BTCUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"}
+	if err := store.SaveCatalog(ctx, "binance", market.Spot, []market.Listing{listing}, now); err != nil {
+		t.Fatal(err)
+	}
+	depth := market.NewDepthCache()
+	depth.Set(1, market.DepthView{Status: "OK", ObservedAt: now.UnixMilli() - 100, AvailableAt: now.UnixMilli(), ContinuousSince: now.Add(-time.Minute).UnixMilli(), Bands: []market.DepthBand{{BasisPoints: 10, Covered: true, Bid: floatPointer(120), Ask: floatPointer(100), Imbalance: floatPointer(0.1)}}})
+	mux := http.NewServeMux()
+	registerMarketAnalysis(mux, store, depth)
+	call := func(query string, status int) market.DepthView {
+		t.Helper()
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/depth?"+query, nil))
+		if response.Code != status {
+			t.Fatalf("%s returned %d, want %d: %s", query, response.Code, status, response.Body)
+		}
+		var result struct {
+			Data market.DepthView `json:"data"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.Data
+	}
+	view := call("instrument_id=1", 200)
+	if view.Status != "OK" || view.ContinuousSince != now.Add(-time.Minute).UnixMilli() || len(view.Bands) != 1 || !view.Bands[0].Covered || view.Bands[0].Bid == nil || *view.Bands[0].Bid != 120 {
+		t.Fatalf("depth coverage missing from response: %+v", view)
+	}
+	historical := call(fmt.Sprintf("instrument_id=1&as_of=%d", now.Add(-time.Hour).UnixMilli()), 200)
+	if historical.Status != "HISTORICAL_UNAVAILABLE" || len(historical.Bands) != 0 {
+		t.Fatalf("historical depth must not return current book: %+v", historical)
+	}
+	if view := call("instrument_id=invalid", 400); view.Status != "" {
+		t.Fatalf("invalid instrument returned data: %+v", view)
+	}
+	call("instrument_id=1&as_of=invalid", 400)
+	call(fmt.Sprintf("instrument_id=1&as_of=%d", now.Add(time.Minute).UnixMilli()), 400)
+	call("instrument_id=999", 404)
+}
+
+func floatPointer(value float64) *float64 { return &value }

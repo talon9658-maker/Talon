@@ -255,6 +255,9 @@ func registerNews(mux *http.ServeMux, store *storage.Store) {
 			apiError(writer, 500, "news_source_read_failed", "读取新闻源失败")
 			return
 		}
+		for index := range sources {
+			sources[index].Error = ""
+		}
 		writeJSON(writer, 200, map[string]any{"data": sources})
 	})
 }

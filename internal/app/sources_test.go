@@ -45,3 +45,28 @@ func TestSourcesCombinesPublicHealthWithoutExposingRawErrors(t *testing.T) {
 		t.Fatalf("source distinctions lost: %+v", result)
 	}
 }
+
+func TestNewsSourcesDoNotExposeRawCollectionErrors(t *testing.T) {
+	ctx := t.Context()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.SaveNews(ctx, news.Source{Key: "fed", Status: "unavailable", Error: "fixture-secret", CheckedAt: time.Now().UnixMilli()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerNews(mux, store)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/news-sources", nil))
+	var result struct {
+		Data []news.Source `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != http.StatusOK || strings.Contains(response.Body.String(), "fixture-secret") {
+		t.Fatalf("news sources response %d: %s, %v", response.Code, response.Body, err)
+	}
+	if len(result.Data) != 5 || result.Data[0].Status != "unavailable" || result.Data[0].Error != "" || result.Data[0].CheckedAt == 0 {
+		t.Fatalf("news source health was lost or leaked: %+v", result.Data)
+	}
+}

@@ -88,7 +88,18 @@ func registerMarketAnalysis(mux *http.ServeMux, store *storage.Store, depth *mar
 			apiError(writer, 500, "instrument_read_failed", "读取交易对失败")
 			return
 		}
-		writeJSON(writer, 200, map[string]any{"data": depth.Get(id, time.Now().UnixMilli())})
+		now := time.Now().UnixMilli()
+		asOf := now
+		if raw := request.URL.Query().Get("as_of"); raw != "" {
+			asOf, err = strconv.ParseInt(raw, 10, 64)
+			if err != nil || asOf <= 0 || asOf > now {
+				apiError(writer, 400, "invalid_as_of", "as_of 必须是当前时刻以前的 UTC 毫秒")
+				return
+			}
+			writeJSON(writer, 200, map[string]any{"data": market.DepthView{Status: "HISTORICAL_UNAVAILABLE"}, "as_of": asOf})
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"data": depth.Get(id, asOf), "as_of": asOf})
 	})
 }
 

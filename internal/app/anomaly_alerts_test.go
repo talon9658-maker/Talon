@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -118,7 +119,16 @@ func TestAnomalyAlertsHTTPGroupsTriggersAndSeparatesRecoveryFromAck(t *testing.T
 	if detail.Data.ID != upgrade.EpisodeID || len(detail.Data.Members) != 4 || detail.Data.Members[0].ID != upgrade.TriggerEventID || detail.Data.Members[2].Phase != "recovered" || detail.Data.Members[3].Phase != "recovered" {
 		t.Fatalf("alert does not resolve to original evidence: %+v", detail)
 	}
+	var historical struct{ Data storage.Episode }
+	historicalAsOf := base.Add(2*time.Minute + 10*time.Millisecond).UnixMilli()
+	call(http.MethodGet, "/api/v1/anomaly-episodes/"+upgrade.EpisodeID+"?as_of="+strconv.FormatInt(historicalAsOf, 10), 200, &historical)
+	for _, member := range historical.Data.Members {
+		if member.Phase == "recovered" {
+			t.Fatalf("direct anomaly detail leaked a later recovery: %+v", historical)
+		}
+	}
 	call(http.MethodGet, "/api/v1/anomaly-episodes/999", 404, nil)
+	call(http.MethodGet, "/api/v1/anomaly-episodes/"+upgrade.EpisodeID+"?as_of=invalid", 400, nil)
 	call(http.MethodPut, route+"/999/ack", 404, nil)
 	call(http.MethodPut, route+"/bad/ack", 400, nil)
 }

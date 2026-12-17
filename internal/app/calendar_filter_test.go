@@ -67,6 +67,32 @@ func TestCalendarFiltersOnlyTheVisibleRevision(t *testing.T) {
 	if rows := get("asset_id=1&category=macro", 200); len(rows) != 2 {
 		t.Fatalf("default calendar should retain date-only event: %+v", rows)
 	}
+	getDetail := func(path string, status int) storage.CalendarVersion {
+		t.Helper()
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/calendar/"+path, nil))
+		if response.Code != status {
+			t.Fatalf("%s returned %d, want %d: %s", path, response.Code, status, response.Body)
+		}
+		var result struct {
+			Data storage.CalendarVersion `json:"data"`
+		}
+		if status == http.StatusOK {
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result.Data
+	}
+	if detail := getDetail(fmt.Sprintf("manual/fixture?as_of=%d", known), 200); detail.Revision != 1 || detail.ScheduledAt != due {
+		t.Fatalf("single-event lookup did not return the visible historical revision: %+v", detail)
+	}
+	if detail := getDetail(fmt.Sprintf("manual/fixture?as_of=%d", changed), 200); detail.Revision != 2 || detail.ScheduledAt != due+int64(time.Hour/time.Millisecond) {
+		t.Fatalf("single-event lookup did not return the corrected revision: %+v", detail)
+	}
+	getDetail("unknown/fixture", 400)
+	getDetail("manual/missing", 404)
+	getDetail("manual/fixture?as_of=invalid", 400)
 	get("from=100&to=100", 400)
 	get("category=invalid", 400)
 	get("asset_id=0", 400)

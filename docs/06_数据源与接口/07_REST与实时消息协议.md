@@ -18,11 +18,11 @@
 | GET `/derivatives` | `instrument_id`（USDT 永续），可选 `as_of`、`limit`（1–120） | 返回指定水位之前可见的 OI 数量与费率采样，分别标记字段新鲜度 |
 | GET `/anomalies` | 当前无参数 | 最近 100 条触发与恢复记录、阈值、基线、来源市场和规则版本 |
 | GET `/anomaly-episodes` | 当前无参数 | 最近 30 个资产级事件，包含窗口、方向和原子证据 |
-| GET `/anomaly-episodes/{id}` | 聚合 ID | 指定异动的原子触发和恢复证据。未知 ID 返回 404 |
+| GET `/anomaly-episodes/{id}` | 聚合 ID，可选 `as_of`（UTC ms） | 返回水位内可见的原子触发和恢复证据；未知或当时尚不可见的聚合返回 404 |
 | GET `/anomaly-alerts` | `cursor`、`limit`（默认 50，最大 100） | 按 ID 倒序分页，提供聚合、触发、级别、确认时间和当时的量价证据 |
 | PUT `/anomaly-alerts/{id}/ack` | 站内异动提醒 ID | 幂等确认，返回首次确认时间 |
 | GET `/news-events` | `category`、`as_of`、`asset_id`、`from`、`to` | 最近 40 个事件及可见出处版本。资产筛选匹配明确提及，时间范围按发布时间，候选或结果截断时标为 `truncated` |
-| GET `/news-sources` | 当前无参数 | 已接入来源及最后成功、下次采集时间和失败状态 |
+| GET `/news-sources` | 当前无参数 | 已接入来源及最后成功、下次采集时间和失败状态；不返回底层网络或解析错误文本 |
 | GET `/sources` | 无 | 行情目录与流、新闻与日历来源状态，省略底层错误原文，并标记采集总开关 |
 | POST `/news-events/manual` | `title`、`url`、`category`、`published_at` | 保存可追溯的手动新闻，未知发布时间为 `0` |
 | GET `/news-alerts` | 当前无参数 | 最近的去重站内情报提醒 |
@@ -30,9 +30,10 @@
 | POST `/news-events/{id}/direction-review` | `revision_id`、`review_id`（首次为空）、`direction`、`note` | 追加当前报道的人工方向核验；报道或核验已更新时返回 `409`，不覆盖旧记录 |
 | GET `/anomaly-episodes/{id}/news` | 异动聚合 ID | 触发当时三个回看窗口的新闻证据及覆盖状态 |
 | GET `/calendar`、`/calendar-reminders` | 日历可传 `as_of`、`asset_id`、`category`、`from`、`to` | 先取可见修订，再按计划时刻过滤。只公布日期的条目不参加时间范围过滤 |
+| GET `/calendar/{source}/{key}` | 来源（`manual` 或 `fomc`）、事件键，可选 `as_of`（UTC ms） | 返回该时点可见的单条日历修订；无效来源或水位为 400，未存在或当时不可见为 404 |
 | PUT `/calendar/{key}` | 来源地区日期与时间、IANA 时区、`revision`、指标值及重要度 | 以版本校验创建、修订、取消手工事件 |
 | GET `/trade-flow` | `instrument_id`、`window`（1h/4h/24h）、`as_of`、可选 `compare=previous` | 采集覆盖、净额、UTC 日 CVD、价格箱及价值区域；请求对比时额外返回 `profile_migration` |
-| GET `/depth`、`/contract-analysis` | `instrument_id`，联动可选 `as_of` | 盘口与覆盖带、交易对映射、基差、OI 与费率质量、多空比、同窗成交覆盖与背离 |
+| GET `/depth`、`/contract-analysis` | 必填 `instrument_id`，可选 `as_of`（UTC ms） | 实时盘口及覆盖带；历史盘口返回 `HISTORICAL_UNAVAILABLE`，不泄漏当前缓存。合约联动返回交易对映射、基差、OI 与费率质量、多空比、同窗成交覆盖与背离 |
 | GET `/radar` | 当前无参数 | L3+ 排序样本、分数、因子覆盖及 M02/M07 证据；`intensity` 返回 I41 窗口、分数、并列最高因子、各因子当前值/分位/有效样本，`intensity_coverage` 统计可排序条目 |
 | GET `/radars/{kind}` | `kind` 为 `flow`、`oi`、`opportunity`、`risk` 或 `intensity`。可用 `scope`、`window`、`as_of`、`limit`、`cursor` | 后端排名、目标分母、可排名数量及因子。过期快照或游标与查询不匹配时返回 409 |
 | GET `/anomalies/{id}/analysis` | 原子触发 ID | 当时冻结的成交、永续与盘口特征，有缺项时保留空字段 |
@@ -44,17 +45,22 @@
 | GET `/strategy-indicators` | 当前无参数 | 已注册指标的量纲、允许市场与周期，供策略编辑表单使用 |
 | POST `/strategies`、PUT `/strategies/{id}` | 名称、条件树、修订号及生命周期动作 | 保存不可变版本，编辑或恢复创建新草稿 |
 | GET `/strategies/{id}/versions` | 策略 ID | 历史定义、SHA-256 和创建时间 |
+| POST `/strategies/{id}/versions` | `definition`、`base_revision`、可选名称 | 以修订校验创建新草稿版本；冲突返回 409 |
+| POST `/strategies/{id}/preview` | 已保存的 `version`、可选 `instrument_ids` 与 `as_of` | 对指定不可变版本执行最多 20 个标的的只读预览，响应附版本号和 SHA-256 |
+| POST `/strategies/{id}/activate` | `version`、`revision`、`mode`（`observation` 或 `strict`）、正式启用须 `confirmed: true` | 仅允许启用当前定义版本；过期版本或修订返回 409，不补跑历史窗口 |
 | PUT `/strategies/{id}/mute/{minutes}` | `0` 解除静默，`1`–`1440` 分钟 | 只控制站内发送 |
 | GET `/strategy-signals` | 可选 `limit`（1–100，默认 100）、`cursor`；复盘筛选同时传 `rule_id`、`version`、`mode`（`observation` 或 `strict`） | 按信号 ID 倒序返回命中与评估时点、交易对和资产 ID、市场、版本、冻结证据及送达状态；`next_cursor` 为空表示已到末页 |
-| GET `/strategy-signals/{id}` | 信号 ID | 返回与列表条目同形的 `data`；ID 格式无效返回 400，未知 ID 返回 404 |
+| GET `/strategy-signals/{id}` | 信号 ID，可选 `as_of`（UTC ms） | 返回信号在水位内可见的冻结证据、恢复、站内送达状态及确认时间；未来信号为 404，ID 或水位格式错误为 400 |
 | GET `/strategy-signals/{id}/tracks` | 信号 ID | 到期任务、追踪覆盖、收益及基准 |
 | GET/POST `/strategy-signals/{id}/track-backfills` | GET `limit`、`cursor`。POST `horizon_ms`、`as_of` | 查看或创建指定信号和已有期限的研究补算。首次持久化返回 201，同一数据水位重试返回同一条结果和 200 |
 | PUT `/strategy-alerts/{id}/ack` | 站内提醒 ID | 幂等确认 |
+| GET `/alerts/{id}` | 站内策略提醒 ID | 返回提醒操作状态与关联信号的冻结触发、恢复证据；无效 ID 为 400，未知提醒为 404 |
+| GET `/alerts/{id}/actions` | 站内策略提醒 ID；可选 `limit`（1–100，默认 50）、`cursor` | 按动作 ID 倒序分页返回确认、忽略、处理完成和静默历史及修订号，不覆盖既往动作 |
 | GET `/alerts` | 可选 `limit`（1–100，默认 50）、`cursor` | 按站内策略提醒 ID 倒序分页，返回对应信号、市场、条件状态、人工动作及 `revision` |
 | POST `/alerts/{id}/actions` | `action`（`ack`、`ignore`、`resolve`、`mute`）、`revision`，仅 `mute` 要求 `until`（未来 24 小时内的 UTC ms） | 独立记录确认、忽略、处理完成和静默；修订冲突返回 409，未知提醒返回 404 |
-| GET `/notification-channels`、`/strategy-signals/{id}/deliveries` | 可查询指定信号的外部投递 | 配置状态、投递结果及尝试次数 |
+| GET `/notification-channels`、PUT `/channels/{id}`、`/strategy-signals/{id}/deliveries` | 渠道启停提交当前 `revision`；可查询指定信号的外部投递 | 配置状态、修订号、投递结果及尝试次数；未配置渠道启用返回 422，并发修订返回 409 |
 | GET `/strategy-review` | 可选 `sample_group`（`opportunity`、`risk`、`news`、`unclassified`）、`as_of`（UTC ms）及 `origin`（`live` 默认、`backfill`） | 按策略版本、模式、样本分类与期限汇总覆盖、收益及基准，响应附查询水位及来源 |
-| GET/PUT `/strategy-signals/{id}/feedback` | 信号 ID、标记、备注 | 独立保存人工评估 |
+| GET/PUT `/strategy-signals/{id}/feedback` | 信号 ID；PUT 提交标记和备注 | GET 返回最近一次人工评估，无记录时返回 `unreviewed`；PUT 追加评估记录，不修改冻结信号证据 |
 | GET `/system`、POST `/system/backups?scope=full\|core` | 本地操作；备份默认 `full` | 运行资源、空间保护状态、最近的 `archive_compaction` 审计摘要及一致性备份结果 |
 
 `GET /system` 的 `process` 是 TALON 进程计数，CPU 为两次 Windows 进程累计 CPU 时间的差值除以采样时长与逻辑处理器数，不等于整机实际利用率；首次或不支持时返回 `null`。`websocket` 统计本地工作台连接、订阅及容量拒绝。`quote_pipeline` 按市场返回流状态、更新与忽略数、断开数，以及最近约一分钟的接收至内存更新 P99 上界及批次数（无样本为 `null`）。`queues` 是未过期站内/外部待送、外部发送中及超过一分钟结算宽限的未完成追踪。`disk_growth_24h` 给出接近 24 小时、可能为负的净字节变化和实际窗口；没有合格基准时为 `null`。
@@ -109,17 +115,17 @@
 
 策略定义可选 `sample_group`，随不可变版本存储。未设置的版本归为 `unclassified`。更新定义省略该字段时继承当前版本，显式传 `unclassified` 可清除分类。`/strategy-review` 的人工标记使用查询水位前最后一次保存的版本；升级前只保留旧库中已有的那条标记。
 
+`POST /strategies/{id}/versions` 的 `base_revision` 是当前可变策略修订，不是策略定义版本。定义通过校验后总是创建下一个不可变版本和新草稿。指定版本的预览使用该版本保存的条件树，不受当前策略指针切换影响。启用操作同时比较 `version` 与 `revision`，仅切换到显式指定的当前版本；`mode=observation` 不产生正式提醒，`mode=strict` 必须附 `confirmed: true`。状态变更不追溯评估旧 K 线。
+
 追踪补算使用已有信号、原触发锚点及本地可见行情。请求数据水位须介于到期加一分钟和当前时刻之间。结算可见水位之后采到的修订会影响显式补算，原信号、实时结算、追踪队列和外部告警继续保留。每次只算一个期限，全局同时运行一项，暂停可选研究后只允许读取。补算复盘以查询时点前每个信号和期限最新保存的一次补算为分母，结果不会进入默认实时复盘。完整历史策略回放由独立研究流程跟踪。
 | GET `/monitor-pool` | 当前无参数 | 各资产申请等级、容量分配、人工锁定及两市场采样目标数 |
 | GET `/monitor-pool/{asset_id}` | 资产 ID | 资产池等级、申请来源、两市场采样选择状态及永续最新样本质量 |
 | PUT `/monitor-pool/{asset_id}/{level}` | `2`–`4` 固定等级，`1` 取消人工固定 | 返回人工等级，其他来源的采集申请继续有效 |
-| PUT `/watch/{asset_id}` | pool、pinned、monitor_status、revision | 生效池、等待原因、最新 revision |
-| GET `/episodes`（待实现） | as_of、window、scope、cursor | 事件跨类型时间线；当前资产异动请用 `/anomaly-episodes` |
-| POST `/strategies`、`/strategies/{id}/versions` | name、definition、base_revision | 草稿/不可变版本 ID、哈希、诊断 |
-| POST `/strategies/{id}/preview`、`/strategies/{id}/activate` | version、scope、mode | 各条件值及原因；预览无副作用，启用需确认 |
-| GET `/signals/{id}`、`/signals/{id}/tracks` | 信号标识 | 证据、阈值、缺失、到期与结果 |
+| PUT `/watch/{asset_id}` | `watched`、当前 `revision` | 更新跨市场共享自选状态，返回确认后的 watched 状态和修订号；修订冲突返回 409 |
+| GET `/episodes` | `as_of`、`window`、`scope`、`asset_id`、`kind`、`limit`、`cursor` | 异动、策略信号、新闻和日历统一时间线；游标绑定时点与全部筛选 |
+| GET `/strategy-signals/{id}`、`/strategy-signals/{id}/tracks` | 信号标识 | 冻结证据、恢复状态、到期任务与结果 |
 | POST `/jobs`、GET `/jobs/{id}` | allowlisted kind、范围、预算 | 202 + job_id，进度、失败、取消原因 |
-| PUT `/channels/{id}`（待实现） | 非敏感配置、secret_ref | 当前授权渠道通过启动配置维护 |
+| PUT `/channels/{id}` | `enabled`、当前 `revision`；密钥仍通过启动配置维护 | 本地启停外部渠道；未配置启用返回 422，修订冲突返回 409，已抑制投递不因重新启用补发 |
 
 默认 limit 50，最大 500；`from` 含、`to` 不含；分页使用稳定排序键与 ID，游标绑定筛选与快照。新建返回 201，异步任务 202。写操作校验同源会话、修订号及 `Idempotency-Key`，同键同体返回原结果，不同体 409。错误包含 `code/message/field?/retry_after_ms?/request_id`：400 格式、401/403 身份、404 不存在、409 冲突、422 语义、429 限流、503 未就绪。成功但数据不全使用 200 + quality，不把未知编码成 0。
 
