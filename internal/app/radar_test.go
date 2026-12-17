@@ -131,6 +131,39 @@ func TestRankedRadarUsesExactFlowAndSnapshotCursor(t *testing.T) {
 	get(query, 409)
 }
 
+func TestOpportunityAndRiskRanksKeepIndependentCoverage(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	value := func(score float64) *float64 { return &score }
+	mux := http.NewServeMux()
+	registerRadarQueries(mux, func(_ context.Context, now time.Time, _ string) (radarView, error) {
+		return radarView{AsOf: now.UnixMilli(), Rows: []radarRow{
+			{Symbol: "ALPHA", Market: market.Spot, Opportunity: market.RadarScore{Value: value(88), Coverage: .9}, Risk: market.RadarScore{Value: value(91), Coverage: 1}},
+			{Symbol: "BETA", Market: market.Spot, Opportunity: market.RadarScore{Value: nil, Coverage: .7, Missing: []string{"large_flow"}}, Risk: market.RadarScore{Value: value(96), Coverage: .8}},
+		}}, nil
+	}, func() time.Time { return now })
+	get := func(kind string) rankedRadarPage {
+		t.Helper()
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/radars/"+kind+"?scope=SPOT", nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s returned %d: %s", kind, response.Code, response.Body)
+		}
+		var result rankedRadarPage
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	opportunity := get("opportunity")
+	if opportunity.Monitored != 2 || opportunity.Ranked != 1 || len(opportunity.Rows) != 1 || opportunity.Rows[0].Symbol != "ALPHA" || opportunity.Rows[0].Opportunity.Value == nil || *opportunity.Rows[0].Opportunity.Value != 88 {
+		t.Fatalf("opportunity ranking must retain the monitored denominator and omit missing required score: %+v", opportunity)
+	}
+	risk := get("risk")
+	if risk.Monitored != 2 || risk.Ranked != 2 || len(risk.Rows) != 2 || risk.Rows[0].Symbol != "BETA" || risk.Rows[0].Risk.Value == nil || *risk.Rows[0].Risk.Value != 96 || risk.Rows[1].Risk.Value == nil || *risk.Rows[1].Risk.Value != 91 {
+		t.Fatalf("risk ranking must remain independent from opportunity evidence: %+v", risk)
+	}
+}
+
 func TestPerpetualRadarUsesPerpetualTradesForPairedAsset(t *testing.T) {
 	ctx := t.Context()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
