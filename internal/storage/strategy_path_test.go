@@ -80,6 +80,9 @@ func TestStrategyPathUpgradeKeepsLegacyEvidenceUnknown(t *testing.T) {
 	if alerts, err := upgraded.StrategyAlertPage(ctx, 0, 2); err != nil || len(alerts) != 1 || alerts[0].AcknowledgedAt == nil || *alerts[0].AcknowledgedAt != stamp+22000 || alerts[0].Revision != 0 || alerts[0].ConditionState != "recovered" || alerts[0].ResolvedAt != nil || alerts[0].MutedUntil != nil {
 		t.Fatalf("migration changed legacy alert state: %+v, %v", alerts, err)
 	}
+	if actions, err := upgraded.StrategyAlertActions(ctx, 1, 0, 10); err != nil || len(actions) != 1 || actions[0].Action != "ack" || actions[0].Revision != 0 || actions[0].OccurredAt == nil || *actions[0].OccurredAt != stamp+22000 {
+		t.Fatalf("migration did not preserve legacy acknowledgement history: %+v, %v", actions, err)
+	}
 	if databaseSHA(t, path) != before {
 		t.Fatal("migration changed the old database")
 	}

@@ -11,6 +11,52 @@ import (
 )
 
 func registerStrategyAlerts(mux *http.ServeMux, store *storage.Store) {
+	mux.HandleFunc("GET /api/v1/alerts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			apiError(w, 400, "invalid_alert_id", "提醒标识无效")
+			return
+		}
+		alert, err := store.StrategyAlert(r.Context(), id)
+		if err != nil {
+			strategyError(w, err)
+			return
+		}
+		signalID, err := strconv.ParseInt(alert.SignalID, 10, 64)
+		if err != nil {
+			apiError(w, 500, "alert_signal_invalid", "提醒关联的信号无效")
+			return
+		}
+		signal, err := store.StrategySignal(r.Context(), signalID, time.Now().UnixMilli())
+		if err != nil {
+			strategyError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"data": alert, "signal": signal})
+	})
+	mux.HandleFunc("GET /api/v1/alerts/{id}/actions", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			apiError(w, 400, "invalid_alert_id", "提醒标识无效")
+			return
+		}
+		limit, before, err := pageParams(r.URL.Query().Get("limit"), r.URL.Query().Get("cursor"))
+		if err != nil || limit > 100 {
+			apiError(w, 400, "invalid_alert_action_page", "动作历史每页最多 100 条，游标必须为正整数")
+			return
+		}
+		actions, err := store.StrategyAlertActions(r.Context(), id, before, limit+1)
+		if err != nil {
+			strategyError(w, err)
+			return
+		}
+		next := ""
+		if len(actions) > limit {
+			actions = actions[:limit]
+			next = actions[limit-1].ID
+		}
+		writeJSON(w, 200, map[string]any{"data": actions, "next_cursor": next})
+	})
 	mux.HandleFunc("GET /api/v1/alerts", func(w http.ResponseWriter, r *http.Request) {
 		params := r.URL.Query()
 		limit, before, err := pageParams(params.Get("limit"), params.Get("cursor"))

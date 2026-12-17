@@ -70,14 +70,52 @@ func TestReviewAPIHasIndependentFeedback(t *testing.T) {
 	}
 	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	base := "http://" + server.Addr() + "/api/v1"
+	response, err := client.Get(base + "/strategy-signals/1/feedback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var feedback storage.SignalFeedback
+	if err := json.NewDecoder(response.Body).Decode(&feedback); err != nil {
+		response.Body.Close()
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || feedback.Verdict != "unreviewed" || feedback.Note != "" || feedback.UpdatedAt != 0 {
+		t.Fatalf("initial feedback: status %d, %+v", response.StatusCode, feedback)
+	}
+	for _, check := range []struct {
+		path   string
+		status int
+	}{{"/strategy-signals/invalid/feedback", http.StatusBadRequest}, {"/strategy-signals/999/feedback", http.StatusNotFound}} {
+		response, err := client.Get(base + check.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != check.status {
+			t.Fatalf("GET %s returned %d, want %d", check.path, response.StatusCode, check.status)
+		}
+	}
 	request, _ := http.NewRequest(http.MethodPut, base+"/strategy-signals/1/feedback", strings.NewReader(`{"verdict":"false_positive","note":"test"}`))
-	response, err := client.Do(request)
+	response, err = client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	response.Body.Close()
 	if response.StatusCode != 200 {
 		t.Fatalf("feedback response %d", response.StatusCode)
+	}
+	response, err = client.Get(base + "/strategy-signals/1/feedback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(response.Body).Decode(&feedback); err != nil {
+		response.Body.Close()
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || feedback.Verdict != "false_positive" || feedback.Note != "test" || feedback.UpdatedAt == 0 {
+		t.Fatalf("saved feedback: status %d, %+v", response.StatusCode, feedback)
 	}
 	response, err = client.Get(base + "/strategy-review")
 	if err != nil {
@@ -144,6 +182,27 @@ func TestReviewAPIHasIndependentFeedback(t *testing.T) {
 		if check.wantPending == 1 && (len(historical.Data) != 7 || strconv.FormatInt(historical.AsOf, 10) != check.query || historical.Data[0].Pending != check.wantPending || historical.Data[0].DueUnmeasured != 0 || historical.Data[0].FalsePositive != check.wantFalse) {
 			t.Fatalf("invalid historical denominators: %+v", historical)
 		}
+	}
+	request, _ = http.NewRequest(http.MethodPut, base+"/strategy-signals/1/feedback", strings.NewReader(`{"verdict":"useful","note":"latest"}`))
+	response, err = client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("updated feedback response %d", response.StatusCode)
+	}
+	response, err = client.Get(base + "/strategy-signals/1/feedback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(response.Body).Decode(&feedback); err != nil {
+		response.Body.Close()
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || feedback.Verdict != "useful" || feedback.Note != "latest" {
+		t.Fatalf("latest feedback: status %d, %+v", response.StatusCode, feedback)
 	}
 	nextTree := tree
 	nextTree.SampleGroup = "risk"

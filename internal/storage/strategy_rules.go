@@ -97,12 +97,27 @@ func (store *Store) StrategyVersions(ctx context.Context, id int64) ([]StrategyV
 	return result, rows.Err()
 }
 
+func (store *Store) StrategyVersion(ctx context.Context, id int64, version int) (StrategyVersion, error) {
+	var result StrategyVersion
+	var raw string
+	err := store.db.QueryRowContext(ctx, `SELECT version,definition,sha256,created_at FROM strategy_version WHERE rule_id=? AND version=?`, id, version).
+		Scan(&result.Version, &raw, &result.Digest, &result.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, ErrNotFound
+	}
+	if err != nil {
+		return result, err
+	}
+	return result, json.Unmarshal([]byte(raw), &result.Tree)
+}
+
 type RuleChange struct {
-	Name     string
-	Tree     *strategy.Tree
-	State    string
-	Revision int
-	Restore  int
+	Name            string
+	Tree            *strategy.Tree
+	State           string
+	Revision        int
+	Restore         int
+	ExpectedVersion int
 }
 
 func ValidRuleName(name string) bool { return strings.TrimSpace(name) != "" && len(name) <= 180 }
@@ -129,7 +144,7 @@ func (store *Store) ChangeStrategy(ctx context.Context, id int64, change RuleCha
 	var result StrategyRule
 	err := transact(ctx, store.db, func(tx *sql.Tx) error {
 		if id == 0 {
-			if change.Tree == nil || change.State != "" || change.Revision != 0 || change.Restore != 0 || !ValidRuleName(change.Name) {
+			if change.Tree == nil || change.State != "" || change.Revision != 0 || change.Restore != 0 || change.ExpectedVersion != 0 || !ValidRuleName(change.Name) {
 				return errors.New("invalid strategy creation")
 			}
 			if err := strategy.Validate(*change.Tree); err != nil {
@@ -145,7 +160,7 @@ func (store *Store) ChangeStrategy(ctx context.Context, id int64, change RuleCha
 			if err != nil {
 				return err
 			}
-			if current.Revision != change.Revision {
+			if current.Revision != change.Revision || change.ExpectedVersion != 0 && current.Version != change.ExpectedVersion {
 				return ErrConflict
 			}
 			name, state, version := current.Name, current.State, current.Version

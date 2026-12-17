@@ -25,6 +25,7 @@ func registerStrategy(mux *http.ServeMux, store *storage.Store) {
 		writeJSON(w, 200, map[string]any{"data": strategy.IndicatorSignatures()})
 	})
 	registerStrategyReview(mux, store)
+	registerStrategyVersionActions(mux, store)
 	mux.HandleFunc("PUT /api/v1/strategies/{id}/mute/{minutes}", func(w http.ResponseWriter, r *http.Request) {
 		id, idErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		minutes, minutesErr := strconv.ParseInt(r.PathValue("minutes"), 10, 64)
@@ -184,30 +185,47 @@ func registerStrategy(mux *http.ServeMux, store *storage.Store) {
 			apiError(writer, 422, "invalid_strategy", err.Error())
 			return
 		}
-		now := time.Now().UnixMilli()
-		if payload.AsOf == 0 {
-			payload.AsOf = now
-		}
-		if payload.AsOf < 0 || payload.AsOf > now {
-			apiError(writer, 400, "invalid_as_of", "as_of 必须是当前时刻以前的 UTC 毫秒")
-			return
-		}
-		if len(payload.IDs) == 0 && payload.Tree.Scope == "static" {
-			payload.IDs = payload.Tree.InstrumentIDs
-		}
-		if len(payload.IDs) > 20 {
-			apiError(writer, 400, "invalid_strategy_payload", "单个预览批次最多使用 20 个交易对")
-			return
-		}
-		ctx, cancel := context.WithTimeout(request.Context(), 10*time.Second)
-		defer cancel()
-		rows, err := previewStrategy(ctx, store, payload.Tree, payload.IDs, payload.AsOf)
-		if err != nil {
-			apiError(writer, 500, "strategy_preview_failed", "读取预览证据失败")
-			return
-		}
-		writeJSON(writer, 200, map[string]any{"data": rows, "as_of": payload.AsOf, "preview_limit": 20})
+		writeStrategyPreview(writer, request, store, payload.Tree, payload.IDs, payload.AsOf, nil)
 	})
+}
+
+func writeStrategyPreview(w http.ResponseWriter, r *http.Request, store *storage.Store, tree strategy.Tree, ids []string, asOf int64, version *storage.StrategyVersion) {
+	now := time.Now().UnixMilli()
+	if asOf == 0 {
+		asOf = now
+	}
+	if asOf < 0 || asOf > now {
+		apiError(w, 400, "invalid_as_of", "as_of 必须是当前时刻以前的 UTC 毫秒")
+		return
+	}
+	if len(ids) == 0 && tree.Scope == "static" {
+		ids = tree.InstrumentIDs
+	}
+	if len(ids) > 20 {
+		apiError(w, 400, "invalid_strategy_payload", "单个预览批次最多使用 20 个交易对")
+		return
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		value, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || value <= 0 || strconv.FormatInt(value, 10) != id || seen[id] {
+			apiError(w, 400, "invalid_preview_instrument", "预览交易对 ID 须为不重复的正整数文本")
+			return
+		}
+		seen[id] = true
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	rows, err := previewStrategy(ctx, store, tree, ids, asOf)
+	if err != nil {
+		apiError(w, 500, "strategy_preview_failed", "读取预览证据失败")
+		return
+	}
+	response := map[string]any{"data": rows, "as_of": asOf, "preview_limit": 20}
+	if version != nil {
+		response["version"], response["sha256"] = version.Version, version.Digest
+	}
+	writeJSON(w, 200, response)
 }
 
 func strategyError(w http.ResponseWriter, err error) {

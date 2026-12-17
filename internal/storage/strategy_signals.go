@@ -256,11 +256,21 @@ func (store *Store) queryStrategySignals(ctx context.Context, now int64, filter 
 }
 
 func (store *Store) AcknowledgeStrategyAlert(ctx context.Context, id, at int64) error {
-	var returned int64
-	err := store.db.QueryRowContext(ctx, `UPDATE strategy_alert SET acknowledged_at=COALESCE(acknowledged_at,?),
-		revision=revision+(acknowledged_at IS NULL) WHERE id=? RETURNING id`, at, id).Scan(&returned)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	return err
+	return transact(ctx, store.db, func(tx *sql.Tx) error {
+		var acknowledged sql.NullInt64
+		var revision int
+		if err := tx.QueryRowContext(ctx, `SELECT acknowledged_at,revision FROM strategy_alert WHERE id=?`, id).Scan(&acknowledged, &revision); errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if acknowledged.Valid {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE strategy_alert SET acknowledged_at=?,revision=revision+1 WHERE id=?`, at, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO strategy_alert_action_history(alert_id,action,revision,occurred_at) VALUES(?,'ack',?,?)`, id, revision+1, at)
+		return err
+	})
 }

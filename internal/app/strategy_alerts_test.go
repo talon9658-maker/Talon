@@ -86,6 +86,19 @@ func TestStrategyAlertActionsKeepConditionAndDeliveryIndependent(t *testing.T) {
 	if len(page.Data) != 1 || page.Data[0].SignalID != "1" || page.Data[0].Revision != 0 || page.Data[0].ConditionState != "active" || page.Next != "" {
 		t.Fatalf("second alert page: %+v", page)
 	}
+	var detail struct {
+		Data   alert `json:"data"`
+		Signal struct {
+			ID       string            `json:"id"`
+			Evidence strategy.Evidence `json:"evidence"`
+		} `json:"signal"`
+	}
+	request(http.MethodGet, "alerts/1", "", 200, &detail)
+	if detail.Data.ID != "1" || detail.Data.SignalID != "1" || detail.Signal.ID != "1" || detail.Signal.Evidence.Node != "冻结证据" {
+		t.Fatalf("alert detail must include its frozen signal evidence: %+v", detail)
+	}
+	request(http.MethodGet, "alerts/bad", "", 400, nil)
+	request(http.MethodGet, "alerts/999", "", 404, nil)
 	const endpoint = "alerts/1/actions"
 	request(http.MethodPost, endpoint, `{"action":"mute","revision":0,"until":1}`, 422, nil)
 	request(http.MethodPost, endpoint, `{"action":"resolve"}`, 422, nil)
@@ -109,6 +122,26 @@ func TestStrategyAlertActionsKeepConditionAndDeliveryIndependent(t *testing.T) {
 	if change.Data.Revision != 4 || change.Data.MutedUntil == nil || *change.Data.MutedUntil != until {
 		t.Fatalf("mute result: %+v", change)
 	}
+	var history struct {
+		Data []struct {
+			ID       string `json:"id"`
+			Action   string `json:"action"`
+			Revision int    `json:"revision"`
+			Until    *int64 `json:"until"`
+		} `json:"data"`
+		Next string `json:"next_cursor"`
+	}
+	request(http.MethodGet, endpoint+"?limit=2", "", 200, &history)
+	if len(history.Data) != 2 || history.Data[0].Action != "mute" || history.Data[0].Until == nil || *history.Data[0].Until != until || history.Data[1].Action != "resolve" || history.Next == "" {
+		t.Fatalf("alert action page was not ordered or paged correctly: %+v", history)
+	}
+	request(http.MethodGet, endpoint+"?limit=2&cursor="+history.Next, "", 200, &history)
+	if len(history.Data) != 2 || history.Data[0].Action != "ignore" || history.Data[1].Action != "ack" || history.Next != "" {
+		t.Fatalf("second action page is incorrect: %+v", history)
+	}
+	request(http.MethodGet, endpoint+"?limit=101", "", 400, nil)
+	request(http.MethodGet, endpoint+"?cursor=bad", "", 400, nil)
+	request(http.MethodGet, "alerts/999/actions", "", 404, nil)
 	status, err := store.ExternalStatuses(ctx, 1)
 	if err != nil || len(status) != 1 || status[0].Status != "muted" || status[0].Attempts != 0 {
 		t.Fatalf("queued delivery was not muted: %+v %v", status, err)
@@ -146,5 +179,9 @@ func TestStrategyAlertActionsKeepConditionAndDeliveryIndependent(t *testing.T) {
 	request(http.MethodGet, "alerts?cursor=2", "", 200, &page)
 	if len(page.Data) != 1 || page.Data[0].Revision != 4 || page.Data[0].ResolvedAt == nil || page.Data[0].IgnoredAt == nil {
 		t.Fatalf("restart lost alert actions: %+v", page)
+	}
+	request(http.MethodGet, "alerts/1/actions?limit=10", "", 200, &history)
+	if len(history.Data) != 4 || history.Data[0].Action != "mute" || history.Data[3].Action != "ack" {
+		t.Fatalf("restart lost immutable action history: %+v", history)
 	}
 }

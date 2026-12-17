@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 
 	"talon/internal/market"
 )
@@ -32,6 +33,14 @@ type StrategyAlertAction struct {
 	Action   string
 	Until    int64
 	Revision int
+}
+
+type StrategyAlertActionRecord struct {
+	ID         string `json:"id"`
+	Action     string `json:"action"`
+	Revision   int    `json:"revision"`
+	OccurredAt *int64 `json:"occurred_at"`
+	Until      *int64 `json:"until"`
 }
 
 const strategyAlertSelect = `SELECT a.id,s.id,r.id,r.name,s.version,i.id,i.symbol,i.kind,s.cutoff_at,a.created_at,
@@ -63,6 +72,32 @@ func (store *Store) StrategyAlertPage(ctx context.Context, before int64, limit i
 			return nil, err
 		}
 		result = append(result, alert)
+	}
+	return result, rows.Err()
+}
+
+func (store *Store) StrategyAlert(ctx context.Context, id int64) (StrategyAlert, error) {
+	return scanStrategyAlert(store.db.QueryRowContext(ctx, strategyAlertSelect+` WHERE a.id=?`, id))
+}
+
+func (store *Store) StrategyAlertActions(ctx context.Context, id, before int64, limit int) ([]StrategyAlertActionRecord, error) {
+	if _, err := store.StrategyAlert(ctx, id); err != nil {
+		return nil, err
+	}
+	rows, err := store.db.QueryContext(ctx, `SELECT id,action,revision,occurred_at,until FROM strategy_alert_action_history WHERE alert_id=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?`, id, before, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]StrategyAlertActionRecord, 0)
+	for rows.Next() {
+		var record StrategyAlertActionRecord
+		var recordID int64
+		if err := rows.Scan(&recordID, &record.Action, &record.Revision, &record.OccurredAt, &record.Until); err != nil {
+			return nil, err
+		}
+		record.ID = strconv.FormatInt(recordID, 10)
+		result = append(result, record)
 	}
 	return result, rows.Err()
 }
@@ -109,6 +144,13 @@ func (store *Store) ApplyStrategyAlertAction(ctx context.Context, id int64, chan
 		_, err = tx.ExecContext(ctx, `UPDATE strategy_alert SET acknowledged_at=?,ignored_at=?,resolved_at=?,muted_until=?,revision=revision+1 WHERE id=?`,
 			alert.AcknowledgedAt, alert.IgnoredAt, alert.ResolvedAt, alert.MutedUntil, id)
 		alert.Revision++
+		if err == nil {
+			var until any
+			if change.Action == "mute" {
+				until = change.Until
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO strategy_alert_action_history(alert_id,action,revision,occurred_at,until) VALUES(?,?,?,?,?)`, id, change.Action, alert.Revision, now, until)
+		}
 		return err
 	})
 	return alert, err
