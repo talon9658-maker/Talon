@@ -1,6 +1,7 @@
 "use client"
 
 import { Download } from "lucide-react"
+import { useEffect } from "react"
 import { useApi, useAction } from "@/hooks/use-api"
 import { stamp, write } from "@/lib/talon"
 import { Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts"
@@ -21,18 +22,25 @@ interface CandlesticksProps extends QuoteProps {
 function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
   const { volume } = useWorkspace()
   const action = useAction()
-  const history = useApi(asset.id + ":" + period, 60000, loadBars)
+  const key = asset.id + ":" + period
+  const history = useApi(key, 60000, loadBars)
+  const { refresh } = history
+  useEffect(() => {
+    const event = "talon:bars:" + key
+    window.addEventListener(event, refresh)
+    return () => window.removeEventListener(event, refresh)
+  }, [key, refresh])
   const result = history.data
   if (!result) return <p className="text-xs text-muted-foreground">{history.error ?? "正在读取 K 线…"}</p>
   const data = compact ? result.rows.slice(-18) : result.rows
   const price = new Intl.NumberFormat("en-US", { maximumFractionDigits: 12 })
-  const tick = (label: string) => period === "1H" ? label.slice(11) : label.slice(5, 10)
+  const tick = (label: string) => period.endsWith("H") ? label.slice(5, 16) : label.slice(5, 10)
   return (
     <>
     {data.some((row) => row.openClose) ? <><ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " " + period + " K 线"}
       className={compact ? "h-12 w-full aspect-auto" : "h-60 w-full aspect-auto sm:h-72"}>
       <ComposedChart data={data} accessibilityLayer={!compact} barCategoryGap="15%" barGap="-100%"
-        margin={{ top: 5, right: 1, bottom: 3, left: 1 }}>
+        margin={{ top: 5, right: 1, bottom: 3, left: compact ? 1 : 9 }}>
         {!compact && <CartesianGrid vertical={false} strokeDasharray="4 4" />}
         <XAxis hide={compact} dataKey="label" axisLine={false} tickLine={false} tickFormatter={tick}
           interval="preserveStartEnd" minTickGap={28} fontSize={11} />
@@ -65,7 +73,7 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
       </ComposedChart>
     </ChartContainer>
     {!compact && volume && <ChartContainer config={{}} aria-label={asset.ticker + " 成交量"} className="h-20 w-full aspect-auto border-t">
-      <ComposedChart data={data} barCategoryGap="15%" margin={{ top: 4, right: 1, bottom: 3, left: 1 }}>
+      <ComposedChart data={data} barCategoryGap="15%" margin={{ top: 4, right: 1, bottom: 3, left: 9 }}>
         <XAxis hide dataKey="label" />
         <YAxis orientation="right" width={72} tickCount={3} tickLine={false} axisLine={false}
           tickFormatter={new Intl.NumberFormat("en", { notation: "compact" }).format} />
@@ -79,7 +87,7 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
       {result.gaps > 0 && <Button variant="outline" size="xs" disabled={action.busy}
         title={stamp(result.from) + " 至 " + stamp(result.to)} onClick={() => action.run(async () => {
           await write("bars/backfill?" + result.query, undefined)
-          history.refresh()
+          window.dispatchEvent(new Event("talon:bars:" + key))
         }, "已重新读取历史行情")}><Download />补采 {result.gaps} 段缺口</Button>}
       <span role="status">{action.notice}</span>
     </div>}
