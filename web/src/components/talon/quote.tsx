@@ -1,3 +1,6 @@
+"use client"
+
+import { useState } from "react"
 import Image from "next/image"
 import type { Instrument, Quote } from "@/hooks/use-market"
 import { Status } from "./desk"
@@ -6,9 +9,13 @@ const logos: Record<string, string> = { BTC: "bitcoin-com", ETH: "ethereum-org",
 export interface QuoteProps { readonly asset: Instrument }
 
 export function Coin({ asset }: QuoteProps) {
-  const logo = logos[asset.ticker]
-  if (!logo) return <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-xs">{asset.ticker.slice(0, 2)}</span>
-  return <Image src={"/logos/" + logo + ".png"} width={28} height={28} alt="" className="size-7 shrink-0 rounded-full" />
+  const [failed, setFailed] = useState("")
+  const local = logos[asset.ticker]
+  const cached = asset.logo_sha256 ? "/api/v1/assets/" + asset.asset_id + "/logo?v=" + asset.logo_sha256 : ""
+  const src = cached && failed !== cached ? cached : local && "/logos/" + local + ".png"
+  if (!src) return <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-xs">{asset.ticker.slice(0, 2)}</span>
+  return <Image src={src} width={28} height={28} alt="" unoptimized onError={() => setFailed(src)}
+    className="size-7 shrink-0 rounded-full object-contain" />
 }
 
 export function Change({ quote }: Readonly<{ quote?: Quote }>) {

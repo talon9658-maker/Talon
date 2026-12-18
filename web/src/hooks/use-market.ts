@@ -8,6 +8,7 @@ export type Kind = "SPOT" | "USDT_PERP"
 export interface Instrument {
   id: string
   asset_id: string
+  logo_sha256?: string
   ticker: string
   symbol: string
   kind: Kind

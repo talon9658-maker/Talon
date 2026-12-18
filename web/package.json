@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build && pnpm licenses list --prod --json | node licenses.mjs",
+    "build": "next build && node asset-logos.mjs && pnpm licenses list --prod --json | node licenses.mjs",
     "start": "cd .. && go run ./cmd/talon",
     "lint": "eslint"
   },
@@ -14,9 +14,11 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.5.0",
+    "@web3icons/core": "4.0.62",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
+    "cryptocurrency-icons": "0.18.1",
     "date-fns": "^4.1.0",
     "lucide-react": "^1.8.0",
     "motion": "^12.38.0",
@@ -40,6 +42,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.3",
     "shadcn": "^4.2.0",
+    "sharp": "0.34.5",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

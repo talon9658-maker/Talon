@@ -23,6 +23,9 @@ importers:
       '@react-three/fiber':
         specifier: ^9.5.0
         version: 9.8.2(@types/react@19.3.4)(immer@11.2.15)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(three@0.183.2)
+      '@web3icons/core':
+        specifier: 4.0.62
+        version: 4.0.62
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -32,6 +35,9 @@ importers:
       cmdk:
         specifier: ^1.1.1
         version: 1.1.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      cryptocurrency-icons:
+        specifier: 0.18.1
+        version: 0.18.1
       date-fns:
         specifier: ^4.1.0
         version: 4.4.0
@@ -96,6 +102,9 @@ importers:
       shadcn:
         specifier: ^4.2.0
         version: 4.24.1(supports-color@7.2.0)
+      sharp:
+        specifier: 0.34.5
+        version: 0.34.5
       tailwindcss:
         specifier: ^4
         version: 4.3.5
@@ -1276,6 +1285,12 @@ packages:
     peerDependencies:
       react: '>= 16.8.0'
 
+  '@web3icons/common@0.11.57':
+    resolution: {integrity: sha512-NfMBtchsM+W2ER/tvPl4oI5/ONB/zFgogIhPjr4d/ynkCDzGUnaDaLlrn3bqCASYBwghIFlijM49BoQnS3fF0A==}
+
+  '@web3icons/core@4.0.62':
+    resolution: {integrity: sha512-GjIFXVr941dd6LquI5BK3Sdof3rD1jtdsfCq5e6f4fE54/Qq4wyU2ZieT8VTkpSPGqInoOG6vkqCxUo5KNhFow==}
+
   '@webgpu/types@0.1.74':
     resolution: {integrity: sha512-lgiI4hbuLcI9unnm2cL/tvCaQU45dp0xcLWJh5uB/9MBGvIA4F8XIk7nSiBeg+K4xWGYwgZKn80LmERI5CxoTA==}
 
@@ -1528,6 +1543,9 @@ packages:
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
+
+  cryptocurrency-icons@0.18.1:
+    resolution: {integrity: sha512-dvR5O8JOmav3559Yb0Igpkia+3vpt/aeNvMu5ZIVUG2Bzpq9wNcOJRIQas49XJrPjtZ98GAEn3aDQO+w7uhS2w==}
 
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
@@ -3888,8 +3906,7 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@img/colour@1.1.0':
-    optional: true
+  '@img/colour@1.1.0': {}
 
   '@img/sharp-darwin-arm64@0.34.5':
     optionalDependencies:
@@ -4665,6 +4682,12 @@ snapshots:
       '@use-gesture/core': 10.3.1
       react: 19.2.4
 
+  '@web3icons/common@0.11.57': {}
+
+  '@web3icons/core@4.0.62':
+    dependencies:
+      '@web3icons/common': 0.11.57
+
   '@webgpu/types@0.1.74': {}
 
   accessor-fn@1.5.3: {}
@@ -4932,6 +4955,8 @@ snapshots:
       path-key: 3.1.1
       shebang-command: 2.0.0
       which: 2.0.2
+
+  cryptocurrency-icons@0.18.1: {}
 
   csstype@3.2.4: {}
 
@@ -6616,7 +6641,6 @@ snapshots:
       '@img/sharp-win32-arm64': 0.34.5
       '@img/sharp-win32-ia32': 0.34.5
       '@img/sharp-win32-x64': 0.34.5
-    optional: true
 
   shebang-command@2.0.0:
     dependencies:
