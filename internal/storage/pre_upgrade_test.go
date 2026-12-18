@@ -15,6 +15,28 @@ import (
 	"talon/internal/market"
 )
 
+func TestUpgradeStatus(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "workspace")
+	if state, err := UpgradeStatus(ctx, dir); err != nil || state != "new" {
+		t.Fatalf("fresh directory: %q %v", state, err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpgradeStatus(ctx, dir); err == nil {
+		t.Fatal("expected an error for an existing directory missing its database")
+	}
+	store, err := OpenCurrent(ctx, filepath.Join(dir, "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if state, err := UpgradeStatus(ctx, dir); err != nil || state != "current" {
+		t.Fatalf("live directory: %q %v", state, err)
+	}
+}
+
 func TestPreUpgradeSnapshotKeepsOldSchemaAndArchive(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -49,6 +71,9 @@ func TestPreUpgradeSnapshotKeepsOldSchemaAndArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := databaseSHA(t, path)
+	if state, err := UpgradeStatus(ctx, dir); err != nil || state != "upgrade" {
+		t.Fatalf("legacy directory: %q %v", state, err)
+	}
 	if opened, err := OpenCurrent(ctx, path); !errors.Is(err, ErrUpgradeRequired) {
 		if opened != nil {
 			opened.Close()

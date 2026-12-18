@@ -33,6 +33,14 @@ func run() error {
 	if config.HealthProbe {
 		return app.ProbeHealth(ctx, config)
 	}
+	if config.CheckUpgrade {
+		status, err := storage.UpgradeStatus(ctx, config.DataDir)
+		if err != nil {
+			return err
+		}
+		fmt.Println(status)
+		return nil
+	}
 	if config.UpgradeFrom != "" {
 		backup, err := app.UpgradeData(ctx, config.UpgradeFrom, config.DataDir)
 		if err != nil {

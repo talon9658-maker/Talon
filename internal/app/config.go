@@ -14,6 +14,7 @@ type Config struct {
 	MarketEnabled bool
 	RestoreFrom   string
 	UpgradeFrom   string
+	CheckUpgrade  bool
 	HealthProbe   bool
 	DevWeb        bool
 }
@@ -27,6 +28,7 @@ func ParseConfig(args []string) (Config, error) {
 	flags.StringVar(&config.DataDir, "data-dir", "./data", "应用数据目录")
 	flags.StringVar(&config.RestoreFrom, "restore-from", "", "从备份恢复至新数据目录并退出")
 	flags.StringVar(&config.UpgradeFrom, "upgrade-from", "", "创建旧版恢复点并升级到全新数据目录，完成后退出")
+	flags.BoolVar(&config.CheckUpgrade, "check-upgrade", false, "只读检查数据目录的迁移状态，完成后退出")
 	flags.BoolVar(&config.HealthProbe, "health-probe", false, "检查本地 TALON 就绪状态并退出")
 	var offline bool
 	flags.BoolVar(&offline, "offline", false, "使用本地目录，暂停外部采集")
@@ -57,6 +59,9 @@ func (config Config) validate() error {
 	}
 	if strings.TrimSpace(config.DataDir) == "" {
 		return fmt.Errorf("数据目录不能为空，请用 -data-dir 指定可写目录")
+	}
+	if config.CheckUpgrade && (config.RestoreFrom != "" || config.UpgradeFrom != "" || config.HealthProbe) {
+		return fmt.Errorf("迁移检查不能与恢复、升级或健康探针同时使用")
 	}
 	if config.RestoreFrom != "" && config.UpgradeFrom != "" {
 		return fmt.Errorf("-restore-from 与 -upgrade-from 不能同时使用")
