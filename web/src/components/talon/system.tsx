@@ -1,38 +1,56 @@
-import Link from "next/link"
-import { ArrowRight, CircleAlert, CircleCheck } from "lucide-react"
-import { gain, Heading, Metrics, Panel, split } from "./desk"
+"use client"
 
-const services = [
-  { name: "本地 API", state: "正常 · 42 ms" },
-  { name: "行情连接", state: "正常 · 现货" },
-  { name: "新闻采集", state: "部分覆盖 · 2 个来源待更新", warning: true },
-  { name: "历史缓存", state: "可用 · 最近 120 根 K 线" },
-]
+import Link from "next/link"
+import { Archive, Pause, Play } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { useApi, useAction } from "@/hooks/use-api"
+import { write } from "@/lib/talon"
+import { Evidence, Heading, LoadState, Metrics, Panel, split } from "./desk"
+
+interface SystemStatus {
+  heap_bytes: number
+  goroutines: number
+  disk: { total_bytes: number, budget_bytes: number, available_bytes: number, protected: boolean, history_paused: boolean }
+  research: { paused: boolean, revision: number }
+  backup: { state: string, name: string }
+  websocket: { subscribed: number, limit: number }
+  quote_pipeline: Record<string, { state: string, p99_ms: number | null }>
+  queues: { station_pending: number, external_pending: number, tracking_due: number }
+}
+
+function storage(bytes: number) {
+  return (bytes / 1048576).toFixed(1) + " MiB"
+}
 
 export function System() {
-  return (
-    <>
-      <Heading title="系统状态" note="本地服务与数据质量摘要" tag="演示快照 · 12:40" />
-      <Metrics items={[["报价新鲜度", "98.2%"], ["新闻来源", 2, "待更新"], ["历史缺口", 4, "个桶"], ["本地缓存", 120, "根 K 线"]]} />
-      <div className={split}>
-        <Panel title="服务概览" note="静态示例">
-          <dl className="divide-y">
-            {services.map((service) => (
-              <div key={service.name} className="flex items-center justify-between gap-3 py-4">
-                <dt className="flex shrink-0 items-center gap-2">
-                  {service.warning ? <CircleAlert className="size-4 text-amber-500" /> : <CircleCheck size={16} className={gain} />}
-                  {service.name}
-                </dt>
-                <dd className="text-right text-xs text-muted-foreground">{service.state}</dd>
-              </div>
-            ))}
-          </dl>
-        </Panel>
-        <Panel title="数据说明">
-          <p className="leading-6 text-muted-foreground">服务状态和报价新鲜度来自演示快照。当前设备的实时检测结果暂未接入。</p>
-          <Link href="/data" className="flex items-center gap-2 text-sm hover:underline">查看数据来源与缺口<ArrowRight className="size-4" /></Link>
-        </Panel>
-      </div>
-    </>
-  )
+  const status = useApi<SystemStatus>("system", 10000)
+  const action = useAction()
+  const data = status.data
+  if (!data) return <LoadState source={status} />
+  const { disk, research, queues, backup, websocket } = data
+  return <>
+    <Heading title="系统状态" note="本地服务与数据质量" tag={disk.protected ? "磁盘保护中" : "本机工作区"} />
+    <Metrics items={[["堆内存", storage(data.heap_bytes)], ["协程", data.goroutines], ["磁盘占用", storage(disk.total_bytes)],
+      ["实时订阅", websocket.subscribed, "/ " + websocket.limit]]} />
+    <div className={split}>
+      <Panel title="服务概览">
+        <Evidence items={[
+          ...Object.entries(data.quote_pipeline).map(([key, value]) => [key, value.state + (value.p99_ms == null ? "" : " · P99 " + value.p99_ms + " ms")] as const),
+          ["站内待处理", queues.station_pending], ["外部待发送", queues.external_pending], ["到期追踪", queues.tracking_due],
+          ["历史补采", disk.history_paused ? "暂停" : "已开放"], ["可用空间", storage(disk.available_bytes)], ["存储预算", storage(disk.budget_bytes)],
+        ]} />
+        <Link href="/data" className="text-sm hover:underline">查看数据来源与缺口</Link>
+      </Panel>
+      <Panel title="研究与备份">
+        <Evidence items={[["研究任务", research.paused ? "已暂停" : "运行中"], ["备份", backup.name || backup.state]]} />
+        <Button variant="outline" disabled={action.busy} onClick={() => action.run(async () => {
+          await write("system/research", { paused: !research.paused, revision: research.revision }, "PUT").finally(status.refresh)
+        })}>{research.paused ? <Play /> : <Pause />}{research.paused ? "恢复" : "暂停"}研究任务</Button>
+        <Button variant="outline" disabled={action.busy || disk.protected || backup.state === "running"} onClick={() => action.run(async () => {
+          await write("system/backups?scope=core", undefined).finally(status.refresh)
+        }, "核心备份已创建")}><Archive />创建核心备份</Button>
+        <p role="status">{action.notice}</p>
+      </Panel>
+    </div>
+  </>
 }
