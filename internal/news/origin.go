@@ -28,6 +28,10 @@ func PrimaryPublisher(source, address string) string {
 		if host == "cisa.gov" || host == "www.cisa.gov" {
 			return "cisa"
 		}
+	case "binance":
+		if host == "www.binance.com" || host == "binance.com" {
+			return "binance"
+		}
 	}
 	return ""
 }

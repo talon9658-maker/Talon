@@ -71,7 +71,7 @@ func Assess(source, category, title string, published, asOf int64) Assessment {
 
 func AssessWithAssetMatch(source, category, title string, published, asOf int64, explicitMarketMatch bool) Assessment {
 	result := Assessment{Credibility: 20, Scope: "unknown", Direction: "unknown", Version: 1, Reason: "未建立市场相关性"}
-	if slices.Contains([]string{"fed", "sec", "un", "cisa"}, source) {
+	if slices.Contains([]string{"fed", "sec", "un", "cisa", "binance"}, source) {
 		result.Credibility = 90
 	}
 	scope := 0

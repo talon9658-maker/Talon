@@ -32,6 +32,7 @@ func Sources() []Source {
 		{Key: "sec", Name: "美国证券交易委员会", Category: "regulation", URL: "https://www.sec.gov/news/pressreleases.rss"},
 		{Key: "un", Name: "联合国新闻", Category: "world", URL: "https://news.un.org/feed/subscribe/en/news/all/rss.xml"},
 		{Key: "cisa", Name: "美国网络安全和基础设施安全局", Category: "security", URL: "https://www.cisa.gov/cybersecurity-advisories/all.xml"},
+		{Key: "binance", Name: "Binance 官方公告", Category: "exchange", URL: binanceAnnouncementURL},
 	}
 }
 
@@ -65,6 +66,9 @@ func Fetch(ctx context.Context, transport http.RoundTripper, source Source) (Res
 	}
 	request.Header.Set("User-Agent", "TALON/0.3 local news reader")
 	request.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
+	if source.Key == "binance" {
+		request.Header.Set("Accept", "application/json")
+	}
 	if source.ETag != "" {
 		request.Header.Set("If-None-Match", source.ETag)
 	}
@@ -97,7 +101,11 @@ func Fetch(ctx context.Context, transport http.RoundTripper, source Source) (Res
 	if len(body) > maxFeed {
 		return Result{}, errors.New("feed response exceeds 2 MiB")
 	}
-	result.Articles, err = Parse(body, base, time.Now())
+	if source.Key == "binance" {
+		result.Articles, err = parseBinanceAnnouncements(body, time.Now())
+	} else {
+		result.Articles, err = Parse(body, base, time.Now())
+	}
 	return result, err
 }
 

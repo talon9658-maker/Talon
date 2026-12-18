@@ -41,7 +41,7 @@ func TestSourcesCombinesPublicHealthWithoutExposingRawErrors(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != 200 || strings.Contains(response.Body.String(), "fixture-") {
 		t.Fatalf("invalid source response %d: %s, %v", response.Code, response.Body, err)
 	}
-	if result.AsOf < now.UnixMilli() || result.IngestionEnabled || result.Markets[market.Spot].Catalog != "restricted" || result.Markets[market.Perpetual].Stream != "paused" || len(result.Feeds) != 5 || result.Feeds[0].Status != "offline" || result.Feeds[4].Key != "fomc_calendar" {
+	if result.AsOf < now.UnixMilli() || result.IngestionEnabled || result.Markets[market.Spot].Catalog != "restricted" || result.Markets[market.Perpetual].Stream != "paused" || len(result.Feeds) != 6 || result.Feeds[0].Status != "offline" || result.Feeds[4].Key != "binance" || result.Feeds[5].Key != "fomc_calendar" {
 		t.Fatalf("source distinctions lost: %+v", result)
 	}
 }
@@ -66,7 +66,7 @@ func TestNewsSourcesDoNotExposeRawCollectionErrors(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != http.StatusOK || strings.Contains(response.Body.String(), "fixture-secret") {
 		t.Fatalf("news sources response %d: %s, %v", response.Code, response.Body, err)
 	}
-	if len(result.Data) != 5 || result.Data[0].Status != "unavailable" || result.Data[0].Error != "" || result.Data[0].CheckedAt == 0 {
+	if len(result.Data) != 6 || result.Data[0].Status != "unavailable" || result.Data[0].Error != "" || result.Data[0].CheckedAt == 0 || result.Data[4].Key != "binance" {
 		t.Fatalf("news source health was lost or leaked: %+v", result.Data)
 	}
 }
