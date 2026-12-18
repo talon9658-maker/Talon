@@ -10,6 +10,7 @@ export const watchLimit = 4
 
 function useWorkspaceState() {
   const [selected, select] = useState("")
+  const [radarOrder, setRadarOrder] = useState("默认排序")
   const [query, setQuery] = useState("")
   const [period, setPeriod] = useState<Period>("4H")
   const [showAverage, setShowAverage] = useState(true)
@@ -22,7 +23,7 @@ function useWorkspaceState() {
   function addRule() {
     setRules((items) => [...items, { title: "新规则", condition: "", note: "", enabled: false }])
   }
-  return { selected, select, query, setQuery, period, setPeriod, showAverage, setShowAverage,
+  return { radarOrder, setRadarOrder, selected, select, query, setQuery, period, setPeriod, showAverage, setShowAverage,
     volume, setVolume, rules, setRules, pending, acknowledge, addRule }
 }
 

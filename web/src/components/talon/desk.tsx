@@ -76,7 +76,7 @@ export function Evidence({ items }: MetricsProps) {
       {items.map(([label, value]) => (
         <div key={label} className="flex justify-between gap-4 py-3">
           <dt className="shrink-0 text-muted-foreground">{label}</dt>
-          <dd className="text-right font-medium">{value}</dd>
+          <dd className="min-w-0 text-right font-medium wrap-anywhere">{value}</dd>
         </div>
       ))}
     </dl>
@@ -96,4 +96,17 @@ export function Status({ children, tone = "neutral" }: StatusProps) {
       tone === "warning" && "bg-amber-500/10 text-amber-700 dark:text-amber-400",
     )}>{children}</Badge>
   )
+}
+
+interface LoadStateProps {
+  readonly source: { loading: boolean, error?: string, refresh: () => void }
+  readonly empty?: ReactNode
+}
+
+export function LoadState({ source, empty }: LoadStateProps) {
+  if (!source.loading && !source.error && !empty) return null
+  return <div role="status" className="py-3 text-sm text-muted-foreground">
+    {source.loading ? "加载中…" : source.error ?? empty}
+    {source.error && <button type="button" className="ml-3 underline" onClick={source.refresh}>重试</button>}
+  </div>
 }

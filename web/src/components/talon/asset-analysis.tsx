@@ -5,7 +5,9 @@ import { useSearchParams } from "next/navigation"
 import { BellPlus, Check, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { useAction } from "@/hooks/use-api"
+import { RadarEvidence } from "./radar"
+import { useRadar } from "@/hooks/use-radar"
+import { useApi, useAction } from "@/hooks/use-api"
 import { useMarket, useWorkspace, watchLimit } from "@/hooks/use-workspace"
 import { stamp } from "@/lib/talon"
 import { Evidence, Heading, Panel, split } from "./desk"
@@ -19,6 +21,11 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const action = useAction()
   const asset = ticker ? instruments.find((item) => item.ticker === ticker)
     : id ? instruments.find((item) => item.id === id) : current ?? instruments[0]
+  const radar = useRadar()
+  const score = radar.data?.data.find((row) => row.instrument_id === asset?.id)
+  const contract = useApi<{ data: { spot_flow_coverage: number, spot: { status: string }, open_interest_quality: string } }>(
+    asset ? "contract-analysis?instrument_id=" + asset.id : null, 30000)
+  const quality = contract.data?.data
   if (!asset) return <Panel title="币种分析" note={error ?? (loading ? "正在读取目录…" : "暂无匹配的现货交易对")}>
     <Link href="/markets" className="underline">查看市场监控</Link>
   </Panel>
@@ -49,7 +56,11 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
           <Evidence items={[
             ["报价状态", !quote ? "暂无报价" : fresh && quote.quality === "OK" ? "正常" : "已过期"],
             ["24h 成交额", quote?.quote_volume ?? "—"], ["价格步长", asset.tick],
+            ["盘口状态", quality?.spot.status ?? "—"], ["5 分钟成交覆盖", quality ? quality.spot_flow_coverage + " / 5" : "—"],
+            ["持仓质量", quality?.open_interest_quality ?? "—"],
           ]} />
+          {contract.error && <p role="alert">{contract.error}</p>}
+          {score ? <RadarEvidence row={score} /> : <Link href="/data" className="underline">{radar.error ?? "查看监控池与数据覆盖"}</Link>}
           <Button className="mt-auto" variant="outline" nativeButton={false} render={<Link href={"/strategies?instrument=" + asset.id} />}>
             <BellPlus />预览策略
           </Button>

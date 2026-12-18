@@ -70,19 +70,19 @@ export function WatchDashboard() {
         </Panel>
         {current ? <PriceChart /> : <Panel title="现货 K 线"><Link href="/system">查看采集状态</Link></Panel>}
         <Panel title="关注资产异动" note="关注币种的近期信号"
-          action={<Button nativeButton={false} variant="outline" size="xs" render={<Link href="/alerts" />}>全部</Button>}>
+          action={<Button nativeButton={false} variant="outline" size="xs" render={<Link href="/radar#anomalies" />}>全部</Button>}>
           <div className="divide-y">
             {recent.slice(0, 6).map((signal) => (
               <article key={signal.id} className="space-y-2 py-4 first:pt-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={cn("size-2 rounded-full", signal.phase === "trigger" ? "bg-amber-500" : "bg-emerald-500")} />
+                  <span className={cn("size-2 rounded-full", signal.phase === "triggered" ? "bg-amber-500" : "bg-emerald-500")} />
                   <strong className="text-[13px] font-semibold">{signal.symbol} · {signal.kind}</strong>
                   <time className="ml-auto text-xs text-muted-foreground">{stamp(signal.observed_at)}</time>
                 </div>
                 <p className="pl-4 text-xs leading-5 text-muted-foreground">{signal.phase}</p>
-                <Link className="inline-flex items-center gap-1 pl-4 text-xs font-medium hover:underline" href={"/research?anomaly=" + signal.id}>
+                {signal.phase === "triggered" && <Link className="inline-flex items-center gap-1 pl-4 text-xs font-medium hover:underline" href={"/radar?anomaly=" + signal.id + "#anomalies"}>
                   查看历史证据 <ArrowRight className="size-3.5" />
-                </Link>
+                </Link>}
               </article>
             ))}
             {!recent.length && <p className="text-sm text-muted-foreground">{events.error ?? (events.loading ? "加载中…" : "关注币种暂无近期异动")}</p>}
