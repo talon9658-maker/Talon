@@ -122,10 +122,35 @@ function SignalHistory({ refresh }: Readonly<{ refresh: () => void }>) {
           <p>区间 {percent(track.return_ratio)} · 超额 {percent(track.excess_return)}</p>
         </div>)}
         <LoadState source={feedback} />
+        <SignalDetails key={item.id} id={item.id} tracks={tracks.data?.data ?? []} refresh={refresh} />
         {feedback.data && <FeedbackForm key={item.id} id={item.id} value={feedback.data} refresh={() => { feedback.refresh(); refresh() }} />}
       </>}
     </Panel>
   </div>
+}
+
+function SignalDetails({id, tracks, refresh}: Readonly<{id: string, tracks: Track[], refresh: () => void}>) {
+  const path = "strategy-signals/" + id
+  const deliveries = useApi<Page<{channel: string, severity: string, status: string, attempts: number}>>(path + "/deliveries", 30000)
+  const history = useApi<Page<{id: string, data_as_of: number, result: Track}>>(path + "/track-backfills")
+  const action = useAction()
+  return <>
+    <h3>外部投递</h3>
+    <LoadState source={deliveries} empty={!deliveries.data?.data.length && "暂无外部投递"} />
+    {deliveries.data?.data.map(row => <p key={row.channel + row.severity}>{row.channel} · {row.severity} · {row.status} · {row.attempts} 次</p>)}
+    <h3>历史补算</h3>
+    <div className="flex flex-wrap gap-2">
+      {tracks.map(track => <Button key={track.horizon_ms} size="xs" variant="outline" disabled={action.busy}
+        onClick={() => action.run(async () => {
+          await write(path + "/track-backfills", { horizon_ms: track.horizon_ms, as_of: Date.now() })
+          history.refresh()
+          refresh()
+        }, "已完成补算")}>补算 {track.horizon_ms / 3600000}h</Button>)}
+    </div>
+    <span role="status">{action.notice}</span>
+    <LoadState source={history} empty={!history.data?.data.length && "暂无补算记录"} />
+    {history.data?.data.map(row => <p key={row.id}>{stamp(row.data_as_of)} · {row.result.horizon_ms / 3600000}h · {row.result.status} · {percent(row.result.return_ratio)}</p>)}
+  </>
 }
 
 const verdicts = { 未复核: "unreviewed", 有效: "useful", 误报: "false_positive" }

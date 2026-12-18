@@ -8,6 +8,7 @@ import { useWorkspace } from "@/hooks/use-workspace"
 import { useAction } from "@/hooks/use-api"
 import { alertStatus, alertTime, type AlertItem, type AlertAction } from "@/hooks/use-alerts"
 import { stamp } from "@/lib/talon"
+import { AlertHistory, NotificationChannels } from "./alert-tools"
 import { Heading, LoadState, Metrics, Panel, Status } from "./desk"
 
 function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
@@ -15,6 +16,7 @@ function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
   const action = useAction()
   const status = alertStatus(item)
   const strategy = "signal_id" in item
+  const [open, setOpen] = useState(false)
   const run = (name: AlertAction) => action.run(() => changeAlert(item, name))
   return <article className="flex flex-wrap items-center gap-3 py-4">
     <Status tone={item.severity === "P1" ? "negative" : "warning"}>{item.severity}</Status>
@@ -27,6 +29,7 @@ function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
       <span role="status">{action.notice}</span>
     </div>
     <div className="flex flex-wrap gap-1">
+      {strategy && <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>证据与历史</Button>}
       {status === "待确认" && <Button size="xs" variant="outline" disabled={action.busy} onClick={() => run("ack")}><Check />确认</Button>}
       {strategy && !item.resolved_at && !item.ignored_at && <>
         <Button size="xs" variant="ghost" disabled={action.busy} onClick={() => run("mute")}><BellOff />静默 1h</Button>
@@ -34,6 +37,7 @@ function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
         <Button size="xs" variant="ghost" disabled={action.busy} onClick={() => run("resolve")}><CircleCheck />解决</Button>
       </>}
     </div>
+    {strategy && open && <AlertHistory key={item.revision} id={item.id} />}
   </article>
 }
 
@@ -60,5 +64,6 @@ export function Alerts() {
       ["已恢复", loaded ? rows.filter((item) => item.condition_state === "recovered").length : "—"], ["策略提醒", strategies.data?.length ?? "—"],
     ]} />
     <Panel title="提醒记录"><AlertList /></Panel>
+    <NotificationChannels />
   </>
 }

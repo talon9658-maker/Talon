@@ -16,7 +16,7 @@ interface StrategyAlert extends Alert {
   muted_until: number | null
   ignored_at: number | null
   resolved_at: number | null
-  revision: number
+  revision?: number
 }
 interface AnomalyAlert extends Alert {
   trigger_event_id: string
@@ -45,6 +45,9 @@ export function useAlerts() {
   const pending = rows.filter((row) => alertStatus(row) === "待确认")
   async function changeAlert(item: AlertItem, action: AlertAction) {
     if ("signal_id" in item) {
+      if (action === "ack" && item.revision == null) {
+        return write("strategy-alerts/" + item.id + "/ack", undefined, "PUT").finally(strategies.refresh).then(() => undefined)
+      }
       const until = action === "mute" ? Date.now() + 3600000 : undefined
       await write("alerts/" + item.id + "/actions", { action, revision: item.revision, until }).finally(strategies.refresh)
     } else {

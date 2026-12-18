@@ -12,6 +12,7 @@ import { ApiError, stamp, write, type Page } from "@/lib/talon"
 import { AlertList } from "./alerts"
 import { Heading, LoadState, Panel, split, Status } from "./desk"
 import { FilterSelect } from "./filters"
+import { Condition, StrategyTools } from "./strategy-tools"
 
 interface Template {
   id: string
@@ -59,6 +60,7 @@ function StrategyDesk() {
     <div className={split}>
       <div className="grid min-w-0 content-start gap-4">
         <Panel title="监控规则">
+          <StrategyTools key={rule?.id} id={rule?.id} refresh={rules.refresh} />
           <LoadState source={rules} empty={!rules.data?.data.length && "暂无规则"} />
           {rules.data?.data.map((item) => <button key={item.id} type="button" aria-pressed={rule === item}
             className="flex flex-wrap justify-between gap-2 rounded-md p-2 text-left hover:bg-muted aria-pressed:bg-muted" onClick={() => select(item.id)}>
@@ -127,6 +129,7 @@ function Editor({ source, rule, instrument, saved, refresh }: EditorProps) {
   const dirty = name !== source.name || definition !== JSON.stringify(source.tree, null, 2)
   return <fieldset disabled={action.busy} className="grid min-w-0 gap-3">
     <Input aria-label="策略名称" value={name} onChange={(event) => setName(event.target.value)} />
+    <Condition definition={definition} update={value => { setDefinition(value); setPreview(undefined) }} />
     <label className="space-y-2 text-xs text-muted-foreground">策略定义 · JSON
       <Textarea className="field-sizing-fixed h-52 font-mono text-xs text-foreground" value={definition} onChange={(event) => {
         setDefinition(event.target.value)
