@@ -8,18 +8,24 @@ import { useRadar, type RadarRow } from "@/hooks/use-radar"
 import { stamp } from "@/lib/talon"
 import { useWorkspace } from "@/hooks/use-workspace"
 import { Anomalies } from "./anomalies"
+import { Episodes } from "./episodes"
+import { MarketRadar } from "./market-radar"
+import { useApi } from "@/hooks/use-api"
+import type { Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Metrics, Panel, split, Status } from "./desk"
 import { FilterSelect } from "./filters"
+
+const rankings: Record<string, string> = { 默认排序: "", 机会优先: "opportunity", 风险优先: "risk", 资金流: "flow", 持仓变化: "oi", 异动强度: "intensity" }
 
 export function Radar() {
   const { radarOrder: order, setRadarOrder: setOrder } = useWorkspace()
   const [selected, setSelected] = useState("")
   const radar = useRadar()
   const view = radar.data
-  const rows = [...(view?.data ?? [])]
-  const metric = order === "风险优先" ? "risk" : "opportunity"
-  if (order !== "默认排序") rows.sort((a, b) => (b[metric].value ?? -1) - (a[metric].value ?? -1))
-  const current = rows.find((item) => item.instrument_id === selected) ?? rows[0]
+  const kind = rankings[order]
+  const ranked = useApi<Page<RadarRow>>(kind ? "radars/" + kind + "?limit=100" : null, 60000)
+  const rows = (kind ? ranked.data : view)?.data ?? []
+  const current = rows.find((item) => item.instrument_id === selected) ?? rows[0] ?? view?.data[0]
   return (
     <>
       <Heading title="市场雷达" note="1 小时评分 · 5 分钟资金流与持仓变化" tag={stamp(view?.as_of)} />
@@ -27,15 +33,17 @@ export function Radar() {
         ["监控标的", view?.monitored ?? "—"], ["机会覆盖", view?.opportunity_coverage ?? "—"],
         ["风险覆盖", view?.risk_coverage ?? "—"], ["资金流覆盖", view?.flow_coverage ?? "—"],
       ]} />
-      <div className={split}>
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+        {current && <MarketRadar row={current} />}
         <Panel title="机会与风险" note="按监控池采样" action={
-          <FilterSelect label="排序方式" options={["默认排序", "机会优先", "风险优先"]} value={order} onChange={setOrder} />
+          <FilterSelect label="排序方式" options={Object.keys(rankings)} value={order} onChange={value => { setOrder(value); setSelected("") }} />
         }>
-          <Table>
+          <div className="max-h-96 overflow-auto"><Table>
             <TableHeader>
               <TableRow>
                 <TableHead>资产</TableHead><TableHead>市场</TableHead>
                 <TableHead className="text-right">机会</TableHead><TableHead className="text-right">风险</TableHead>
+                {["flow", "oi", "intensity"].includes(kind) && <TableHead>{order}</TableHead>}
                 <TableHead><span className="sr-only">信号依据</span></TableHead>
               </TableRow>
             </TableHeader>
@@ -48,15 +56,21 @@ export function Radar() {
                   </TableCell>
                   <TableCell className="text-right">{row.opportunity.value?.toFixed(1) ?? "—"}</TableCell>
                   <TableCell className="text-right">{row.risk.value?.toFixed(1) ?? "—"}</TableCell>
+                  {kind === "flow" && <TableCell>{row.funding_flow ?? "—"}</TableCell>}
+                  {kind === "oi" && <TableCell>{row.oi_change == null ? "—" : (row.oi_change * 100).toFixed(2) + "%"}</TableCell>}
+                  {kind === "intensity" && <TableCell>{row.intensity?.value?.toFixed(1) ?? "—"}</TableCell>}
                   <TableCell className="text-right">
                     <Button size="xs" variant="ghost" aria-pressed={current === row} onClick={() => setSelected(row.instrument_id)}>因子</Button>
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
-          </Table>
-          <LoadState source={radar} empty={!rows.length && <Link className="underline" href="/data">暂无雷达数据，查看监控池</Link>} />
+          </Table></div>
+          <LoadState source={kind ? ranked : radar} empty={!rows.length && <Link className="underline" href="/data">暂无入榜数据，查看监控池</Link>} />
         </Panel>
+      </div>
+      <div className={split}>
+        <Episodes />
         <Panel title="信号依据" note={current?.symbol}>
           {current ? <RadarEvidence row={current} /> : "暂无因子"}
         </Panel>

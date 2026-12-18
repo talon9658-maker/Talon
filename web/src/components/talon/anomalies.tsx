@@ -40,7 +40,7 @@ function History() {
   const triggers = events.data?.data.filter((event) => event.phase === "triggered") ?? []
   const id = useSearchParams().get("anomaly") ?? triggers[0]?.id
   const selected = triggers.find((item) => item.id === id)
-  const path = id && /^d+$/.test(id) ? "anomalies/" + id : null
+  const path = id && /^\d+$/.test(id) ? "anomalies/" + id : null
   const frozen = useApi<{ data: Analysis }>(path && path + "/analysis")
   const follow = useApi<{ data: Followup }>(path && path + "/followup", 60000)
   const sample = frozen.data?.data

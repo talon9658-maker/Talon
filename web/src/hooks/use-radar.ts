@@ -13,6 +13,7 @@ export interface RadarRow {
   market: Kind
   opportunity: Score
   risk: Score
+  intensity?: { value: number | null }
   funding_flow?: string
   oi_change?: number
   news_impact_state: string
