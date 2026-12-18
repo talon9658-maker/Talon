@@ -10,6 +10,21 @@ import { useMarket, useWorkspace } from "@/hooks/use-workspace"
 import { gain, Heading, Metrics, Panel, Status } from "./desk"
 import { assetHref, Change, Coin } from "./quote"
 
+const volumeFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+function formatVolume(raw?: string) {
+  if (!raw) return "—"
+  const amount = Number(raw)
+  return amount > 0 && amount < 0.01 ? "<0.01" : volumeFormat.format(amount)
+}
+
+function formatPrice(raw: string | undefined, tick: string) {
+  if (!raw) return "—"
+  const precision = tick.split(".")[1]?.replace(/0+$/, "").length ?? 0
+  const [integer, fraction = ""] = raw.split(".")
+  return precision ? integer + "." + fraction.padEnd(precision, "0") : raw
+}
+
 export function Markets() {
   const { query, setQuery } = useWorkspace()
   const { instruments: pool, quotes, fresh, watched, error, loading, refresh } = useMarket()
@@ -30,7 +45,15 @@ export function Markets() {
             className="pl-8" placeholder="搜索币种或交易对" aria-label="搜索币种或交易对" />
         </div>
       }>
-        <Table>
+        <Table className="min-w-[50rem] table-fixed tabular-nums">
+          <colgroup>
+            <col className="w-[20%]" />
+            <col className="w-[17%]" />
+            <col className="w-[14%]" />
+            <col className="w-[20%]" />
+            <col className="w-[19%]" />
+            <col className="w-[10%]" />
+          </colgroup>
           <TableHeader>
             <TableRow>
               <TableHead>资产</TableHead><TableHead className="text-right">价格</TableHead>
@@ -47,13 +70,16 @@ export function Markets() {
                   <TableCell>
                     <div className="flex items-center gap-2">
                       <Coin asset={asset} />
-                      <div className="font-medium">{asset.ticker} {asset.watched && "★"}<p className="text-xs text-muted-foreground">{asset.symbol}</p></div>
+                      <div className="min-w-0 truncate font-medium" title={asset.symbol}>
+                        {asset.ticker} {asset.watched && "★"}
+                        <p className="truncate text-xs text-muted-foreground">{asset.symbol}</p>
+                      </div>
                     </div>
                   </TableCell>
-                  <TableCell className="text-right">{quote?.last ?? "—"}</TableCell>
-                  <TableCell className="text-right"><Change quote={quote} /></TableCell>
-                  <TableCell className="text-right">{quote?.quote_volume ?? "—"}</TableCell>
-                  <TableCell className="text-center">
+                  <TableCell className="truncate text-right" title={quote?.last}>{formatPrice(quote?.last, asset.tick)}</TableCell>
+                  <TableCell className="text-right [&_[data-slot=badge]]:min-w-22"><Change quote={quote} /></TableCell>
+                  <TableCell className="truncate text-right" title={quote?.quote_volume}>{formatVolume(quote?.quote_volume)}</TableCell>
+                  <TableCell className="text-center [&_[data-slot=badge]]:w-18">
                     <Status tone={ready ? "positive" : "warning"}>{ready ? "正常" : quote ? "已过期" : "暂无报价"}</Status>
                     <div className="text-xs text-muted-foreground">{stamp(quote?.observed_at)}</div>
                   </TableCell>
