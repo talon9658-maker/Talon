@@ -1,10 +1,11 @@
 import { request } from "./talon"
 
-export const periods = ["1H", "4H", "1D", "1W"] as const
+export const periods = ["5m", "15m", "1H", "4H", "1D", "1W"] as const
 export type Period = typeof periods[number]
-const hour = 3600000
+const minute = 60_000
+const hour = minute * 60
 const day = hour * 24
-const steps = { "1H": hour, "4H": hour * 4, "1D": day, "1W": day * 7 }
+const steps = { "5m": minute * 5, "15m": minute * 15, "1H": hour, "4H": hour * 4, "1D": day, "1W": day * 7 }
 
 interface Bar {
   open_at: number

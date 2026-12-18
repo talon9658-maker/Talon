@@ -34,7 +34,13 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
   if (!result) return <p className="text-xs text-muted-foreground">{history.error ?? "正在读取 K 线…"}</p>
   const data = compact ? result.rows.slice(-18) : result.rows
   const price = new Intl.NumberFormat("en-US", { maximumFractionDigits: 12 })
-  const tick = (label: string) => period.endsWith("H") ? label.slice(5, 16) : label.slice(5, 10)
+  const axisPrice = new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: asset.tick.split(".")[1]?.replace(/0+$/, "").length ?? 0,
+  })
+  function tick(label: string) {
+    if (period.endsWith("m")) return label.slice(11, 16)
+    return period.endsWith("H") ? label.slice(5, 16) : label.slice(5, 10)
+  }
   return (
     <>
     {data.some((row) => row.openClose) ? <><ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " " + period + " K 线"}
@@ -45,7 +51,7 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
         <XAxis hide={compact} dataKey="label" axisLine={false} tickLine={false} tickFormatter={tick}
           interval="preserveStartEnd" minTickGap={28} fontSize={11} tick={{ dx: 8 }} />
         <YAxis hide={compact} orientation="right" domain={["dataMin", "dataMax"]} width={72}
-          axisLine={false} tickLine={false} tickFormatter={price.format} fontSize={11} />
+          axisLine={false} tickLine={false} tickFormatter={axisPrice.format} fontSize={11} />
         {!compact && (
           <ChartTooltip isAnimationActive={false} cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
             content={({ active, payload }) => {
