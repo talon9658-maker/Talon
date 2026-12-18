@@ -1,5 +1,5 @@
-import { DashboardCustomizer } from "@/components/dashboard/dashboard-customizer"
+import { redirect } from "next/navigation"
 
 export default function Page() {
-  return <DashboardCustomizer />
+  redirect("/")
 }
