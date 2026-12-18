@@ -13,6 +13,7 @@ import { stamp } from "@/lib/talon"
 import { Evidence, Heading, Panel, split } from "./desk"
 import { Change, Coin } from "./quote"
 import { CandleChart } from "./trend"
+import { MarketInsights } from "./market-insights"
 
 export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const { period } = useWorkspace()
@@ -23,7 +24,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
     : id ? instruments.find((item) => item.id === id) : current ?? instruments[0]
   const radar = useRadar()
   const score = radar.data?.data.find((row) => row.instrument_id === asset?.id)
-  const contract = useApi<{ data: { spot_flow_coverage: number, spot: { status: string }, open_interest_quality: string } }>(
+  const contract = useApi<{ data: { perpetual_instrument_id?: string, spot_flow_coverage: number, spot: { status: string }, open_interest_quality: string } }>(
     asset ? "contract-analysis?instrument_id=" + asset.id : null, 30000)
   const quality = contract.data?.data
   if (!asset) return <Panel title="币种分析" note={error ?? (loading ? "正在读取目录…" : "暂无匹配的现货交易对")}>
@@ -66,6 +67,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
           </Button>
         </Panel>
       </div>
+      <MarketInsights key={asset.id} id={asset.id} asset={asset.asset_id} perpetual={quality?.perpetual_instrument_id} />
     </>
   )
 }

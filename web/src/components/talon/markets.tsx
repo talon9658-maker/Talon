@@ -9,6 +9,7 @@ import { stamp } from "@/lib/talon"
 import { useMarket, useWorkspace } from "@/hooks/use-workspace"
 import { gain, Heading, Metrics, Panel, Status } from "./desk"
 import { assetHref, Change, Coin } from "./quote"
+import { MarketOverview } from "./market-insights"
 
 const volumeFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -38,6 +39,7 @@ export function Markets() {
         ["监控资产", pool.length, "个"], ["上涨", <span key="up" className={gain}>{valid.length ? rising : "—"}</span>, "/ " + valid.length],
         ["市场广度", valid.length ? (100 * rising / valid.length).toFixed(1) + "% 上涨" : "—"], ["有效报价", valid.length, "/ " + pool.length],
       ]} />
+      <MarketOverview query={query} />
       <Panel title="现货市场" note={"已关注 " + watched.length + " 个资产"} action={
         <div className="relative w-full sm:w-56">
           <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground" />

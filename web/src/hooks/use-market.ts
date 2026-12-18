@@ -91,8 +91,10 @@ export function useMarketData(kind: Kind) {
     }
   }, [kind])
   const current = feed?.kind === kind ? feed : undefined
+  const fallback = useApi(current && !current.connected ? "quotes?kind=" + kind + "&limit=500" : null, 15000, pages<Quote>)
+  const snapshot = fallback.data && new Map(fallback.data.map(quote => [quote.instrument_id, quote]))
   return {
-    instruments: catalog.data ?? [], quotes: current?.quotes ?? empty,
+    instruments: catalog.data ?? [], quotes: snapshot ?? current?.quotes ?? empty,
     connected: current?.connected ?? false, fresh: current?.fresh ?? false,
     error: catalog.error ?? current?.error, loading: catalog.loading, refresh: catalog.refresh,
   }
