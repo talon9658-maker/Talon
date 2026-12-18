@@ -1,3 +1,5 @@
+import { localSession, resetLocalSession } from './session';
+
 export type Kind = 'SPOT' | 'USDT_PERP';
 
 export type Instrument = {
@@ -30,7 +32,20 @@ export type Source = {
 };
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/v1${path}`, { cache: 'no-store', ...options });
+  const method = options?.method?.toUpperCase() ?? 'GET';
+  const headers = new Headers(options?.headers);
+  const write = method !== 'GET' && method !== 'HEAD';
+  if (write) headers.set('X-Talon-CSRF', await localSession());
+  const send = () => fetch(`/api/v1${path}`, { cache: 'no-store', ...options, headers });
+  let response = await send();
+  if (write && (response.status === 401 || response.status === 403)) {
+    const error = await response.clone().json().catch(() => null);
+    if (error?.code === 'session_required' || error?.code === 'invalid_csrf_token') {
+      resetLocalSession();
+      headers.set('X-Talon-CSRF', await localSession());
+      response = await send();
+    }
+  }
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     throw new Error(error?.message ?? `请求失败（HTTP ${response.status}）`);

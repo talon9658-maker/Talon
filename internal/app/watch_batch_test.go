@@ -26,12 +26,15 @@ func TestWatchBatchIsAtomicWithAssetRevisionsAcrossMarkets(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
+	cookie, token := openTestSession(t, server)
 	send := func(payload string, expected int) []storage.WatchResult {
 		t.Helper()
 		request, err := http.NewRequest(http.MethodPut, "http://"+server.Addr()+"/api/v1/watch-batch", strings.NewReader(payload))
 		if err != nil {
 			t.Fatal(err)
 		}
+		request.AddCookie(cookie)
+		request.Header.Set(csrfHeader, token)
 		resp, err := client.Do(request)
 		if err != nil {
 			t.Fatal(err)

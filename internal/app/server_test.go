@@ -151,3 +151,26 @@ func startForTest(t *testing.T, config Config) (*Server, func()) {
 	t.Cleanup(stop)
 	return instance, stop
 }
+
+func openTestSession(t *testing.T, instance *Server) (*http.Cookie, string) {
+	t.Helper()
+	client := &http.Client{Timeout: 2 * time.Second}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+instance.Addr()+"/api/v1/session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-Talon-Session", "1")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var payload struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	cookies := response.Cookies()
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil || response.StatusCode != 200 || len(cookies) != 1 || payload.CSRFToken == "" {
+		t.Fatalf("session initialization: status=%d cookies=%d error=%v", response.StatusCode, len(cookies), err)
+	}
+	return cookies[0], payload.CSRFToken
+}

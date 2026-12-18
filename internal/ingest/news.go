@@ -36,6 +36,9 @@ func RunNews(ctx context.Context, store *storage.Store, logger *slog.Logger) {
 			} else {
 				source.Status, source.Error = "ready", ""
 				source.SuccessAt = source.CheckedAt
+				if result.SuccessAt > 0 {
+					source.SuccessAt = result.SuccessAt
+				}
 				source.ETag, source.LastModified = result.ETag, result.LastModified
 			}
 			if err := store.SaveNews(ctx, source, result.Articles); err != nil && ctx.Err() == nil {

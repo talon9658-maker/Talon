@@ -70,6 +70,7 @@ func TestReviewAPIHasIndependentFeedback(t *testing.T) {
 	}
 	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	base := "http://" + server.Addr() + "/api/v1"
+	cookie, token := openTestSession(t, server)
 	response, err := client.Get(base + "/strategy-signals/1/feedback")
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +98,8 @@ func TestReviewAPIHasIndependentFeedback(t *testing.T) {
 		}
 	}
 	request, _ := http.NewRequest(http.MethodPut, base+"/strategy-signals/1/feedback", strings.NewReader(`{"verdict":"false_positive","note":"test"}`))
+	request.AddCookie(cookie)
+	request.Header.Set(csrfHeader, token)
 	response, err = client.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -184,6 +187,8 @@ func TestReviewAPIHasIndependentFeedback(t *testing.T) {
 		}
 	}
 	request, _ = http.NewRequest(http.MethodPut, base+"/strategy-signals/1/feedback", strings.NewReader(`{"verdict":"useful","note":"latest"}`))
+	request.AddCookie(cookie)
+	request.Header.Set(csrfHeader, token)
 	response, err = client.Do(request)
 	if err != nil {
 		t.Fatal(err)

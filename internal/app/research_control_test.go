@@ -22,6 +22,11 @@ func TestSystemResearchControlSurvivesRestartAndRejectsStaleWrites(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if method == http.MethodPut {
+			cookie, token := openTestSession(t, server)
+			request.AddCookie(cookie)
+			request.Header.Set(csrfHeader, token)
+		}
 		response, err := client.Do(request)
 		if err != nil {
 			t.Fatal(err)

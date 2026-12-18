@@ -47,6 +47,7 @@ type Result struct {
 	Articles           []Article
 	ETag, LastModified string
 	RetryAt            time.Time
+	SuccessAt          int64
 }
 
 func Fetch(ctx context.Context, transport http.RoundTripper, source Source) (Result, error) {
@@ -60,53 +61,59 @@ func Fetch(ctx context.Context, transport http.RoundTripper, source Source) (Res
 		}
 		return nil
 	}}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.URL, nil)
+	if source.Key == "binance" {
+		return fetchBinanceAnnouncements(ctx, client, base, source)
+	}
+	result, body, err := fetchFeedPage(ctx, client, base.String(), "application/rss+xml, application/atom+xml, application/xml, text/xml", source.ETag, source.LastModified)
+	if err == nil && body != nil {
+		result.Articles, err = Parse(body, base, time.Now())
+	}
+	return result, err
+}
+
+func fetchFeedPage(ctx context.Context, client *http.Client, address, accept, etag, lastModified string) (Result, []byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	request.Header.Set("User-Agent", "TALON/0.3 local news reader")
-	request.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
-	if source.Key == "binance" {
-		request.Header.Set("Accept", "application/json")
+	request.Header.Set("Accept", accept)
+	if etag != "" {
+		request.Header.Set("If-None-Match", etag)
 	}
-	if source.ETag != "" {
-		request.Header.Set("If-None-Match", source.ETag)
-	}
-	if source.LastModified != "" {
-		request.Header.Set("If-Modified-Since", source.LastModified)
+	if lastModified != "" {
+		request.Header.Set("If-Modified-Since", lastModified)
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	defer response.Body.Close()
 	result := Result{ETag: response.Header.Get("ETag"), LastModified: response.Header.Get("Last-Modified"), RetryAt: retryAfter(response.Header.Get("Retry-After"), time.Now())}
 	if response.StatusCode == http.StatusNotModified {
+		if etag == "" && lastModified == "" {
+			return result, nil, errors.New("unexpected feed HTTP 304")
+		}
 		if result.ETag == "" {
-			result.ETag = source.ETag
+			result.ETag = etag
 		}
 		if result.LastModified == "" {
-			result.LastModified = source.LastModified
+			result.LastModified = lastModified
 		}
-		return result, nil
+		return result, nil, nil
 	}
 	if response.StatusCode != http.StatusOK {
-		return result, fmt.Errorf("feed HTTP %d", response.StatusCode)
+		return result, nil, fmt.Errorf("feed HTTP %d", response.StatusCode)
 	}
 	const maxFeed = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxFeed+1))
 	if err != nil {
-		return Result{}, err
+		return result, nil, err
 	}
 	if len(body) > maxFeed {
-		return Result{}, errors.New("feed response exceeds 2 MiB")
+		return result, nil, errors.New("feed response exceeds 2 MiB")
 	}
-	if source.Key == "binance" {
-		result.Articles, err = parseBinanceAnnouncements(body, time.Now())
-	} else {
-		result.Articles, err = Parse(body, base, time.Now())
-	}
-	return result, err
+	return result, body, nil
 }
 
 func retryAfter(value string, now time.Time) time.Time {

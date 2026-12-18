@@ -3,6 +3,7 @@ package app
 import (
 	"io/fs"
 	"net/http"
+	"strings"
 	"time"
 
 	"talon/internal/market"
@@ -14,6 +15,8 @@ var version = "0.1.0-dev"
 
 func newHandler(address string, assets fs.FS, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, marketEnabled bool, channels []notify.Channel) http.Handler {
 	mux := http.NewServeMux()
+	session := newLocalSession(address)
+	mux.HandleFunc("GET /api/v1/session", session.open)
 	var feed feedCounters
 	registerCatalog(mux, store)
 	registerQuotes(mux, store, quotes, &feed)
@@ -63,16 +66,27 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 		writer.Header().Set("X-Request-ID", requestID)
 		writer.Header().Set("X-Content-Type-Options", "nosniff")
 		if request.Host != address {
-			http.Error(writer, "Invalid host", http.StatusForbidden)
+			apiError(writer, http.StatusForbidden, "invalid_host", "请求主机无效")
 			return
 		}
 		if origin := request.Header.Get("Origin"); origin != "" && origin != "http://"+address {
-			http.Error(writer, "Invalid origin", http.StatusForbidden)
+			apiError(writer, http.StatusForbidden, "invalid_origin", "请求来源无效")
 			return
 		}
-		if request.Header.Get("Sec-Fetch-Site") == "cross-site" {
-			http.Error(writer, "Invalid request site", http.StatusForbidden)
+		if site := request.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" {
+			apiError(writer, http.StatusForbidden, "invalid_request_site", "请求必须来自同源工作台")
 			return
+		}
+		writeAPI := strings.HasPrefix(request.URL.Path, "/api/") && request.Method != http.MethodGet && request.Method != http.MethodHead
+		if writeAPI || request.URL.Path == "/ws/v1" {
+			if !session.valid(request) {
+				apiError(writer, http.StatusUnauthorized, "session_required", "本机会话已失效，请重新连接")
+				return
+			}
+			if writeAPI && !session.validCSRF(request) {
+				apiError(writer, http.StatusForbidden, "invalid_csrf_token", "请求缺少有效的防跨站令牌")
+				return
+			}
 		}
 		mux.ServeHTTP(writer, request)
 	})

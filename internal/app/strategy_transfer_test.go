@@ -62,9 +62,17 @@ func TestStrategyTransferResolvesReferenceAndImportsOnlyAsDraft(t *testing.T) {
 	if err := json.Unmarshal(body, &exchange); err != nil || len(exchange.Instruments) != 1 || exchange.Instruments[0].Kind != market.Perpetual {
 		t.Fatalf("portable instrument reference: %+v %v", exchange, err)
 	}
+	cookie, token := openTestSession(t, destination)
 	importRule := func(body []byte, expected int) []byte {
 		t.Helper()
-		resp, err := client.Post("http://"+destination.Addr()+"/api/v1/strategies/import", "application/json", bytes.NewReader(body))
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+destination.Addr()+"/api/v1/strategies/import", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set(csrfHeader, token)
+		request.AddCookie(cookie)
+		resp, err := client.Do(request)
 		if err != nil {
 			t.Fatal(err)
 		}

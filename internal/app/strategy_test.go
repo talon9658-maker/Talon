@@ -34,11 +34,19 @@ func TestStrategyPreviewUsesAsOfBarsAndMissingCoverage(t *testing.T) {
 	stronger := filter
 	stronger.Value = "115"
 	tree.Escalation = &stronger
+	cookie, token := openTestSession(t, instance)
 	invoke := func(asOf int64, want strategy.Truth) {
 		t.Helper()
 		payload, _ := json.Marshal(map[string]any{"tree": tree, "as_of": asOf})
 		client := http.Client{Timeout: 2 * time.Second}
-		response, err := client.Post("http://"+instance.Addr()+"/api/v1/strategies/preview", "application/json", bytes.NewReader(payload))
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+instance.Addr()+"/api/v1/strategies/preview", bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set(csrfHeader, token)
+		request.AddCookie(cookie)
+		response, err := client.Do(request)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Kind, Quote, Source } from '../../shared/api/market';
+import { localSession, resetLocalSession } from '../../shared/api/session';
 
 type State = {
   connected: boolean;
@@ -31,13 +32,27 @@ export function useQuotes(kind: Kind) {
   const [state, setState] = useState<State>({ connected: false, quotes: new Map() });
 
   useEffect(() => {
-    let socket: WebSocket;
+    let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout>;
     let disposed = false;
     let backoff = 500;
     let lastMessage = 0;
 
-    function connect() {
+    function reconnect() {
+      if (disposed) return;
+      setState((previous) => ({ ...previous, connected: false }));
+      retry = setTimeout(() => void connect(), backoff);
+      backoff = Math.min(backoff * 2, 15000);
+    }
+
+    async function connect() {
+      try {
+        await localSession();
+      } catch {
+        reconnect();
+        return;
+      }
+      if (disposed) return;
       const url = new URL('/ws/v1', window.location.href);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       const connection = new WebSocket(url);
@@ -89,15 +104,14 @@ export function useQuotes(kind: Kind) {
       };
       connection.onclose = () => {
         if (disposed || connection !== socket) return;
-        setState((previous) => ({ ...previous, connected: false }));
-        retry = setTimeout(connect, backoff);
-        backoff = Math.min(backoff * 2, 15000);
+        if (!epoch) resetLocalSession();
+        reconnect();
       };
     }
 
-    connect();
+    void connect();
     const heartbeat = setInterval(() => {
-      if (socket.readyState !== WebSocket.CONNECTING && socket.readyState !== WebSocket.OPEN) return;
+      if (!socket || (socket.readyState !== WebSocket.CONNECTING && socket.readyState !== WebSocket.OPEN)) return;
       if (performance.now() - lastMessage > 20000) socket.close();
       else if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ op: 'ping' }));
     }, 5000);
@@ -105,8 +119,8 @@ export function useQuotes(kind: Kind) {
       disposed = true;
       clearInterval(heartbeat);
       clearTimeout(retry);
-      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ op: 'unsubscribe', subscription: 'market' }));
-      socket.close();
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ op: 'unsubscribe', subscription: 'market' }));
+      socket?.close();
     };
   }, [kind]);
 

@@ -45,10 +45,13 @@ func TestQuoteSubscriptionAndWatchRestart(t *testing.T) {
 		return payload.Data[0]
 	}
 	item := queryDirectory(url)
+	cookie, token := openTestSession(t, server)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPut, url+"/api/v1/watch/"+item.AssetID, strings.NewReader(`{"watched":true,"revision":0}`))
 	if err != nil {
 		t.Fatal(err)
 	}
+	request.AddCookie(cookie)
+	request.Header.Set(csrfHeader, token)
 	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +66,9 @@ func TestQuoteSubscriptionAndWatchRestart(t *testing.T) {
 	if err == nil || rejected == nil || rejected.StatusCode != 403 {
 		t.Fatalf("foreign Origin not rejected: %v", err)
 	}
-	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	wsRequest := &http.Request{Header: http.Header{"Origin": {url}}}
+	wsRequest.AddCookie(cookie)
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: wsRequest.Header})
 	if err != nil {
 		t.Fatal(err)
 	}
