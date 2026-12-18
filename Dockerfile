@@ -3,10 +3,10 @@ ARG GO_IMAGE=golang:1.27.5-alpine
 
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web-build
 WORKDIR /src/web
-COPY web/package.json web/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN corepack enable && corepack prepare pnpm@12.29.0 --activate && pnpm install --frozen-lockfile --ignore-scripts
 COPY web/ ./
-RUN npm run build
+RUN pnpm run build
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS go-build
 WORKDIR /src

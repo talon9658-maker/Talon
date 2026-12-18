@@ -30,7 +30,10 @@ export function NavMain({
         {items.map((item) => (
           <SidebarMenuItem key={item.title}>
             <SidebarMenuButton
-              isActive={pathname === item.url}
+              isActive={(() => {
+                const target = new URL(item.url, "http://sidebar.local")
+                return pathname === target.pathname && target.search === ""
+              })()}
               tooltip={item.title}
               render={<Link href={item.url} />}
             >
