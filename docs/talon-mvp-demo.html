@@ -24,7 +24,7 @@
     .brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #dceaff; color: #152131; }
     .brand-name { font-size: 13px; font-weight: 750; letter-spacing: .15em; }
     .brand-caption { margin-top: 3px; color: var(--muted); font-size: 11px; font-weight: 450; letter-spacing: 0; }
-    .nav { display: grid; gap: 21px; margin-top: 34px; }
+    .nav { display: grid; flex: 1; gap: 21px; margin-top: 34px; overflow-y: auto; min-height: 0; }
     .nav-group { display: grid; gap: 4px; }
     .nav-label { margin: 0 10px 5px; color: var(--subtle); font-size: 10px; font-weight: 650; letter-spacing: .08em; }
     .nav-item { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 37px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #a9b4bf; text-align: left; font-size: 12px; cursor: pointer; }
@@ -135,9 +135,19 @@
     .calendar-list { display: grid; gap: 0; } .calendar-item { display: grid; grid-template-columns: 78px 1fr auto; gap: 13px; align-items: start; padding: 13px 0; border-bottom: 1px solid var(--border-soft); } .calendar-item:last-child { border-bottom: 0; } .calendar-time { color: var(--muted); font-size: 9px; font-variant-numeric: tabular-nums; } .calendar-item strong { display: block; font-size: 10px; font-weight: 560; } .calendar-item p { margin: 4px 0 0; }
     .strategy-list { display: grid; gap: 9px; } .strategy-card { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 13px; border: 1px solid var(--border-soft); border-radius: 8px; background: #12181d; } .strategy-card h3 { margin: 0; font-size: 10px; font-weight: 600; } .strategy-card p { margin: 5px 0 0; } .strategy-card small { display: block; margin-top: 8px; color: var(--subtle); font-size: 8px; } .switch { position: relative; width: 33px; height: 18px; border-radius: 10px; background: #303b45; cursor: pointer; } .switch input { position: absolute; opacity: 0; } .switch i { position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: #9aa6b5; transition: transform .16s ease, background .16s ease; } .switch:has(input:checked) { background: #1e664e; } .switch:has(input:checked) i { transform: translateX(15px); background: var(--green); }
     .health-list { display: grid; gap: 9px; } .health-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--border-soft); } .health-row:last-child { border-bottom: 0; } .health-name { display: flex; align-items: center; gap: 8px; font-size: 10px; } .health-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); } .health-dot.amber { background: var(--amber); } .health-dot.red { background: var(--red); } .health-value { color: var(--muted); font-size: 9px; }
+    .view-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 3px 0 20px; } .view-heading h1 { margin: 0; font-size: 21px; font-weight: 620; letter-spacing: -.025em; } .view-heading p { margin: 6px 0 0; color: var(--muted); font-size: 11px; } .sample-tag { flex: none; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; color: #aeb9c4; font-size: 9px; white-space: nowrap; }
+    .radar-metrics .metric-box { min-height: 75px; padding: 13px 15px; } .radar-metrics .metric-box strong { font-size: 17px; } .radar-metrics .metric-box strong small, .system-metrics .metric-box strong small { color: var(--muted); font-size: 10px; font-weight: 450; } .radar-table td { padding-block: 13px; } .radar-table tr.selected-row td { background: #18232d; } .radar-table td:first-child strong { display: grid; gap: 4px; font-size: 11px; font-weight: 570; } .radar-table td:first-child span { color: var(--muted); font-size: 9px; font-weight: 450; } .table-scroll { overflow-x: auto; } .evidence-panel .evidence { gap: 12px; } .sample-note { margin: 18px 0 0 !important; padding-top: 12px; border-top: 1px solid var(--border-soft); color: var(--subtle) !important; }
+    .refined-news { min-height: 430px; grid-template-columns: minmax(250px, .85fr) minmax(0, 1.4fr); } .refined-news .news-list button { padding: 14px 16px; } .refined-news .news-kind { margin: 0 0 6px; color: #91a0ad; font-size: 9px; } .refined-news .news-list strong { font-size: 11px; line-height: 1.55; } .refined-news .news-list .news-source { margin-top: 7px; font-size: 9px; } .news-detail { padding: 23px 25px; } .news-detail-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; } .news-detail h2 { font-size: 18px; } .news-detail .meta { margin: 8px 0 17px; font-size: 10px; } .news-detail > p:not(.meta) { font-size: 11px; line-height: 1.8; } .news-detail .evidence { margin-top: 21px; }
+    .calendar-item { align-items: center; padding: 16px 0; } .calendar-time { display: grid; gap: 4px; } .calendar-time strong { color: var(--text); font-size: 10px; font-weight: 560; } .calendar-time span { font-size: 10px; font-variant-numeric: tabular-nums; } .calendar-item > div:nth-child(2) > strong { font-size: 11px; } .calendar-item p { margin-top: 5px; font-size: 10px; } .reminder-options { margin: 13px 0; } .reminder-options .coin-option { padding: 12px 0; border-bottom: 1px solid var(--border-soft); } .reminder-options .coin-option:last-child { border-bottom: 0; } .calendar-save { width: 100%; margin-top: 4px; }
+    .strategy-list { gap: 8px; } .strategy-card { align-items: center; padding: 15px; } .strategy-card h3 { font-size: 11px; } .strategy-card p { margin-top: 6px; font-size: 10px; } .strategy-card small { margin-top: 7px; font-size: 9px; } .switch { display: block; flex: none; } .switch input { inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; } .switch input:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 10px; } .alert-list { display: grid; } .alert-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border-soft); } .alert-item:last-child { border-bottom: 0; } .alert-item strong { font-size: 10px; } .alert-item p { margin: 5px 0 0; font-size: 9px; } .alert-ack { padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: #18232d; color: #b9d3ee; font-size: 9px; cursor: pointer; } .alert-ack[disabled] { background: transparent; color: var(--muted); cursor: default; }
+    .system-metrics .metric-box { padding: 14px 15px; } .system-metrics .metric-box strong { font-size: 17px; } .health-foot { display: flex; align-items: flex-start; gap: 9px; margin-top: 17px; padding-top: 14px; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 9px; line-height: 1.55; } .health-foot .health-dot { flex: none; margin-top: 3px; }
+    [hidden] { display: none !important; } .green { color: var(--green) !important; } .red { color: var(--red) !important; }
+    .asset-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; margin-bottom: 14px; } .asset-summary h2 { margin: 5px 0; font-size: 17px; } .asset-price { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; } .asset-price span { margin-left: 8px; font-size: 11px; } .asset-chart { position: relative; height: 260px; padding: 14px; } .asset-chart svg { width: 100%; height: 100%; } .asset-chart > span { position: absolute; right: 16px; bottom: 12px; color: var(--subtle); font-size: 9px; } .asset-alert { width: 100%; margin-top: 20px; }
+    .market-search { width: min(230px, 45%); padding-inline: 10px; } .market-table td { padding-block: 12px; } .market-table td:first-child strong { font-size: 10px; } .source-list { display: grid; } .source-row { display: grid; grid-template-columns: 30px 1fr auto; gap: 12px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--border-soft); } .source-row:last-child { border-bottom: 0; } .source-symbol { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 7px; background: #12181d; color: #c4d0dc; font-size: 10px; } .source-row strong { font-size: 10px; font-weight: 570; } .source-row p { margin: 4px 0 0; font-size: 9px; }
+    .alert-item { align-items: center; } .alert-priority { min-width: 38px; padding: 5px 6px; border: 1px solid var(--border-soft); border-radius: 5px; text-align: center; font-size: 8px; } .alert-priority.red { border-color: rgb(241 92 105 / 20%); background: rgb(241 92 105 / 8%); } .alert-priority.amber { border-color: rgb(231 184 77 / 20%); background: rgb(231 184 77 / 8%); } .muted-priority { color: var(--muted); } .alert-content { flex: 1; min-width: 0; }
     .notice { margin: 0 0 14px; padding: 9px 11px; border: 1px solid #34495e; border-radius: 7px; background: #172331; color: #b9d3ee; font-size: 9px; }
     @media (max-width: 880px) { .desk-main, .desk-side { grid-column: 1 / -1; } .news-layout { grid-template-columns: 1fr; } .news-list { border-right: 0; border-bottom: 1px solid var(--border); max-height: 230px; overflow: auto; } }
-    @media (max-width: 650px) { .metric-row { grid-template-columns: 1fr 1fr; } .calendar-item { grid-template-columns: 64px 1fr; } .calendar-item > .badge { grid-column: 2; justify-self: start; } .desk-panel { padding: 13px; } }
+    @media (max-width: 650px) { .metric-row { grid-template-columns: 1fr 1fr; } .calendar-item { grid-template-columns: 64px 1fr; } .calendar-item > .badge { grid-column: 2; justify-self: start; } .desk-panel { padding: 13px; } .view-heading { align-items: flex-start; margin-bottom: 16px; } .view-heading h1 { font-size: 19px; } .radar-metrics { gap: 7px; } .radar-metrics .metric-box, .system-metrics .metric-box { padding: 10px; } .refined-news { min-height: 0; } .news-detail { padding: 17px; } .news-detail h2 { font-size: 15px; } .calendar-item { gap: 8px; } .asset-summary { align-items: flex-start; flex-direction: column; } .asset-summary .button { align-self: flex-end; } .asset-chart { height: 210px; padding: 7px; } .market-search { width: 100%; } .source-row { grid-template-columns: 28px 1fr; } .source-row > .badge { grid-column: 2; justify-self: start; } }
     .sidebar-collapsed .sidebar { width: 72px; padding-inline: 11px; } .sidebar-collapsed .workspace { margin-left: 72px; }
     .sidebar-collapsed .brand-name, .sidebar-collapsed .brand-caption, .sidebar-collapsed .nav-label, .sidebar-collapsed .nav-item span, .sidebar-collapsed .sidebar-bottom { display: none; }
     .sidebar-collapsed .brand { justify-content: center; padding: 0; } .sidebar-collapsed .nav-item { justify-content: center; padding: 0; }
@@ -168,11 +178,27 @@
 </head>
 <body>
   <aside class="sidebar" id="sidebar" aria-label="Talon 主导航">
-    <a class="brand" href="#market" aria-label="Talon 行情分析"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19 9 5l3 9 3-7 4 12M4 19h16" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="brand-name">TALON<div class="brand-caption">市场情报工作台</div></span></a>
+    <a id="brandHome" class="brand" href="#marketView" aria-label="Talon 行情分析"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19 9 5l3 9 3-7 4 12M4 19h16" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="brand-name">TALON<div class="brand-caption">市场情报工作台</div></span></a>
     <nav class="nav" aria-label="主菜单">
-      <div class="nav-group"><p class="nav-label">监控</p><button class="nav-item" aria-current="page" data-view="market" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12h4l3-8 4 16 3-8h4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>行情分析</span></button><button class="nav-item" data-view="radar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v4m10 6h-4M12 22v-4M2 12h4"/></svg><span>雷达</span></button></div>
-      <div class="nav-group"><p class="nav-label">情报</p><button class="nav-item" data-view="news" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" stroke-linejoin="round"/></svg><span>新闻</span></button><button class="nav-item" data-view="calendar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-11 4h2m3 0h2" stroke-linecap="round"/></svg><span>事件日历</span></button></div>
-      <div class="nav-group"><p class="nav-label">策略与管理</p><button class="nav-item" data-view="strategy" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 17h4l3-10 4 13 3-8h2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>策略与告警</span></button><button class="nav-item" data-view="system" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19 13.5a7 7 0 0 0 0-3l2-1.5-2-3.5-2.3.9a7 7 0 0 0-2.6-1.5L14 2h-4l-.4 2.9A7 7 0 0 0 7 6.4l-2.3-.9-2 3.5L4.6 10.5a7 7 0 0 0 0 3l-1.9 1.5 2 3.5 2.3-.9a7 7 0 0 0 2.6 1.5L10 22h4l.4-2.9a7 7 0 0 0 2.6-1.5l2.3.9 2-3.5z" transform="translate(-1 -1)"/></svg><span>系统</span></button></div>
+      <div class="nav-group"><p class="nav-label">监控</p>
+        <button class="nav-item" aria-current="page" data-view="market" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12h4l3-8 4 16 3-8h4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>工作台</span></button>
+        <button class="nav-item" data-view="markets" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16M4 10h16M4 15h10M4 20h7" stroke-linecap="round"/></svg><span>市场监控</span></button>
+        <button class="nav-item" data-view="radar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v4m10 6h-4M12 22v-4M2 12h4"/></svg><span>市场雷达</span></button>
+        <button class="nav-item" data-view="asset" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m12 3 8 9-8 9-8-9 8-9Z"/><path d="M8 12h8"/></svg><span>币种分析</span></button>
+      </div>
+      <div class="nav-group"><p class="nav-label">情报中心</p>
+        <button class="nav-item" data-view="news" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" stroke-linejoin="round"/></svg><span>新闻中心</span></button>
+        <button class="nav-item" data-view="calendar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-11 4h2m3 0h2" stroke-linecap="round"/></svg><span>事件日历</span></button>
+      </div>
+      <div class="nav-group"><p class="nav-label">策略与研究</p>
+        <button class="nav-item" data-view="strategy" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 17h4l3-10 4 13 3-8h2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>策略中心</span></button>
+        <button class="nav-item" data-view="alerts" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>告警中心</span></button>
+        <button class="nav-item" data-view="research" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19V5m0 14h16M8 15l3-4 3 2 5-7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>研究中心</span></button>
+      </div>
+      <div class="nav-group"><p class="nav-label">数据与管理</p>
+        <button class="nav-item" data-view="data" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5m-16 7v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg><span>数据中心</span></button>
+        <button class="nav-item" data-view="system" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19 13.5a7 7 0 0 0 0-3l2-1.5-2-3.5-2.3.9a7 7 0 0 0-2.6-1.5L14 2h-4l-.4 2.9A7 7 0 0 0 7 6.4l-2.3-.9-2 3.5L4.6 10.5a7 7 0 0 0 0 3l-1.9 1.5 2 3.5 2.3-.9a7 7 0 0 0 2.6 1.5L10 22h4l.4-2.9a7 7 0 0 0 2.6-1.5l2.3.9 2-3.5z" transform="translate(-1 -1)"/></svg><span>系统管理</span></button>
+      </div>
     </nav>
     <div class="sidebar-bottom"><strong>本机工作区</strong>本地优先 · 状态由服务接口提供</div>
   </aside>
@@ -185,29 +211,91 @@
         <section class="watch-cards" id="watchCards" aria-label="关注币种行情卡片"></section>
         <section class="panel summary-card" aria-labelledby="summaryTitle"><div class="panel-head"><div><h2 class="panel-title" id="summaryTitle">关注概览</h2><p class="panel-caption">当前观察范围</p></div></div><div class="summary-metrics"><div class="summary-metric"><span>关注币种</span><strong id="watchCount">3 个</strong></div><div class="summary-metric"><span>当前选择</span><strong id="selectedSymbol">BTCUSDT</strong></div><div class="summary-metric"><span>近期异动</span><strong>2 条</strong></div><div class="summary-metric"><span>报价质量</span><strong>示意状态</strong></div></div><div class="summary-foot"><span>数据更新</span><span>静态样例</span></div></section>
         <section class="panel chart-panel" aria-labelledby="chartTitle"><div class="chart-head"><div class="chart-asset"><span class="coin-icon" id="chartIcon">₿</span><div><h2 id="chartTitle">Bitcoin · BTCUSDT</h2><p id="chartSubTitle">现货 · 4H · 行情走势</p></div></div><div class="chart-current"><strong id="chartPrice">$67,248.30</strong><span class="change" id="chartChange">+2.41% · 24h</span></div></div><div class="chart-controls"><div class="periods" role="group" aria-label="图表周期"><button type="button" data-period="1H">1H</button><button type="button" data-period="4H" aria-pressed="true">4H</button><button type="button" data-period="1D">1D</button><button type="button" data-period="1W">1W</button></div><div class="indicators" role="group" aria-label="图表指标"><button type="button" data-indicator="ma" aria-pressed="true">MA20</button><button type="button" data-indicator="volume" aria-pressed="false">成交量</button></div></div><div class="chart-wrap"><svg class="chart-svg" viewBox="0 0 760 280" preserveAspectRatio="none" role="img" aria-label="演示价格走势图，不代表实时行情"><defs><linearGradient id="areaFillUp" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#19c784" stop-opacity=".18"/><stop offset="1" stop-color="#19c784" stop-opacity="0"/></linearGradient><linearGradient id="areaFillDown" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#f15c69" stop-opacity=".16"/><stop offset="1" stop-color="#f15c69" stop-opacity="0"/></linearGradient></defs><path class="chart-grid" d="M0 34H760M0 88H760M0 142H760M0 196H760M0 250H760M92 0V280M220 0V280M348 0V280M476 0V280M604 0V280M732 0V280"/><text class="chart-label" x="708" y="29">价格</text><text class="chart-label" x="8" y="269">09:00</text><text class="chart-label" x="204" y="269">13:00</text><text class="chart-label" x="397" y="269">17:00</text><text class="chart-label" x="590" y="269">21:00</text><path class="chart-area" id="chartArea" fill="url(#areaFillUp)"/><path class="chart-line" id="chartLine" d="M0 202 C26 194 44 208 68 188 S106 172 132 185 S169 169 196 153 S236 165 259 142 S300 130 324 148 S362 132 389 117 S428 128 451 105 S490 113 515 96 S552 111 578 91 S617 99 641 73 S682 81 704 63 S738 64 760 45"/><path class="ma-line" id="maLine" d="M0 218 C45 210 85 205 130 197 S218 175 260 165 S342 154 390 139 S477 125 520 116 S608 101 650 91 S720 78 760 69"/></svg><span class="chart-note">示意走势 · 正式版读取历史 K 线</span></div></section>
-        <section class="panel signal-panel" aria-labelledby="signalsTitle"><div class="panel-head"><div><h2 class="panel-title" id="signalsTitle">关注资产异动</h2><p class="panel-caption">仅显示关注币种的近期信号</p></div><button type="button" class="button future-link" style="min-height:27px;padding:0 8px">全部</button></div><div class="signal-list"><article class="signal"><span class="signal-dot"></span><div class="signal-body"><div class="signal-title"><span>BTCUSDT · 成交量放大</span><time class="signal-time">12:38</time></div><p class="signal-text">成交量高于近期基线，价格同步上行。</p><button type="button" class="signal-link future-link">查看历史证据 →</button></div></article><article class="signal"><span class="signal-dot green"></span><div class="signal-body"><div class="signal-title"><span>ETHUSDT · 持仓变化</span><time class="signal-time">12:31</time></div><p class="signal-text">合约持仓量变化达到当前监控阈值。</p><button type="button" class="signal-link future-link">查看历史证据 →</button></div></article></div><div class="signal-footer">正式版显示异动时间、来源和数据质量。</div></section>
+        <section class="panel signal-panel" aria-labelledby="signalsTitle"><div class="panel-head"><div><h2 class="panel-title" id="signalsTitle">关注资产异动</h2><p class="panel-caption">仅显示关注币种的近期信号</p></div><button type="button" class="button future-link" data-view="alerts" style="min-height:27px;padding:0 8px">全部</button></div><div class="signal-list"><article class="signal"><span class="signal-dot"></span><div class="signal-body"><div class="signal-title"><span>BTCUSDT · 成交量放大</span><time class="signal-time">12:38</time></div><p class="signal-text">成交量高于近期基线，价格同步上行。</p><button type="button" class="signal-link future-link" data-view="research">查看历史证据 →</button></div></article><article class="signal"><span class="signal-dot green"></span><div class="signal-body"><div class="signal-title"><span>ETHUSDT · 持仓变化</span><time class="signal-time">12:31</time></div><p class="signal-text">合约持仓量变化达到当前监控阈值。</p><button type="button" class="signal-link future-link" data-view="research">查看历史证据 →</button></div></article></div><div class="signal-footer">正式版显示异动时间、来源和数据质量。</div></section>
       </div>
       </section>
+      <section class="dashboard-view" id="marketsView" hidden>
+        <div class="view-heading"><div><h1>市场监控</h1><p>快速扫视关注资产的价格、涨跌和数据质量</p></div><span class="sample-tag">静态样例 · 现货</span></div>
+        <div class="metric-row"><div class="metric-box"><span>关注资产</span><strong>4 <small>个</small></strong></div><div class="metric-box"><span>上涨</span><strong class="green">3 <small>/ 4</small></strong></div><div class="metric-box"><span>市场广度</span><strong>偏强</strong></div><div class="metric-box"><span>数据时间</span><strong>12:40 <small>示意</small></strong></div></div>
+        <section class="panel desk-panel"><div class="panel-head"><div><h2>关注市场</h2><p class="panel-caption">选择资产查看分析摘要</p></div><input class="filter-select market-search" id="marketSearch" type="search" placeholder="搜索币种或交易对" aria-label="搜索币种或交易对"></div><div class="table-scroll"><table class="data-table market-table"><thead><tr><th>资产</th><th>价格</th><th>24h 涨跌</th><th>成交额倍数</th><th>状态</th><th></th></tr></thead><tbody>
+          <tr data-market-row data-asset="btc"><td><strong>Bitcoin</strong><br><span class="panel-caption">BTCUSDT</span></td><td>$67,248.30</td><td class="green">+2.41%</td><td>1.8×</td><td><span class="badge green">数据可用</span></td><td><button type="button" class="signal-link open-asset">查看分析</button></td></tr>
+          <tr data-market-row data-asset="eth"><td><strong>Ethereum</strong><br><span class="panel-caption">ETHUSDT</span></td><td>$3,482.16</td><td class="green">+1.08%</td><td>1.3×</td><td><span class="badge green">数据可用</span></td><td><button type="button" class="signal-link open-asset">查看分析</button></td></tr>
+          <tr data-market-row data-asset="sol"><td><strong>Solana</strong><br><span class="panel-caption">SOLUSDT</span></td><td>$183.72</td><td class="red">−0.86%</td><td>1.6×</td><td><span class="badge amber">部分覆盖</span></td><td><button type="button" class="signal-link open-asset">查看分析</button></td></tr>
+          <tr data-market-row data-asset="bnb"><td><strong>BNB</strong><br><span class="panel-caption">BNBUSDT</span></td><td>$592.48</td><td class="green">+0.34%</td><td>0.9×</td><td><span class="badge green">数据可用</span></td><td><button type="button" class="signal-link open-asset">查看分析</button></td></tr>
+        </tbody></table><p class="sample-note">价格与指标为页面演示值，非实时行情。</p></div></section>
+      </section>
+      <section class="dashboard-view" id="assetView" hidden>
+        <div class="view-heading"><div><h1>币种分析</h1><p>聚焦单一资产的行情方向与样例证据</p></div><span class="sample-tag">现货 · 4H · 样例</span></div>
+        <div class="asset-summary panel"><div><span class="panel-caption">当前资产</span><h2 id="assetName">Bitcoin · BTCUSDT</h2><p class="asset-price" id="assetPrice">$67,248.30 <span class="green">+2.41%</span></p></div><button class="button" id="assetWatch" type="button">关注资产</button></div>
+        <div class="desk-grid asset-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>价格走势</h2><p class="panel-caption">4H · 静态示意线</p></div><span class="badge green">方向偏强</span></div><div class="asset-chart"><svg viewBox="0 0 760 280" preserveAspectRatio="none" role="img" aria-label="静态价格走势示意"><path d="M0 185H760M0 130H760M0 75H760M100 0V280M250 0V280M400 0V280M550 0V280M700 0V280" class="chart-grid"/><path id="assetChartLine" d="M0 175 C48 167 65 184 110 151 S176 160 223 133 S284 141 329 110 S390 127 434 91 S492 102 540 76 S603 90 648 55 S712 68 760 31" class="chart-line"/></svg><span>静态示意 · 不代表真实历史 K 线</span></div></section><aside class="panel desk-side desk-panel"><h2>分析摘要</h2><div class="evidence"><div class="evidence-row"><span>机会分</span><strong>82 · 样例</strong></div><div class="evidence-row"><span>风险分</span><strong>28 · 样例</strong></div><div class="evidence-row"><span>主动成交</span><strong>买方占比 68%</strong></div><div class="evidence-row"><span>数据完整性</span><strong>高 · 4/4 因子</strong></div></div><button class="button asset-alert" type="button">创建提醒示例</button></aside></div>
+      </section>
       <section class="dashboard-view" id="radarView" hidden>
-        <div class="heading"><div><p class="eyebrow">监控覆盖</p><h1>市场雷达</h1><p class="heading-note">按主动成交、持仓变化和异动强度筛选已分配监控的资产。</p></div><select class="filter-select" id="radarFilter"><option value="all">全部排名</option><option value="opportunity">机会优先</option><option value="risk">风险优先</option></select></div>
-        <div class="metric-row"><div class="metric-box"><span>监控资产</span><strong>24</strong></div><div class="metric-box"><span>数据覆盖</span><strong>91.4%</strong></div><div class="metric-box"><span>机会信号</span><strong class="green">6</strong></div><div class="metric-box"><span>风险信号</span><strong class="red">3</strong></div></div>
-        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>监控榜单</h2><p class="panel-caption">最近一个完整窗口 · 北京 12:40</p></div><span class="badge green">数据可用</span></div><table class="data-table"><thead><tr><th>交易对</th><th>方向</th><th class="number">机会分</th><th class="number">风险分</th><th>证据</th></tr></thead><tbody><tr data-order="0"><td><strong>BTCUSDT</strong><br><span class="panel-caption">现货 / 永续</span></td><td><span class="badge green">上行</span></td><td class="number"><span class="radar-score">82 <span class="score-bar"><i style="width:82%"></i></span></span></td><td class="number">28</td><td><button class="signal-link evidence-button" type="button">查看因子</button></td></tr><tr data-order="1"><td><strong>ETHUSDT</strong><br><span class="panel-caption">永续</span></td><td><span class="badge green">上行</span></td><td class="number"><span class="radar-score">74 <span class="score-bar"><i style="width:74%"></i></span></span></td><td class="number">35</td><td><button class="signal-link evidence-button" type="button">查看因子</button></td></tr><tr data-order="2"><td><strong>SOLUSDT</strong><br><span class="panel-caption">现货</span></td><td><span class="badge red">承压</span></td><td class="number">41</td><td class="number"><span class="radar-score">79 <span class="score-bar"><i style="width:79%;background:var(--red)"></i></span></span></td><td><button class="signal-link evidence-button" type="button">查看因子</button></td></tr><tr data-order="3"><td><strong>BNBUSDT</strong><br><span class="panel-caption">现货</span></td><td><span class="badge amber">观望</span></td><td class="number">55</td><td class="number">48</td><td><button class="signal-link evidence-button" type="button">查看因子</button></td></tr></tbody></table></section><aside class="panel desk-side desk-panel"><div class="panel-head"><div><h2>证据摘要</h2><p class="panel-caption">选择榜单中的资产查看</p></div></div><div class="evidence"><div class="evidence-row"><span>价格位置</span><strong>高于 MA20 · 87 分位</strong></div><div class="evidence-row"><span>大额成交</span><strong class="green">主动买入占比 68%</strong></div><div class="evidence-row"><span>持仓变化</span><strong>+4.2% · 过去 1 小时</strong></div><div class="evidence-row"><span>新闻状态</span><strong>已核验 2 条</strong></div></div><p class="notice" style="margin-top:18px">榜单分数只在必需因子覆盖充分时计算，缺失因子会显示为待补齐。</p></aside></div>
+        <div class="view-heading"><div><h1>市场雷达</h1><p>从样例资产中快速识别机会与风险信号</p></div><span class="sample-tag">示例数据</span></div>
+        <div class="metric-row radar-metrics">
+          <div class="metric-box"><span>机会领先</span><strong class="green">BTC <small>82</small></strong></div>
+          <div class="metric-box"><span>风险领先</span><strong class="red">SOL <small>79</small></strong></div>
+          <div class="metric-box"><span>有效覆盖</span><strong>4 <small>/ 4 个样例资产</small></strong></div>
+          <div class="metric-box"><span>观察窗口</span><strong>过去 1 小时</strong></div>
+        </div>
+        <div class="desk-grid">
+          <section class="panel desk-main desk-panel">
+            <div class="panel-head"><div><h2>机会与风险</h2><p class="panel-caption">分数只用于演示排序，需结合右侧因子查看</p></div><select class="filter-select" id="radarFilter" aria-label="排序方式"><option value="all">默认排序</option><option value="opportunity">机会优先</option><option value="risk">风险优先</option></select></div>
+            <div class="table-scroll"><table class="data-table radar-table"><thead><tr><th>资产</th><th>倾向</th><th class="number">机会</th><th class="number">风险</th><th></th></tr></thead><tbody>
+              <tr data-order="0" data-asset="BTCUSDT" data-opportunity="82" data-risk="28"><td><strong>Bitcoin <span>BTCUSDT</span></strong></td><td><span class="badge green">偏强</span></td><td class="number">82</td><td class="number">28</td><td><button class="signal-link evidence-button" type="button">因子</button></td></tr>
+              <tr data-order="1" data-asset="ETHUSDT" data-opportunity="74" data-risk="35"><td><strong>Ethereum <span>ETHUSDT</span></strong></td><td><span class="badge green">偏强</span></td><td class="number">74</td><td class="number">35</td><td><button class="signal-link evidence-button" type="button">因子</button></td></tr>
+              <tr data-order="2" data-asset="SOLUSDT" data-opportunity="41" data-risk="79"><td><strong>Solana <span>SOLUSDT</span></strong></td><td><span class="badge red">承压</span></td><td class="number">41</td><td class="number">79</td><td><button class="signal-link evidence-button" type="button">因子</button></td></tr>
+              <tr data-order="3" data-asset="BNBUSDT" data-opportunity="55" data-risk="48"><td><strong>BNB <span>BNBUSDT</span></strong></td><td><span class="badge amber">中性</span></td><td class="number">55</td><td class="number">48</td><td><button class="signal-link evidence-button" type="button">因子</button></td></tr>
+            </tbody></table></div>
+          </section>
+          <aside class="panel desk-side desk-panel evidence-panel"><div class="panel-head"><div><h2>信号依据</h2><p class="panel-caption" id="evidenceAsset">BTCUSDT · 样例因子</p></div></div><div class="evidence"><div class="evidence-row"><span>价格位置</span><strong id="evidencePrice">高于 MA20</strong></div><div class="evidence-row"><span>主动成交</span><strong id="evidenceFlow">买入占比 68%</strong></div><div class="evidence-row"><span>持仓变化</span><strong id="evidenceOi">+4.2% · 1 小时</strong></div><div class="evidence-row"><span>新闻匹配</span><strong id="evidenceNews">2 条已核验</strong></div></div><p class="sample-note">因子为静态样例，不构成交易建议。</p></aside>
+        </div>
       </section>
       <section class="dashboard-view" id="newsView" hidden>
-        <div class="heading"><div><p class="eyebrow">情报中心</p><h1>新闻中心</h1><p class="heading-note">把资产相关新闻与行情异动放在同一条证据链里。</p></div><div class="desk-tabs" role="group"><button aria-pressed="true" data-news-filter="all">全部</button><button aria-pressed="false" data-news-filter="watch">关注资产</button><button aria-pressed="false" data-news-filter="macro">宏观</button></div></div>
-        <section class="panel news-layout"><div class="news-list"><button type="button" aria-pressed="true" data-news-id="btc" data-category="watch"><strong>比特币现货 ETF 资金连续流入</strong><span>12:36 · Reuters · BTCUSDT</span></button><button type="button" aria-pressed="false" data-news-id="eth" data-category="watch"><strong>以太坊网络升级窗口临近</strong><span>11:58 · CoinDesk · ETHUSDT</span></button><button type="button" aria-pressed="false" data-news-id="macro" data-category="macro"><strong>美元指数回落，风险资产短线走强</strong><span>10:42 · Bloomberg · 宏观主题</span></button><button type="button" aria-pressed="false" data-news-id="sol" data-category="watch"><strong>Solana 生态活跃地址周度回升</strong><span>09:17 · The Block · SOLUSDT</span></button></div><article class="news-detail" id="newsDetail"><span class="badge green">已核验</span><h2 id="newsTitle">比特币现货 ETF 资金连续流入</h2><p class="meta" id="newsMeta">12:36 · Reuters · 关联 BTCUSDT · 来源时间可用</p><p id="newsBody">最近一个交易日的现货 ETF 资金继续净流入，市场关注度集中在比特币现货需求是否能延续。Talon 将这条报道与价格、成交额和持仓变化放在同一时间窗口内进行比对。</p><div class="evidence"><div class="evidence-row"><span>资产匹配</span><strong>BTCUSDT · 0.94</strong></div><div class="evidence-row"><span>来源可信度</span><strong>0.91 · 已完成交叉验证</strong></div><div class="evidence-row"><span>异动窗口</span><strong>前 30 分钟成交额放大 1.8 倍</strong></div></div></article></section>
+        <div class="view-heading"><div><h1>新闻中心</h1><p>按资产或宏观主题筛选样例新闻</p></div><span class="sample-tag">静态样例</span></div>
+        <div class="desk-toolbar"><div class="desk-tabs" role="group" aria-label="新闻分类"><button aria-pressed="true" data-news-filter="all">全部</button><button aria-pressed="false" data-news-filter="watch">关注资产</button><button aria-pressed="false" data-news-filter="macro">宏观</button></div><span class="panel-caption">共 4 条样例</span></div>
+        <section class="panel news-layout refined-news"><div class="news-list" role="list">
+          <button type="button" aria-pressed="true" data-news-id="btc" data-category="watch"><span class="news-kind">BTCUSDT · 12:36</span><strong>比特币现货 ETF 资金连续流入</strong><span class="news-source">Reuters · 已核验</span></button>
+          <button type="button" aria-pressed="false" data-news-id="eth" data-category="watch"><span class="news-kind">ETHUSDT · 11:58</span><strong>以太坊网络升级窗口临近</strong><span class="news-source">CoinDesk · 已核验</span></button>
+          <button type="button" aria-pressed="false" data-news-id="macro" data-category="macro"><span class="news-kind">宏观 · 10:42</span><strong>美元指数回落，风险资产短线走强</strong><span class="news-source">Bloomberg · 来源映射完成</span></button>
+          <button type="button" aria-pressed="false" data-news-id="sol" data-category="watch"><span class="news-kind">SOLUSDT · 09:17</span><strong>Solana 生态活跃地址周度回升</strong><span class="news-source">The Block · 待补充来源</span></button>
+        </div><article class="news-detail" id="newsDetail"><div class="news-detail-top"><span class="badge green" id="newsStatus">已核验</span><span class="panel-caption">样例详情</span></div><h2 id="newsTitle">比特币现货 ETF 资金连续流入</h2><p class="meta" id="newsMeta">12:36 · Reuters · 关联 BTCUSDT</p><p id="newsBody">最近一个交易日的现货 ETF 资金继续净流入，市场关注比特币现货需求能否延续。</p><div class="evidence"><div class="evidence-row"><span>资产匹配</span><strong id="newsMatch">BTCUSDT · 高</strong></div><div class="evidence-row"><span>行情关联</span><strong id="newsImpact">成交额放大 1.8 倍</strong></div></div></article></section>
       </section>
       <section class="dashboard-view" id="calendarView" hidden>
-        <div class="heading"><div><p class="eyebrow">时间线</p><h1>事件日历</h1><p class="heading-note">把预定事件、来源时间和对关注资产的潜在影响集中查看。</p></div><button class="button calendar-refresh" type="button">刷新事件</button></div>
-        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>未来 48 小时</h2><p class="panel-caption">北京时间 · 静态演示数据</p></div><span class="badge">4 个事件</span></div><div class="calendar-list"><div class="calendar-item"><div class="calendar-time">今天<br>18:00</div><div><strong>美国 CPI 公布</strong><p>宏观 · 可能影响 BTC、ETH 波动率</p></div><span class="badge amber">高关注</span></div><div class="calendar-item"><div class="calendar-time">今天<br>23:30</div><div><strong>ETH 网络升级窗口</strong><p>事件 · 关注 ETHUSDT 资金费率</p></div><span class="badge">已排程</span></div><div class="calendar-item"><div class="calendar-time">明天<br>09:00</div><div><strong>Binance 合约资金费率结算</strong><p>市场 · 结算前后观察持仓变化</p></div><span class="badge green">已覆盖</span></div><div class="calendar-item"><div class="calendar-time">明天<br>15:00</div><div><strong>Solana 生态项目发布</strong><p>新闻 · 等待来源确认与资产映射</p></div><span class="badge amber">待核验</span></div></div></section><aside class="panel desk-side desk-panel"><h2>提醒设置</h2><p>事件提醒会进入策略与告警中心，发送前保留来源和数据时间。</p><label class="coin-option" style="padding-inline:0"><input type="checkbox" checked><strong>高关注宏观事件</strong></label><label class="coin-option" style="padding-inline:0"><input type="checkbox" checked><strong>关注资产相关事件</strong></label><label class="coin-option" style="padding-inline:0"><input type="checkbox"><strong>低覆盖事件</strong></label><button class="button calendar-save" type="button">保存提醒偏好</button></aside></div>
+        <div class="view-heading"><div><h1>事件日历</h1><p>预先查看影响关注资产的宏观与市场事件</p></div><span class="sample-tag">北京时间 · 静态样例</span></div>
+        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>未来 48 小时</h2><p class="panel-caption">时间仅用于演示，不代表实际事件安排</p></div><span class="badge">4 个样例事件</span></div><div class="calendar-list">
+          <article class="calendar-item"><div class="calendar-time"><strong>今天</strong><span>18:00</span></div><div><strong>美国 CPI 公布</strong><p>宏观 · 可能影响 BTC、ETH 波动</p></div><span class="badge amber">高关注</span></article>
+          <article class="calendar-item"><div class="calendar-time"><strong>今天</strong><span>23:30</span></div><div><strong>ETH 网络升级窗口</strong><p>网络事件 · 关注 ETHUSDT 资金费率</p></div><span class="badge">已排程</span></article>
+          <article class="calendar-item"><div class="calendar-time"><strong>明天</strong><span>09:00</span></div><div><strong>Binance 合约资金费率结算</strong><p>市场事件 · 观察结算前后持仓变化</p></div><span class="badge green">已覆盖</span></article>
+          <article class="calendar-item"><div class="calendar-time"><strong>明天</strong><span>15:00</span></div><div><strong>Solana 生态项目发布</strong><p>生态新闻 · 等待来源确认与资产映射</p></div><span class="badge amber">待核验</span></article>
+        </div></section><aside class="panel desk-side desk-panel"><h2>提醒偏好</h2><p>保存到当前浏览器，仅用于本页演示。</p><div class="reminder-options"><label class="coin-option"><input type="checkbox" checked data-reminder="macro"><strong>高关注宏观事件</strong></label><label class="coin-option"><input type="checkbox" checked data-reminder="watch"><strong>关注资产相关事件</strong></label><label class="coin-option"><input type="checkbox" data-reminder="low"><strong>低覆盖事件</strong></label></div><button class="button calendar-save" type="button">保存偏好</button></aside></div>
       </section>
       <section class="dashboard-view" id="strategyView" hidden>
-        <div class="heading"><div><p class="eyebrow">自动化监控</p><h1>策略与告警</h1><p class="heading-note">用可解释的条件触发提醒，保留回看历史证据的入口。</p></div><button class="button strategy-add" type="button">+ 新建策略</button></div>
-        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>策略列表</h2><p class="panel-caption">当前工作区的规则与最近触发状态</p></div><span class="badge green">3 个运行中</span></div><div class="strategy-list"><article class="strategy-card"><div><h3>BTC 成交量放大 + 价格上行</h3><p>成交额倍数 ≥ 1.6 · 价格变化 ≥ 1%</p><small>最近触发 12:38 · 已关联 2 条证据</small></div><label class="switch"><input type="checkbox" checked><i></i></label></article><article class="strategy-card"><div><h3>永续持仓快速变化</h3><p>持仓量变化 ≥ 3% · 观察窗口 1 小时</p><small>最近触发 12:31 · ETHUSDT</small></div><label class="switch"><input type="checkbox" checked><i></i></label></article><article class="strategy-card"><div><h3>新闻与价格方向不一致</h3><p>新闻重要度 ≥ 0.7 · 价格方向相反</p><small>尚未触发 · 等待完整来源覆盖</small></div><label class="switch"><input type="checkbox"><i></i></label></article></div></section><aside class="panel desk-side desk-panel"><h2>告警队列</h2><p>需要人工确认的提醒按时间排序。</p><div class="signal-list" style="padding:0"><article class="signal"><span class="signal-dot"></span><div class="signal-body"><div class="signal-title"><span>BTCUSDT</span><time class="signal-time">12:38</time></div><p class="signal-text">成交量放大规则已触发。</p></div></article><article class="signal"><span class="signal-dot green"></span><div class="signal-body"><div class="signal-title"><span>ETHUSDT</span><time class="signal-time">12:31</time></div><p class="signal-text">持仓变化达到 L3 观察阈值。</p></div></article></div></aside></div>
+        <div class="view-heading"><div><h1>策略与告警</h1><p>查看已启用的演示规则和待确认提醒</p></div><button class="button strategy-add" type="button">添加示例规则</button></div>
+        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>监控规则</h2><p class="panel-caption">开关仅改变本页演示状态</p></div><span class="badge green" id="strategyCount">启用 2 / 3</span></div><div class="strategy-list" id="strategyList">
+          <article class="strategy-card"><div><h3>BTC 成交额放大且价格上行</h3><p>成交额倍数 ≥ 1.6 · 价格变化 ≥ 1%</p><small>最近触发 12:38 · 关联 2 条证据</small></div><label class="switch"><input type="checkbox" checked aria-label="启用 BTC 成交额策略"><i></i></label></article>
+          <article class="strategy-card"><div><h3>永续持仓快速变化</h3><p>持仓变化 ≥ 3% · 观察窗口 1 小时</p><small>最近触发 12:31 · ETHUSDT</small></div><label class="switch"><input type="checkbox" checked aria-label="启用持仓变化策略"><i></i></label></article>
+          <article class="strategy-card"><div><h3>新闻与价格方向不一致</h3><p>新闻重要度 ≥ 0.7 · 价格方向相反</p><small>未触发 · 等待完整来源覆盖</small></div><label class="switch"><input type="checkbox" aria-label="启用新闻背离策略"><i></i></label></article>
+        </div></section><aside class="panel desk-side desk-panel"><div class="panel-head"><div><h2>待确认提醒</h2><p class="panel-caption">点击确认可更新本页状态</p></div><span class="badge amber" id="alertCount">2 条</span></div><div class="alert-list" id="alertList"><article class="alert-item"><div><strong>BTCUSDT</strong><p>成交额放大规则触发 · 12:38</p></div><button type="button" class="alert-ack">确认</button></article><article class="alert-item"><div><strong>ETHUSDT</strong><p>持仓变化达到观察阈值 · 12:31</p></div><button type="button" class="alert-ack">确认</button></article></div></aside></div>
+      </section>
+      <section class="dashboard-view" id="alertsView" hidden>
+        <div class="view-heading"><div><h1>告警中心</h1><p>优先处理仍待确认的样例提醒</p></div><span class="sample-tag">演示队列</span></div>
+        <div class="metric-row"><div class="metric-box"><span>待确认</span><strong id="alertsPending">2 <small>条</small></strong></div><div class="metric-box"><span>高优先级</span><strong class="red">1 <small>条</small></strong></div><div class="metric-box"><span>已恢复</span><strong>1 <small>条</small></strong></div><div class="metric-box"><span>通知渠道</span><strong>站内 <small>示意</small></strong></div></div>
+        <section class="panel desk-panel"><div class="panel-head"><div><h2>提醒记录</h2><p class="panel-caption">显示触发依据和时间，不连接通知服务</p></div></div><div class="alert-list full-alert-list" id="fullAlertList"><article class="alert-item"><div class="alert-priority red">P1</div><div class="alert-content"><strong>BTCUSDT · 成交额异常放大</strong><p>成交额倍数 1.8× · 价格同步上行 · 12:38</p></div><button type="button" class="alert-ack">确认</button></article><article class="alert-item"><div class="alert-priority amber">P2</div><div class="alert-content"><strong>ETHUSDT · 持仓变化达到观察阈值</strong><p>持仓变化 +3.4% · 观察窗口 1 小时 · 12:31</p></div><button type="button" class="alert-ack">确认</button></article><article class="alert-item"><div class="alert-priority muted-priority">已恢复</div><div class="alert-content"><strong>SOLUSDT · 波动率回到观察区间</strong><p>恢复时间 12:18 · 保留原始触发记录</p></div><span class="panel-caption">已归档</span></article></div></section>
+      </section>
+      <section class="dashboard-view" id="researchView" hidden>
+        <div class="view-heading"><div><h1>研究中心</h1><p>回看样例信号在不同观察期限的变化</p></div><span class="sample-tag">静态复盘样例</span></div>
+        <div class="metric-row"><div class="metric-box"><span>观察信号</span><strong>12 <small>条</small></strong></div><div class="metric-box"><span>已到期</span><strong>8 <small>条</small></strong></div><div class="metric-box"><span>未到期</span><strong>3 <small>条</small></strong></div><div class="metric-box"><span>数据不完整</span><strong>1 <small>条</small></strong></div></div>
+        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>信号追踪</h2><p class="panel-caption">结果为演示样例，不代表策略有效性</p></div><select class="filter-select" id="researchFilter" aria-label="筛选信号"><option value="all">全部信号</option><option value="opportunity">机会信号</option><option value="risk">风险信号</option></select></div><div class="table-scroll"><table class="data-table research-table"><thead><tr><th>资产</th><th>信号</th><th>期限</th><th>区间变化</th><th>状态</th></tr></thead><tbody><tr data-research-kind="opportunity"><td>BTCUSDT</td><td>成交额放大</td><td>1 小时</td><td class="green">+1.24%</td><td><span class="badge green">已到期</span></td></tr><tr data-research-kind="risk"><td>SOLUSDT</td><td>波动率升高</td><td>4 小时</td><td class="red">−0.83%</td><td><span class="badge green">已到期</span></td></tr><tr data-research-kind="opportunity"><td>ETHUSDT</td><td>持仓变化</td><td>1 小时</td><td>—</td><td><span class="badge amber">未到期</span></td></tr><tr data-research-kind="risk"><td>BNBUSDT</td><td>流动性观察</td><td>24 小时</td><td>—</td><td><span class="badge">数据不完整</span></td></tr></tbody></table></div></section><aside class="panel desk-side desk-panel"><h2>读数说明</h2><p>区间变化只表示样例信号触发后的价格变化，不含费用、滑点或对照基准。</p><div class="evidence"><div class="evidence-row"><span>未到期</span><strong>不计入已完成样本</strong></div><div class="evidence-row"><span>缺失数据</span><strong>单独标注，不记为零</strong></div></div></aside></div>
+      </section>
+      <section class="dashboard-view" id="dataView" hidden>
+        <div class="view-heading"><div><h1>数据中心</h1><p>查看样例数据来源、覆盖状态和采样缺口</p></div><span class="sample-tag">来源状态示意</span></div>
+        <div class="metric-row"><div class="metric-box"><span>可用来源</span><strong>3 <small>/ 4</small></strong></div><div class="metric-box"><span>市场覆盖</span><strong>现货 <small>样例</small></strong></div><div class="metric-box"><span>监控池</span><strong>4 <small>个关注资产</small></strong></div><div class="metric-box"><span>待处理缺口</span><strong>4 <small>个桶</small></strong></div></div>
+        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>来源健康</h2><p class="panel-caption">样例显示来源类型和最近成功时间</p></div><div class="desk-tabs" role="group" aria-label="来源筛选"><button aria-pressed="true" data-source-filter="all">全部</button><button aria-pressed="false" data-source-filter="market">行情</button><button aria-pressed="false" data-source-filter="news">新闻</button></div></div><div class="source-list"><article class="source-row" data-source-kind="market"><span class="source-symbol">M</span><div><strong>Binance 现货行情</strong><p>最近成功 12:40 · 报价延迟样例 42 ms</p></div><span class="badge green">可用</span></article><article class="source-row" data-source-kind="market"><span class="source-symbol">K</span><div><strong>历史 K 线缓存</strong><p>覆盖 1m–4h · 仍有 4 个样例缺口</p></div><span class="badge amber">部分覆盖</span></article><article class="source-row" data-source-kind="news"><span class="source-symbol">N</span><div><strong>公开新闻来源</strong><p>最近成功 12:36 · 2 个来源待更新</p></div><span class="badge amber">部分覆盖</span></article><article class="source-row" data-source-kind="news"><span class="source-symbol">C</span><div><strong>事件日历</strong><p>未来 48 小时 · 静态样例数据</p></div><span class="badge">演示数据</span></article></div></section><aside class="panel desk-side desk-panel"><h2>监控池</h2><p>样例工作区关注 4 个资产，行情与新闻源的覆盖情况分开计算。</p><div class="evidence"><div class="evidence-row"><span>行情订阅</span><strong>4 / 4 样例资产</strong></div><div class="evidence-row"><span>新闻映射</span><strong>3 / 4 样例资产</strong></div><div class="evidence-row"><span>历史缺口</span><strong>4 桶 · 待补采</strong></div></div></aside></div>
       </section>
       <section class="dashboard-view" id="systemView" hidden>
-        <div class="heading"><div><p class="eyebrow">本机工作区</p><h1>系统状态</h1><p class="heading-note">查看本地服务、行情来源和历史缓存的可用性。</p></div><button class="button system-refresh" type="button">重新检查</button></div>
-        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>服务健康度</h2><p class="panel-caption">最后检查 · 北京 12:40:18</p></div><span class="badge green">工作台可用</span></div><div class="health-list"><div class="health-row"><span class="health-name"><i class="health-dot"></i>本地 API</span><span class="health-value">在线 · 42 ms</span></div><div class="health-row"><span class="health-name"><i class="health-dot"></i>行情 WebSocket</span><span class="health-value">在线 · 现货 / 永续</span></div><div class="health-row"><span class="health-name"><i class="health-dot amber"></i>新闻来源</span><span class="health-value">部分覆盖 · 2 个来源待更新</span></div><div class="health-row"><span class="health-name"><i class="health-dot"></i>历史缓存</span><span class="health-value">可用 · 最近 120 根 K 线</span></div><div class="health-row"><span class="health-name"><i class="health-dot red"></i>外部补采</span><span class="health-value">已暂停 · 保留本地缓存</span></div></div></section><aside class="panel desk-side desk-panel"><h2>数据质量</h2><p>缺失值保留原因，演示状态不会用零替代未知数据。</p><div class="metric-row" style="grid-template-columns:1fr 1fr;margin-top:14px"><div class="metric-box"><span>报价新鲜度</span><strong>98.2%</strong></div><div class="metric-box"><span>目录更新时间</span><strong>12:39</strong></div><div class="metric-box"><span>历史缺口</span><strong>4 桶</strong></div><div class="metric-box"><span>构建版本</span><strong>0.1.0</strong></div></div></aside></div>
+        <div class="view-heading"><div><h1>系统状态</h1><p>本地服务与数据质量摘要</p></div><span class="sample-tag">演示快照 · 12:40</span></div>
+        <div class="metric-row system-metrics"><div class="metric-box"><span>报价新鲜度</span><strong>98.2<small>%</small></strong></div><div class="metric-box"><span>新闻来源</span><strong>2 <small>待更新</small></strong></div><div class="metric-box"><span>历史缺口</span><strong>4 <small>个桶</small></strong></div><div class="metric-box"><span>本地缓存</span><strong>120 <small>根 K 线</small></strong></div></div>
+        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>服务概览</h2><p class="panel-caption">以下状态均为静态示例</p></div></div><div class="health-list"><div class="health-row"><span class="health-name"><i class="health-dot"></i>本地 API</span><span class="health-value">示例正常 · 42 ms</span></div><div class="health-row"><span class="health-name"><i class="health-dot"></i>行情连接</span><span class="health-value">示例正常 · 现货</span></div><div class="health-row"><span class="health-name"><i class="health-dot amber"></i>新闻采集</span><span class="health-value">样例部分覆盖 · 2 个来源待更新</span></div><div class="health-row"><span class="health-name"><i class="health-dot"></i>历史缓存</span><span class="health-value">示例可用 · 最近 120 根 K 线</span></div></div></section><aside class="panel desk-side desk-panel"><h2>数据说明</h2><p>本页用于展示状态卡片布局。数字和服务状态均非当前机器的实时检测结果。</p><div class="health-foot"><span class="health-dot red"></span><span>生产页面应显示来源、最后成功时间和缺失原因。</span></div></aside></div>
       </section>
     </main>
   </div>
@@ -312,7 +400,7 @@
       event.currentTarget.setAttribute('aria-label', document.body.classList.contains('sidebar-collapsed') ? '展开侧栏' : '收起侧栏');
     });
     document.getElementById('mobileMenu').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('mobile-open'));
-    const viewLabels = { market: '行情分析', radar: '雷达', news: '新闻中心', calendar: '事件日历', strategy: '策略与告警', system: '系统' };
+    const viewLabels = { market: '行情分析', markets: '市场监控', radar: '市场雷达', asset: '币种分析', news: '新闻中心', calendar: '事件日历', strategy: '策略中心', alerts: '告警中心', research: '研究中心', data: '数据中心', system: '系统管理' };
     function showView(view) {
       document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-current', String(button.dataset.view === view ? 'page' : 'false')));
       document.querySelectorAll('.dashboard-view').forEach(section => { section.hidden = section.id !== view + 'View'; });
@@ -321,39 +409,177 @@
       window.scrollTo(0, 0);
     }
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
-    document.getElementById('radarFilter').addEventListener('change', event => {
-      const rows = [...document.querySelectorAll('#radarView tbody tr')];
-      const scoreIndex = event.target.value === 'risk' ? 3 : 2;
-      if (event.target.value !== 'all') {
-        rows.sort((a, b) => Number(b.cells[scoreIndex].textContent.trim()) - Number(a.cells[scoreIndex].textContent.trim()));
-        rows.forEach(row => row.parentElement.append(row));
-      } else {
-        rows.sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order));
-        rows.forEach(row => row.parentElement.append(row));
-      }
+    document.getElementById('brandHome').addEventListener('click', event => {
+      event.preventDefault();
+      showView('market');
     });
-    document.querySelectorAll('.evidence-button').forEach(button => button.addEventListener('click', () => showToast('已展开该资产的模型因子')));
-    document.querySelectorAll('[data-news-id]').forEach(button => button.addEventListener('click', () => {
-      document.querySelectorAll('[data-news-id]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-      const detail = {
-        btc: ['比特币现货 ETF 资金连续流入', '12:36 · Reuters · 关联 BTCUSDT · 来源时间可用', '最近一个交易日的现货 ETF 资金继续净流入，市场关注度集中在比特币现货需求是否能延续。Talon 将这条报道与价格、成交额和持仓变化放在同一时间窗口内进行比对。'],
-        eth: ['以太坊网络升级窗口临近', '11:58 · CoinDesk · 关联 ETHUSDT · 来源时间可用', '升级窗口临近，相关资产的资金费率和持仓变化需要在事件前后分别观察。'],
-        macro: ['美元指数回落，风险资产短线走强', '10:42 · Bloomberg · 宏观主题 · 已完成来源映射', '宏观主题与关注资产存在时间邻近关系，当前只作为背景证据，不直接替代资产级新闻确认。'],
-        sol: ['Solana 生态活跃地址周度回升', '09:17 · The Block · 关联 SOLUSDT · 待补充来源', '链上活跃度改善与价格表现暂未完全同步，建议结合成交和新闻覆盖继续观察。'],
-      }[button.dataset.newsId];
-      document.getElementById('newsTitle').textContent = detail[0]; document.getElementById('newsMeta').textContent = detail[1]; document.getElementById('newsBody').textContent = detail[2];
-    }));
-    document.querySelectorAll('[data-news-filter]').forEach(button => button.addEventListener('click', () => {
-      document.querySelectorAll('[data-news-filter]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-      document.querySelectorAll('[data-news-id]').forEach(item => {
-        const category = item.dataset.category;
-        item.hidden = button.dataset.newsFilter !== 'all' && category !== button.dataset.newsFilter;
+    document.getElementById('marketSearch').addEventListener('input', event => {
+      const query = event.target.value.trim().toLowerCase();
+      document.querySelectorAll('[data-market-row]').forEach(row => {
+        row.hidden = !row.textContent.toLowerCase().includes(query);
+      });
+    });
+    function openAsset(id) {
+      selectedAsset = id;
+      const asset = assets[id];
+      document.getElementById('assetName').textContent = asset.name + ' · ' + asset.symbol;
+      document.getElementById('assetChartLine').setAttribute('d', asset.line);
+      const price = document.getElementById('assetPrice');
+      price.innerHTML = '';
+      price.append(document.createTextNode(asset.price + ' '));
+      const change = document.createElement('span');
+      change.className = asset.direction === 'down' ? 'red' : 'green';
+      change.textContent = asset.change;
+      price.append(change);
+      document.getElementById('assetWatch').textContent = selectedAssets.includes(id) ? '已关注' : '加入关注';
+      showView('asset');
+    }
+    document.querySelectorAll('.open-asset').forEach(button => button.addEventListener('click', () => openAsset(button.closest('tr').dataset.asset)));
+    document.getElementById('assetWatch').addEventListener('click', () => {
+      const isWatched = selectedAssets.includes(selectedAsset);
+      if (isWatched) {
+        if (selectedAssets.length === 1) return showToast('至少保留一个关注资产');
+        selectedAssets.splice(selectedAssets.indexOf(selectedAsset), 1);
+      } else {
+        if (selectedAssets.length === 4) return showToast('关注列表最多保留 4 个资产');
+        selectedAssets.push(selectedAsset);
+      }
+      renderCards();
+      document.getElementById('assetWatch').textContent = isWatched ? '加入关注' : '已关注';
+    });
+    document.querySelector('.asset-alert').addEventListener('click', () => showToast('已添加本地提醒样例'));
+    document.getElementById('researchFilter').addEventListener('change', event => {
+      document.querySelectorAll('[data-research-kind]').forEach(row => {
+        row.hidden = event.target.value !== 'all' && row.dataset.researchKind !== event.target.value;
+      });
+    });
+    document.querySelectorAll('[data-source-filter]').forEach(button => button.addEventListener('click', () => {
+      document.querySelectorAll('[data-source-filter]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+      document.querySelectorAll('[data-source-kind]').forEach(row => {
+        row.hidden = button.dataset.sourceFilter !== 'all' && row.dataset.sourceKind !== button.dataset.sourceFilter;
       });
     }));
-    document.querySelector('.calendar-refresh').addEventListener('click', () => showToast('事件列表已刷新'));
-    document.querySelector('.calendar-save').addEventListener('click', () => showToast('提醒偏好已保存'));
-    document.querySelector('.strategy-add').addEventListener('click', () => showToast('策略编辑器将在完整版本接入'));
-    document.querySelector('.system-refresh').addEventListener('click', () => showToast('本机服务检查已完成'));
+    const radarEvidence = {
+      BTCUSDT: ['高于 MA20', '买入占比 68%', '+4.2% · 1 小时', '2 条已核验'],
+      ETHUSDT: ['贴近 MA20', '买入占比 57%', '+2.1% · 1 小时', '1 条已核验'],
+      SOLUSDT: ['低于 MA20', '卖出占比 63%', '+5.8% · 1 小时', '1 条待核验'],
+      BNBUSDT: ['围绕 MA20', '买卖接近平衡', '+0.6% · 1 小时', '暂无匹配'],
+    };
+    const radarRows = [...document.querySelectorAll('#radarView tbody tr')];
+    function selectRadarAsset(row) {
+      radarRows.forEach(item => item.classList.toggle('selected-row', item === row));
+      document.getElementById('evidenceAsset').textContent = row.dataset.asset + ' · 样例因子';
+      const evidence = radarEvidence[row.dataset.asset];
+      ['evidencePrice', 'evidenceFlow', 'evidenceOi', 'evidenceNews'].forEach((id, index) => {
+        document.getElementById(id).textContent = evidence[index];
+      });
+    }
+    document.getElementById('radarFilter').addEventListener('change', event => {
+      const orderBy = event.target.value;
+      const sortedRows = [...radarRows];
+      if (orderBy === 'all') {
+        sortedRows.sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order));
+      } else {
+        sortedRows.sort((a, b) => Number(b.dataset[orderBy]) - Number(a.dataset[orderBy]));
+      }
+      const body = document.querySelector('#radarView tbody');
+      sortedRows.forEach(row => body.append(row));
+    });
+    document.querySelectorAll('.evidence-button').forEach(button => button.addEventListener('click', () => selectRadarAsset(button.closest('tr'))));
+
+    const newsDetails = {
+      btc: ['已核验', '比特币现货 ETF 资金连续流入', '12:36 · Reuters · 关联 BTCUSDT', '最近一个交易日的现货 ETF 资金继续净流入，市场关注比特币现货需求能否延续。', 'BTCUSDT · 高', '成交额放大 1.8 倍'],
+      eth: ['已核验', '以太坊网络升级窗口临近', '11:58 · CoinDesk · 关联 ETHUSDT', '升级窗口临近，样例提示可在事件前后观察资金费率与持仓变化。', 'ETHUSDT · 高', '资金费率处于观察区间'],
+      macro: ['来源映射', '美元指数回落，风险资产短线走强', '10:42 · Bloomberg · 宏观主题', '宏观主题与关注资产存在时间邻近关系，此处作为背景信息展示。', '宏观主题 · 中', 'BTC、ETH 同窗走强'],
+      sol: ['待核验', 'Solana 生态活跃地址周度回升', '09:17 · The Block · 关联 SOLUSDT', '链上活跃度改善与价格表现暂未完全同步，当前样例仍等待来源补充。', 'SOLUSDT · 中', '价格方向尚未确认'],
+    };
+    function selectNews(button) {
+      document.querySelectorAll('[data-news-id]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+      const detail = newsDetails[button.dataset.newsId];
+      const status = document.getElementById('newsStatus');
+      status.textContent = detail[0];
+      status.className = 'badge ' + (detail[0] === '已核验' ? 'green' : 'amber');
+      document.getElementById('newsTitle').textContent = detail[1];
+      document.getElementById('newsMeta').textContent = detail[2];
+      document.getElementById('newsBody').textContent = detail[3];
+      document.getElementById('newsMatch').textContent = detail[4];
+      document.getElementById('newsImpact').textContent = detail[5];
+    }
+    document.querySelectorAll('[data-news-id]').forEach(button => button.addEventListener('click', () => selectNews(button)));
+    document.querySelectorAll('[data-news-filter]').forEach(button => button.addEventListener('click', () => {
+      document.querySelectorAll('[data-news-filter]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+      const visibleNews = [...document.querySelectorAll('[data-news-id]')].filter(item => {
+        const visible = button.dataset.newsFilter === 'all' || item.dataset.category === button.dataset.newsFilter;
+        item.hidden = !visible;
+        return visible;
+      });
+      if (visibleNews.length && !visibleNews.some(item => item.getAttribute('aria-pressed') === 'true')) selectNews(visibleNews[0]);
+    }));
+
+    const strategyList = document.getElementById('strategyList');
+    function updateStrategyCount() {
+      const enabled = strategyList.querySelectorAll('input[type="checkbox"]:checked').length;
+      const total = strategyList.querySelectorAll('input[type="checkbox"]').length;
+      document.getElementById('strategyCount').textContent = '启用 ' + enabled + ' / ' + total;
+    }
+    strategyList.addEventListener('change', updateStrategyCount);
+    document.querySelector('.strategy-add').addEventListener('click', () => {
+      const card = document.createElement('article');
+      card.className = 'strategy-card';
+      const description = document.createElement('div');
+      description.innerHTML = '<h3>新建的示例规则</h3><p>价格波动超过 2% · 观察窗口 15 分钟</p><small>演示规则 · 默认关闭</small>';
+      const label = document.createElement('label');
+      label.className = 'switch';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.setAttribute('aria-label', '启用新建的示例规则');
+      label.append(input, document.createElement('i'));
+      card.append(description, label);
+      strategyList.append(card);
+      updateStrategyCount();
+      showToast('已添加关闭状态的示例规则');
+    });
+    function acknowledgeAlert(event) {
+      const button = event.target.closest('.alert-ack');
+      if (!button) return;
+      const alertItem = button.closest('.alert-item');
+      const alertKey = alertItem.querySelector('strong').textContent.split(' · ')[0];
+      document.querySelectorAll('.alert-item').forEach(item => {
+        const itemKey = item.querySelector('strong').textContent.split(' · ')[0];
+        if (itemKey === alertKey) {
+          const matchingButton = item.querySelector('.alert-ack');
+          if (matchingButton) {
+            matchingButton.textContent = '已确认';
+            matchingButton.disabled = true;
+          }
+        }
+      });
+      const remainingKeys = new Set([...document.querySelectorAll('.alert-item .alert-ack:not(:disabled)')].map(item => item.closest('.alert-item').querySelector('strong').textContent.split(' · ')[0]));
+      const remaining = remainingKeys.size;
+      document.getElementById('alertCount').textContent = remaining ? remaining + ' 条' : '已清空';
+      document.getElementById('alertsPending').textContent = remaining + ' 条';
+    }
+    document.getElementById('alertList').addEventListener('click', acknowledgeAlert);
+    document.getElementById('fullAlertList').addEventListener('click', acknowledgeAlert);
+
+    document.querySelector('.calendar-save').addEventListener('click', () => {
+      const preferences = [...document.querySelectorAll('[data-reminder]')].map(input => [input.dataset.reminder, input.checked]);
+      try {
+        localStorage.setItem('talon-demo-reminders', JSON.stringify(preferences));
+        showToast('提醒偏好已保存到当前浏览器');
+      } catch {
+        showToast('当前浏览器未开放本地存储');
+      }
+    });
+    try {
+      const savedReminders = JSON.parse(localStorage.getItem('talon-demo-reminders') || '[]');
+      savedReminders.forEach(([key, checked]) => {
+        const input = document.querySelector('[data-reminder="' + key + '"]');
+        if (input) input.checked = checked;
+      });
+    } catch {
+      // Preferences remain available for this page session.
+    }
     showView('market');
     document.addEventListener('keydown', event => { if (event.key === 'Escape') document.getElementById('sidebar').classList.remove('mobile-open'); });
     renderCards(); selectAsset(selectedAsset);
