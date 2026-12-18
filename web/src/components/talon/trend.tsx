@@ -43,7 +43,7 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
         margin={{ top: 5, right: 1, bottom: 3, left: compact ? 1 : 9 }}>
         {!compact && <CartesianGrid vertical={false} strokeDasharray="4 4" />}
         <XAxis hide={compact} dataKey="label" axisLine={false} tickLine={false} tickFormatter={tick}
-          interval="preserveStartEnd" minTickGap={28} fontSize={11} />
+          interval="preserveStartEnd" minTickGap={28} fontSize={11} tick={{ dx: 8 }} />
         <YAxis hide={compact} orientation="right" domain={["dataMin", "dataMax"]} width={72}
           axisLine={false} tickLine={false} tickFormatter={price.format} fontSize={11} />
         {!compact && (
