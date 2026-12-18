@@ -39,6 +39,25 @@ func TestSpotBookSnapshotBridgeCoverageAndDeletion(t *testing.T) {
 	}
 }
 
+func TestSpotBookPreservesRestingOrdersBelowCurrentTick(t *testing.T) {
+	snapshot := DepthSnapshot{
+		Last: 100,
+		Bids: []DepthLevel{{"427.83000000", "0.101"}, {"427.82000000", "0.158"}},
+		Asks: []DepthLevel{{"427.9", "1"}, {"428.0", "1"}},
+	}
+	book, err := NewDepthBook(Spot, "0.1", snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.Apply(DepthUpdate{First: 101, Last: 101, At: 1, Bids: []DepthLevel{{"427.83", "0"}}}); err != nil {
+		t.Fatal(err)
+	}
+	view := book.View(1)
+	if view.Status != "OK" || math.Abs(view.Bid-427.82) > 1e-9 || math.Abs(view.Ask-427.9) > 1e-9 {
+		t.Fatalf("wrong prices after cancellation: %+v", view)
+	}
+}
+
 func TestPerpetualBookUsesPreviousSequenceAndRejectsCross(t *testing.T) {
 	book, err := NewDepthBook(Perpetual, "1", standardDepth())
 	if err != nil {

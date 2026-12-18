@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/big"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -48,6 +49,21 @@ func NewDepthBook(kind Kind, tick string, snapshot DepthSnapshot) (*DepthBook, e
 	if snapshot.Last <= 0 || len(snapshot.Bids) == 0 || len(snapshot.Asks) == 0 || len(snapshot.Bids) > 1000 || len(snapshot.Asks) > 1000 {
 		return nil, errors.New("invalid depth snapshot")
 	}
+	if kind == Spot {
+		// Resting orders may predate a tick increase. Keep their exact price
+		// keys for subsequent updates and cancellations.
+		precision := priceDecimals(tick)
+		for _, levels := range [][]DepthLevel{snapshot.Bids, snapshot.Asks} {
+			for _, level := range levels {
+				precision = max(precision, priceDecimals(level[0]))
+			}
+		}
+		if precision > 24 {
+			return nil, errors.New("invalid depth price precision")
+		}
+		denominator := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(precision)), nil)
+		unit.SetFrac(big.NewInt(1), denominator)
+	}
 	scale, _ := unit.Float64()
 	book := &DepthBook{kind: kind, tick: unit, scale: scale, last: snapshot.Last, lowestBid: math.MaxInt64, bids: map[int64]float64{}, asks: map[int64]float64{}}
 	for _, side := range []struct {
@@ -72,6 +88,11 @@ func NewDepthBook(kind Kind, tick string, snapshot DepthSnapshot) (*DepthBook, e
 		return nil, err
 	}
 	return book, nil
+}
+
+func priceDecimals(price string) int {
+	_, fraction, _ := strings.Cut(price, ".")
+	return len(strings.TrimRight(fraction, "0"))
 }
 
 func (book *DepthBook) level(level DepthLevel) (int64, float64, error) {
