@@ -74,7 +74,7 @@ docker compose up -d --no-build --wait
 | `internal/storage` | SQLite 迁移、交易目录版本和自选 |
 | `internal/exchange/binance`、`internal/ingest` | 市场数据规范化、刷新与重连 |
 | `internal/market` | 市场类型、行情快照与数据质量 |
-| `web` | React、TypeScript、Vite、Ant Design 和静态资源嵌入入口 |
+| `web` | React、TypeScript、Vite、shadcn/ui（Radix）、Tailwind CSS、Motion 和静态资源嵌入入口 |
 | `scripts` | Windows 构建命令 |
 | `docs` | 产品设计、技术契约和版本任务 |
 
