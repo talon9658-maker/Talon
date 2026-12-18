@@ -1,9 +1,9 @@
 "use client"
 
-import { Download } from "lucide-react"
+import { RefreshCw } from "lucide-react"
 import { useEffect } from "react"
-import { useApi, useAction } from "@/hooks/use-api"
-import { stamp, write } from "@/lib/talon"
+import { useApi } from "@/hooks/use-api"
+import { stamp } from "@/lib/talon"
 import { Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts"
 import { CandleShape, candleRange } from "@/components/crypto/candle-shape"
 import { Button } from "@/components/ui/button"
@@ -21,7 +21,6 @@ interface CandlesticksProps extends QuoteProps {
 
 function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
   const { volume } = useWorkspace()
-  const action = useAction()
   const key = asset.id + ":" + period
   const history = useApi(key, 60000, loadBars)
   const { refresh } = history
@@ -90,12 +89,9 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
     </> : <p className="my-auto text-xs text-muted-foreground">暂无完整 K 线</p>}
     {!compact && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
       <span>UTC · 已收盘 · 更新于 {stamp(result.asOf)}</span>
-      {result.gaps > 0 && <Button variant="outline" size="xs" disabled={action.busy}
-        title={stamp(result.from) + " 至 " + stamp(result.to)} onClick={() => action.run(async () => {
-          await write("bars/backfill?" + result.query, undefined)
-          window.dispatchEvent(new Event("talon:bars:" + key))
-        }, "已重新读取历史行情")}><Download />补采 {result.gaps} 段缺口</Button>}
-      <span role="status">{action.notice}</span>
+      {result.gaps > 0 && <span role="status">{result.warning || "历史数据仍有 " + result.gaps + " 段缺口"}</span>}
+      {result.warning && <Button variant="outline" size="xs"
+        onClick={() => window.dispatchEvent(new Event("talon:bars:" + key))}><RefreshCw />重试</Button>}
     </div>}
     </>
   )

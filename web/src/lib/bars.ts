@@ -1,4 +1,4 @@
-import { request } from "./talon"
+import { message, request, write } from "./talon"
 
 export const periods = ["5m", "15m", "1H", "4H", "1D", "1W"] as const
 export type Period = typeof periods[number]
@@ -50,6 +50,33 @@ export function aggregateBars(bars: Bar[], period: Period, from: number, to: num
   return visible.some((row) => row.openClose) ? visible : []
 }
 
+interface BarResponse {
+  data: Bar[]
+  gaps: unknown[]
+  as_of: number
+}
+
+// Go accepts one history repair at a time. A card and the main chart can request the same window.
+let queue = Promise.resolve()
+const pending = new Map<string, { task: Promise<BarResponse>, readers: AbortSignal[] }>()
+
+function fillHistory(query: string, signal: AbortSignal) {
+  const existing = pending.get(query)
+  if (existing) {
+    existing.readers.push(signal)
+    return existing.task
+  }
+  const readers = [signal]
+  const task = queue.then(() => {
+    if (readers.every((reader) => reader.aborted)) throw new DOMException("Aborted", "AbortError")
+    return write<BarResponse>("bars/backfill?" + query, undefined)
+  })
+  pending.set(query, { task, readers })
+  const finish = () => { pending.delete(query) }
+  queue = task.then(finish, finish)
+  return task
+}
+
 export async function loadBars(key: string, signal: AbortSignal) {
   const [id, interval] = key.split(":")
   const period = interval as Period
@@ -59,6 +86,14 @@ export async function loadBars(key: string, signal: AbortSignal) {
   const to = Math.floor((Date.now() - offset) / step) * step + offset
   const from = to - step * 59
   const query = new URLSearchParams({ instrument_id: id, interval: period === "1W" ? "1d" : period.toLowerCase(), from: String(from), to: String(to) }).toString()
-  const result = await request<{ data: Bar[], gaps: unknown[], as_of: number }>("bars?" + query, { signal })
-  return { rows: aggregateBars(result.data ?? [], period, from, to), asOf: result.as_of, gaps: result.gaps?.length ?? 0, query, from, to }
+  let result = await request<BarResponse>("bars?" + query, { signal })
+  let warning = ""
+  if (result.gaps?.length && !signal.aborted) {
+    try {
+      result = await fillHistory(query, signal)
+    } catch (error) {
+      warning = message(error)
+    }
+  }
+  return { rows: aggregateBars(result.data ?? [], period, from, to), asOf: result.as_of, gaps: result.gaps?.length ?? 0, warning }
 }

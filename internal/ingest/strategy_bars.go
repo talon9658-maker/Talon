@@ -17,7 +17,13 @@ type strategyBarLookback struct {
 
 const strategyCoreHours = int64(7 * 24)
 
-var backgroundStrategyBars = []strategyBarLookback{{"1d", 31}, {"4h", 181}, {"1h", strategyCoreHours}, {"5m", 22}}
+// Keep enough closed bars for 40 visible candles and the first MA20 value.
+const chartLookback = 40 + 19
+
+var backgroundStrategyBars = []strategyBarLookback{
+	{"1d", chartLookback}, {"4h", 181}, {"1h", strategyCoreHours},
+	{"5m", chartLookback}, {"15m", chartLookback},
+}
 
 func runStrategyBars(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, logger *slog.Logger) {
 	for wait(ctx, time.Minute) {
