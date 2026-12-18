@@ -27,6 +27,8 @@ type StrategyAlert struct {
 	ResolvedAt     *int64      `json:"resolved_at"`
 	MutedUntil     *int64      `json:"muted_until"`
 	Revision       int         `json:"revision"`
+	Severity       string      `json:"severity"`
+	UpgradedAt     *int64      `json:"upgraded_at"`
 }
 
 type StrategyAlertAction struct {
@@ -45,14 +47,14 @@ type StrategyAlertActionRecord struct {
 
 const strategyAlertSelect = `SELECT a.id,s.id,r.id,r.name,s.version,i.id,i.symbol,i.kind,s.cutoff_at,a.created_at,
 	CASE WHEN s.recovered_at IS NULL THEN 'active' ELSE 'recovered' END,s.recovered_at,
-	a.acknowledged_at,a.ignored_at,a.resolved_at,a.muted_until,a.revision
+	a.acknowledged_at,a.ignored_at,a.resolved_at,a.muted_until,a.revision,'P'||a.severity,a.upgraded_at
 	FROM strategy_alert a JOIN strategy_signal s ON s.id=a.signal_id
 	JOIN strategy_rule r ON r.id=s.rule_id JOIN instrument i ON i.id=s.instrument_id`
 
 func scanStrategyAlert(row rowScanner) (StrategyAlert, error) {
 	var alert StrategyAlert
 	err := row.Scan(&alert.ID, &alert.SignalID, &alert.RuleID, &alert.Name, &alert.Version, &alert.InstrumentID, &alert.Symbol, &alert.Market,
-		&alert.CutoffAt, &alert.CreatedAt, &alert.ConditionState, &alert.RecoveredAt, &alert.AcknowledgedAt, &alert.IgnoredAt, &alert.ResolvedAt, &alert.MutedUntil, &alert.Revision)
+		&alert.CutoffAt, &alert.CreatedAt, &alert.ConditionState, &alert.RecoveredAt, &alert.AcknowledgedAt, &alert.IgnoredAt, &alert.ResolvedAt, &alert.MutedUntil, &alert.Revision, &alert.Severity, &alert.UpgradedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return alert, ErrNotFound
 	}
@@ -134,8 +136,14 @@ func (store *Store) ApplyStrategyAlertAction(ctx context.Context, id int64, chan
 				return nil
 			}
 			alert.MutedUntil = &change.Until
+			if _, err := tx.ExecContext(ctx, `UPDATE strategy_outbox SET suppressed_at=? WHERE signal_id=? AND delivered_at IS NULL AND suppressed_at IS NULL AND expires_at>=?`, now, alert.SignalID, now); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE strategy_external SET status='muted',last_status='alert_muted'
 				WHERE signal_id=? AND status='pending' AND expires_at>?`, alert.SignalID, now); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE strategy_external SET retry_suppressed=1,last_status='alert_muted' WHERE signal_id=? AND status='sending' AND retry_suppressed=0`, alert.SignalID); err != nil {
 				return err
 			}
 		default:

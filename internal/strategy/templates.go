@@ -47,6 +47,10 @@ func Templates() []Template {
 	rows[4].Note = "持仓历史分位缺少 30 天覆盖时保持未知。"
 	rows[7].Note = "官方重大政策到达时自动生成站内情报提醒。本模板可另存为自选资产的分钟级观察规则。"
 	rows[8].Note = "来源覆盖未连续确认时保持未知。"
+	strongMove := or(spot("I01.return", "5m", "gte", "0.10"), spot("I01.return", "5m", "lte", "-0.10"))
+	rows[8].Tree.Escalation = &strongMove
+	strongSelloff := spot("I01.return", "5m", "lte", "-0.06")
+	rows[9].Tree.Escalation = &strongSelloff
 	rows[10].Note = "验收示例。使用滚动 24h 和 7d 小时线；最近三个完整 5m 桶须分别为正。任一必要证据缺失不确认。"
 	for index := range rows {
 		switch rows[index].ID {

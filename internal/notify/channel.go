@@ -99,6 +99,7 @@ func dialPublic(ctx context.Context, network, address string) (net.Conn, error) 
 }
 
 type Message struct {
+	Severity string `json:"severity,omitempty"`
 	ID       string `json:"id"`
 	Title    string `json:"title"`
 	Symbol   string `json:"symbol"`
@@ -115,6 +116,9 @@ type Result struct {
 func (channel Channel) Deliver(ctx context.Context, message Message, now time.Time) Result {
 	var payload any = message
 	if channel.Kind == "feishu" {
+		if message.Severity != "" {
+			message.Title = "[" + message.Severity + "] " + message.Title
+		}
 		payload = map[string]any{"msg_type": "text", "content": map[string]string{"text": fmt.Sprintf("TALON 策略告警\n%s · %s · v%d\n窗口 %s\n通知 %s", message.Title, message.Symbol, message.Version, time.UnixMilli(message.CutoffAt).UTC().Format(time.RFC3339), message.ID)}}
 	}
 	body, err := json.Marshal(payload)

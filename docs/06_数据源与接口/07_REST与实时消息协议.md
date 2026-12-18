@@ -81,7 +81,11 @@
 
 `/quotes` 的 `sort` 支持 `id`，以及 `last`、`change_24h`、`quote_volume` 加 `_asc` 或 `_desc`。价格指标使用十进制精确比较，并列按 ID 升序，陈旧、缺报价或缺排序值的目录项置后。快照固定 `snapshot_id`、`as_of`、源状态及报价，游标须沿用原排序、筛选和页大小。快照有效期 30 秒，最多保留 8 份，每份最多 4096 项，同时最多构建 2 份。过期、被淘汰或查询条件变化返回 409，客户端从第一页重取。省略 `sort` 继续使用原数值游标，各页单独读取实时数据。缺报价的交易对仍计入本页目录分母。重复 ID 去重，未知 ID 和跨市场 ID 不计入分母。
 
-`/alerts` 列出已投递到站内的策略提醒。`condition_state` 来自信号的恢复记录。`resolved_at` 表示人工处理完成。`mute` 仅影响对应信号尚在队列中的外部送达，已进行的投递保留原状态，静默期间被抑制的投递到期后不会补发。策略范围的静默继续使用 `/strategies/{id}/mute/{minutes}`。
+`/alerts` 列出已投递到站内的策略提醒。`condition_state` 来自信号的恢复记录。`resolved_at` 表示人工处理完成。`mute` 抑制该信号待发站内升级和外部送达，已进行的投递保留原状态，失败后的重试亦受静默约束。解除静默后被抑制的投递不会补发。策略范围的静默继续使用 `/strategies/{id}/mute/{minutes}`。
+
+策略定义可选 `escalation` 条件节点，随版本、哈希、导入导出及回滚保存，与 root、final 共用指标和复杂度校验。预览行返回该节点的三值证据。初次确认 root 与 final（如配置）均为 TRUE，且 escalation 为 TRUE 时，直接判为 P1，否则为 P2。已触发信号在连续已知窗口满足主条件、确认窗口数和升级条件后，可由 P2 升为 P1 一次。未知、断档与恢复后的新信号遵循原确认及冷却规则。升级绕过本信号冷却，遵守策略、告警和渠道静默。P1 排队时抑制同一信号尚未送出的 P2。S026 新模板采用绝对 5m 涨跌幅 ≥10% 作为升级条件，S031 采用 5m 跌幅 ≥6%。历史策略版本省略该条件时维持 P2。`GET /alerts/{id}/actions` 的 `escalate` 记录升级后的提醒修订号和送达时间。
+
+信号列表及详情新增 `severity`、`severity_delivery`（当前严重度的站内送达状态）和可选 `escalation`（升级窗口 cutoff_at、evaluated_at、冻结 evidence）。历史查询按 as_of 隔离升级证据；旧 delivery 继续反映是否已有站内提醒。站内告警新增 `severity` 和 `upgraded_at`（该提醒从 P2 升到 P1 的送达时间，首次即 P1 时为空）。原提醒 ID、人工确认/处理状态和信号追踪保留，送达升级时 revision 加一。外部送达列表每渠道、每严重度独立记录 severity、状态与尝试次数，Webhook 消息新增 severity。观察模式记录严重度证据。迁移 053 将旧提醒与待发记录标记为 P2。
 
 事件详情的 `revision_id` 与 `direction_review` 按 `as_of` 返回。方向可为 `positive`、`negative`、`neutral` 或 `unknown`；`note` 不能为空且最多 480 UTF-8 字节。核验不发送通知、不触发补采。`confirmed_negative_news` 在 24h 跟踪源覆盖完整且相关方向明确时，按事件去重统计人工确认负面且重要度 ≥70 的条目，附事件编号。任何源覆盖不足、相关报道仍待核验或达到扫描上限时均返回 `UNKNOWN`。雷达的 `news_impact_state` 说明是否能使用新闻因子。
 

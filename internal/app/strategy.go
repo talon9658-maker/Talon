@@ -281,6 +281,7 @@ type previewRow struct {
 	Symbol       string             `json:"symbol"`
 	Evidence     strategy.Evidence  `json:"evidence"`
 	Final        *strategy.Evidence `json:"final,omitempty"`
+	Escalation   *strategy.Evidence `json:"escalation,omitempty"`
 }
 
 func previewStrategy(ctx context.Context, store *storage.Store, tree strategy.Tree, ids []string, asOf int64) ([]previewRow, error) {
@@ -299,7 +300,7 @@ func scanStrategy(ctx context.Context, store *storage.Store, tree strategy.Tree,
 	var cachedNews storage.DirectionalNewsWindow
 	var newsErr error
 	newsLoaded := false
-	policyWatch := tree.Scope == "watch" && onlyPolicyLeaves(tree.Root) && (tree.Final == nil || onlyPolicyLeaves(*tree.Final))
+	policyWatch := tree.Scope == "watch" && onlyPolicyLeaves(tree.Root) && (tree.Final == nil || onlyPolicyLeaves(*tree.Final)) && (tree.Escalation == nil || onlyPolicyLeaves(*tree.Escalation))
 	for after := int64(0); ; {
 		rows, err := store.Instruments(ctx, marketKind, after, 500)
 		if err != nil {
@@ -340,6 +341,10 @@ func scanStrategy(ctx context.Context, store *storage.Store, tree strategy.Tree,
 			if tree.Final != nil {
 				final := strategy.Evaluate(*tree.Final, asOf, read)
 				row.Final = &final
+			}
+			if tree.Escalation != nil {
+				stronger := strategy.Evaluate(*tree.Escalation, asOf, read)
+				row.Escalation = &stronger
 			}
 			result = append(result, row)
 			if limit > 0 && len(result) == limit {

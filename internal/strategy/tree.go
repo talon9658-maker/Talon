@@ -39,6 +39,7 @@ type Tree struct {
 	InstrumentIDs  []string `json:"instrument_ids,omitempty"`
 	Root           Node     `json:"root"`
 	Final          *Node    `json:"final,omitempty"`
+	Escalation     *Node    `json:"escalation,omitempty"`
 }
 
 type Observation struct {
@@ -124,7 +125,12 @@ func Validate(tree Tree) error {
 		return err
 	}
 	if tree.Final != nil {
-		return validateNode(*tree.Final, 1, &count)
+		if err := validateNode(*tree.Final, 1, &count); err != nil {
+			return err
+		}
+	}
+	if tree.Escalation != nil {
+		return validateNode(*tree.Escalation, 1, &count)
 	}
 	return nil
 }

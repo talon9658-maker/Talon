@@ -12,6 +12,10 @@ import (
 )
 
 func (store *Store) RecordStrategyEvaluation(ctx context.Context, rule StrategyRule, instrumentID string, cutoff, calculatedAt, step int64, evidence strategy.Evidence, final *strategy.Evidence) error {
+	return store.RecordStrategyEvaluationWithEscalation(ctx, rule, instrumentID, cutoff, calculatedAt, step, evidence, final, nil)
+}
+
+func (store *Store) RecordStrategyEvaluationWithEscalation(ctx context.Context, rule StrategyRule, instrumentID string, cutoff, calculatedAt, step int64, evidence strategy.Evidence, final, escalation *strategy.Evidence) error {
 	ruleID, err := strconv.ParseInt(rule.ID, 10, 64)
 	if err != nil {
 		return err
@@ -43,6 +47,7 @@ func (store *Store) RecordStrategyEvaluation(ctx context.Context, rule StrategyR
 		if cutoff <= last {
 			return nil
 		}
+		continuous := last > 0 && cutoff-last == step && streak > 0
 		if cutoff-last != step || evidence.Truth != strategy.True {
 			streak = 0
 		}
@@ -59,7 +64,20 @@ func (store *Store) RecordStrategyEvaluation(ctx context.Context, rule StrategyR
 		if evidence.Truth == strategy.True {
 			streak = min(streak+1, rule.Tree.ConfirmWindows)
 		}
-		if streak == rule.Tree.ConfirmWindows && !open.Valid && cutoff >= cooldown && (final == nil || final.Truth == strategy.True) {
+		confirmed := streak == rule.Tree.ConfirmWindows && (final == nil || final.Truth == strategy.True)
+		strong := rule.Tree.Escalation != nil && escalation != nil && escalation.Truth == strategy.True
+		if confirmed && open.Valid && continuous && strong {
+			inserted, err := recordStrategyEscalation(ctx, tx, open.Int64, cutoff, calculatedAt, evidence, final, *escalation)
+			if err != nil {
+				return err
+			}
+			if inserted && state == "enabled" {
+				if err := store.queueStrategyNotification(ctx, tx, open.Int64, 1, calculatedAt, mutedUntil); err != nil {
+					return err
+				}
+			}
+		}
+		if confirmed && !open.Valid && cutoff >= cooldown {
 			mode := "observation"
 			if state == "enabled" {
 				mode = "strict"
@@ -78,6 +96,13 @@ func (store *Store) RecordStrategyEvaluation(ctx context.Context, rule StrategyR
 				return err
 			}
 			open = sql.NullInt64{Int64: signal, Valid: true}
+			severity := 2
+			if strong {
+				if _, err := recordStrategyEscalation(ctx, tx, signal, cutoff, calculatedAt, evidence, final, *escalation); err != nil {
+					return err
+				}
+				severity = 1
+			}
 			if err := freezeSectorTrack(ctx, tx, signal, instrument, calculatedAt); err != nil {
 				return err
 			}
@@ -88,15 +113,7 @@ func (store *Store) RecordStrategyEvaluation(ctx context.Context, rule StrategyR
 				}
 			}
 			if mode == "strict" {
-				expires := calculatedAt + int64(30*time.Minute/time.Millisecond)
-				var suppressed any
-				if mutedUntil > calculatedAt {
-					suppressed = calculatedAt
-				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO strategy_outbox(signal_id,channel,created_at,expires_at,suppressed_at) VALUES(?,'station',?,?,?)`, signal, calculatedAt, expires, suppressed); err != nil {
-					return err
-				}
-				if err := store.queueExternal(ctx, tx, signal, calculatedAt, expires, suppressed != nil); err != nil {
+				if err := store.queueStrategyNotification(ctx, tx, signal, severity, calculatedAt, mutedUntil); err != nil {
 					return err
 				}
 				if err := promoteOnStrategy(ctx, tx, instrument, calculatedAt); err != nil {
@@ -108,6 +125,57 @@ func (store *Store) RecordStrategyEvaluation(ctx context.Context, rule StrategyR
 			DO UPDATE SET cutoff_at=excluded.cutoff_at,streak=excluded.streak,open_signal=excluded.open_signal,cooldown_until=excluded.cooldown_until`, ruleID, rule.Version, instrument, currentRevision, cutoff, streak, open, cooldown)
 		return err
 	})
+}
+
+func recordStrategyEscalation(ctx context.Context, tx *sql.Tx, signal, cutoff, calculatedAt int64, root strategy.Evidence, final *strategy.Evidence, escalation strategy.Evidence) (bool, error) {
+	frozen := strategy.Evidence{Node: "严重度升级", Truth: strategy.True, Children: []strategy.Evidence{root}}
+	if final != nil {
+		frozen.Children = append(frozen.Children, *final)
+	}
+	frozen.Children = append(frozen.Children, escalation)
+	body, err := json.Marshal(frozen)
+	if err != nil {
+		return false, err
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO strategy_signal_escalation(signal_id,cutoff_at,evaluated_at,evidence) VALUES(?,?,?,?) ON CONFLICT(signal_id) DO NOTHING`, signal, cutoff, calculatedAt, string(body))
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}
+
+func (store *Store) queueStrategyNotification(ctx context.Context, tx *sql.Tx, signal int64, severity int, now, mutedUntil int64) error {
+	expires := now + (30 * time.Minute).Milliseconds()
+	if severity == 1 {
+		if _, err := tx.ExecContext(ctx, "UPDATE strategy_outbox SET suppressed_at=? WHERE signal_id=? AND severity=2 AND delivered_at IS NULL AND suppressed_at IS NULL", now, signal); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE strategy_external SET status='muted',last_status='superseded_by_p1' WHERE signal_id=? AND severity=2 AND status='pending'", signal); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE strategy_external SET retry_suppressed=1,last_status='superseded_by_p1' WHERE signal_id=? AND severity=2 AND status='sending' AND retry_suppressed=0", signal); err != nil {
+			return err
+		}
+	}
+	var suppressed any
+	reason := ""
+	if mutedUntil > now {
+		suppressed = now
+		reason = "strategy_muted"
+	}
+	var alertMuted bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM strategy_alert WHERE signal_id=? AND muted_until>?)`, signal, now).Scan(&alertMuted); err != nil {
+		return err
+	}
+	if alertMuted {
+		suppressed = now
+		reason = "alert_muted"
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO strategy_outbox(signal_id,channel,created_at,expires_at,suppressed_at,severity) VALUES(?,'station',?,?,?,?)`, signal, now, expires, suppressed, severity); err != nil {
+		return err
+	}
+	return store.queueExternal(ctx, tx, signal, severity, now, expires, reason)
 }
 
 func promoteOnStrategy(ctx context.Context, tx *sql.Tx, id, now int64) error {
@@ -126,37 +194,56 @@ func (store *Store) DeliverStrategyAlerts(ctx context.Context, now int64) error 
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO strategy_alert(signal_id,created_at) SELECT o.signal_id,? FROM strategy_outbox o
-			WHERE o.delivered_at IS NULL AND o.suppressed_at IS NULL AND o.expires_at>=? ORDER BY o.id LIMIT 200 ON CONFLICT DO NOTHING`, now, now)
+		_, err = tx.ExecContext(ctx, `INSERT INTO strategy_alert(signal_id,created_at,severity)
+			SELECT pending.signal_id,?1,MAX(pending.severity) FROM (
+				SELECT id,signal_id,severity FROM strategy_outbox
+				WHERE delivered_at IS NULL AND suppressed_at IS NULL AND expires_at>=?1 ORDER BY id LIMIT 200
+			) pending GROUP BY pending.signal_id
+			ON CONFLICT(signal_id) DO UPDATE SET severity=excluded.severity,upgraded_at=?1,revision=revision+1
+			WHERE excluded.severity<strategy_alert.severity`, now)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE strategy_outbox SET delivered_at=? WHERE delivered_at IS NULL
-			AND EXISTS(SELECT 1 FROM strategy_alert a WHERE a.signal_id=strategy_outbox.signal_id)`, now)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO strategy_alert_action_history(alert_id,action,revision,occurred_at)
+			SELECT id,'escalate',revision,upgraded_at FROM strategy_alert a WHERE upgraded_at=? AND severity=1
+			AND NOT EXISTS(SELECT 1 FROM strategy_alert_action_history h WHERE h.alert_id=a.id AND h.action='escalate' AND h.revision=a.revision)`, now); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE strategy_outbox SET delivered_at=?1 WHERE id IN (
+			SELECT id FROM strategy_outbox WHERE delivered_at IS NULL AND suppressed_at IS NULL AND expires_at>=?1 ORDER BY id LIMIT 200)`, now)
 		return err
 	})
 }
 
 type StrategySignal struct {
-	ID               string             `json:"id"`
-	RuleID           string             `json:"rule_id"`
-	Name             string             `json:"name"`
-	Symbol           string             `json:"symbol"`
-	InstrumentID     string             `json:"instrument_id"`
-	AssetID          string             `json:"asset_id"`
-	Market           market.Kind        `json:"market"`
-	Version          int                `json:"version"`
-	Digest           string             `json:"sha256"`
-	Mode             string             `json:"mode"`
-	CutoffAt         int64              `json:"cutoff_at"`
-	EvaluatedAt      int64              `json:"evaluated_at"`
-	RecoveredAt      *int64             `json:"recovered_at"`
-	RecoveredCutoff  *int64             `json:"recovered_cutoff_at"`
-	RecoveryEvidence *strategy.Evidence `json:"recovery_evidence"`
-	AlertID          *string            `json:"alert_id"`
-	AcknowledgedAt   *int64             `json:"acknowledged_at"`
-	Delivery         string             `json:"delivery"`
-	Evidence         strategy.Evidence  `json:"evidence"`
+	ID               string              `json:"id"`
+	RuleID           string              `json:"rule_id"`
+	Name             string              `json:"name"`
+	Symbol           string              `json:"symbol"`
+	InstrumentID     string              `json:"instrument_id"`
+	AssetID          string              `json:"asset_id"`
+	Market           market.Kind         `json:"market"`
+	Version          int                 `json:"version"`
+	Digest           string              `json:"sha256"`
+	Mode             string              `json:"mode"`
+	CutoffAt         int64               `json:"cutoff_at"`
+	EvaluatedAt      int64               `json:"evaluated_at"`
+	RecoveredAt      *int64              `json:"recovered_at"`
+	RecoveredCutoff  *int64              `json:"recovered_cutoff_at"`
+	RecoveryEvidence *strategy.Evidence  `json:"recovery_evidence"`
+	AlertID          *string             `json:"alert_id"`
+	AcknowledgedAt   *int64              `json:"acknowledged_at"`
+	Delivery         string              `json:"delivery"`
+	Evidence         strategy.Evidence   `json:"evidence"`
+	Severity         string              `json:"severity"`
+	SeverityDelivery string              `json:"severity_delivery"`
+	Escalation       *StrategyEscalation `json:"escalation,omitempty"`
+}
+
+type StrategyEscalation struct {
+	CutoffAt    int64             `json:"cutoff_at"`
+	EvaluatedAt int64             `json:"evaluated_at"`
+	Evidence    strategy.Evidence `json:"evidence"`
 }
 
 type StrategySignalFilter struct {
@@ -196,10 +283,16 @@ func (store *Store) strategySignalAt(ctx context.Context, id, now int64, histori
 func (store *Store) queryStrategySignals(ctx context.Context, now int64, filter StrategySignalFilter, limit int, id int64, historical bool) ([]StrategySignal, error) {
 	query := `SELECT s.id,r.id,r.name,i.symbol,i.id,i.asset_id,i.kind,s.version,v.sha256,s.mode,s.cutoff_at,s.evaluated_at,s.recovered_at,s.recovered_cutoff_at,s.recovery_evidence,a.id,a.created_at,a.acknowledged_at,
 		CASE WHEN a.id IS NOT NULL AND (?2=0 OR a.created_at<=?1) THEN 'delivered' WHEN o.suppressed_at IS NOT NULL AND (?2=0 OR o.suppressed_at<=?1) THEN 'muted'
-		WHEN o.expires_at<?1 THEN 'expired' WHEN o.id IS NOT NULL THEN 'pending' ELSE 'observation' END,s.evidence
+		WHEN o.expires_at<?1 THEN 'expired' WHEN o.id IS NOT NULL THEN 'pending' ELSE 'observation' END,s.evidence,
+		CASE WHEN e.signal_id IS NOT NULL THEN 'P1' ELSE 'P2' END,
+		CASE WHEN o.delivered_at IS NOT NULL AND (?2=0 OR o.delivered_at<=?1) THEN 'delivered'
+		WHEN o.suppressed_at IS NOT NULL AND (?2=0 OR o.suppressed_at<=?1) THEN 'muted'
+		WHEN o.expires_at<?1 THEN 'expired' WHEN o.id IS NOT NULL THEN 'pending' ELSE 'observation' END,e.cutoff_at,e.evaluated_at,e.evidence
 		FROM strategy_signal s JOIN strategy_rule r ON r.id=s.rule_id JOIN instrument i ON i.id=s.instrument_id
 		JOIN strategy_version v ON (v.rule_id,v.version)=(s.rule_id,s.version)
-		LEFT JOIN strategy_alert a ON a.signal_id=s.id LEFT JOIN strategy_outbox o ON o.signal_id=s.id WHERE 1=1`
+		LEFT JOIN strategy_signal_escalation e ON e.signal_id=s.id AND (?2=0 OR e.evaluated_at<=?1)
+		LEFT JOIN strategy_alert a ON a.signal_id=s.id
+		LEFT JOIN strategy_outbox o ON o.signal_id=s.id AND o.severity=CASE WHEN e.signal_id IS NOT NULL THEN 1 ELSE 2 END WHERE 1=1`
 	args := []any{now, historical}
 	if historical {
 		query += ` AND s.evaluated_at<=?1`
@@ -228,7 +321,9 @@ func (store *Store) queryStrategySignals(ctx context.Context, now int64, filter 
 		var raw string
 		var recovery sql.NullString
 		var alertCreated sql.NullInt64
-		if err := rows.Scan(&signal.ID, &signal.RuleID, &signal.Name, &signal.Symbol, &signal.InstrumentID, &signal.AssetID, &signal.Market, &signal.Version, &signal.Digest, &signal.Mode, &signal.CutoffAt, &signal.EvaluatedAt, &signal.RecoveredAt, &signal.RecoveredCutoff, &recovery, &signal.AlertID, &alertCreated, &signal.AcknowledgedAt, &signal.Delivery, &raw); err != nil {
+		var escalationCutoff, escalationAt sql.NullInt64
+		var escalationEvidence sql.NullString
+		if err := rows.Scan(&signal.ID, &signal.RuleID, &signal.Name, &signal.Symbol, &signal.InstrumentID, &signal.AssetID, &signal.Market, &signal.Version, &signal.Digest, &signal.Mode, &signal.CutoffAt, &signal.EvaluatedAt, &signal.RecoveredAt, &signal.RecoveredCutoff, &recovery, &signal.AlertID, &alertCreated, &signal.AcknowledgedAt, &signal.Delivery, &raw, &signal.Severity, &signal.SeverityDelivery, &escalationCutoff, &escalationAt, &escalationEvidence); err != nil {
 			return nil, err
 		}
 		if historical {
@@ -247,6 +342,12 @@ func (store *Store) queryStrategySignals(ctx context.Context, now int64, filter 
 		}
 		if recovery.Valid {
 			if err := json.Unmarshal([]byte(recovery.String), &signal.RecoveryEvidence); err != nil {
+				return nil, err
+			}
+		}
+		if escalationEvidence.Valid {
+			signal.Escalation = &StrategyEscalation{CutoffAt: escalationCutoff.Int64, EvaluatedAt: escalationAt.Int64}
+			if err := json.Unmarshal([]byte(escalationEvidence.String), &signal.Escalation.Evidence); err != nil {
 				return nil, err
 			}
 		}

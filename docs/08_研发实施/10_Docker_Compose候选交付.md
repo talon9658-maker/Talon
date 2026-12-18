@@ -7,7 +7,7 @@
 | 日常实例 | `talon-local:1.0-preview-local.42-review.1`，项目 `talon`，`127.0.0.1:18760`，卷 `talon_talon_data`，活动目录 `/data/workspace-local-042`。容器健康，现货实时行情和 BTC 闭合分钟 K 线补采已验证，永续 REST 返回 `403` |
 | `.14` 交付 ZIP | SHA-256 `f8eec8e4790a986620a45b8f5282182bd1cba9c3973b274498443446e638c31e`；此前已验证同机 Docker Desktop 导入、迁移 035 和历史新闻回读，并用合成 WebSocket 回放核验重启后的完整小时检查点 |
 | `.15` | 此前的中间构建已生成 `bin/release/TALON-1.0-preview-docker.15-linux-amd64-compose.zip`，保留但不是验收候选，未部署 |
-| 当前源码 | 默认 `dev` 标签，迁移已至 052。统一事件时间线、不可变策略版本操作、通知渠道启停和策略告警动作历史已进入接口验证。隔离演练和下列候选 ZIP 对应 036–039 |
+| 当前源码 | 默认 `dev` 标签，迁移已至 053。官方公告采集、策略 P2 → P1 升级、不可变策略版本操作、通知渠道启停和策略告警动作审计已进入接口验证。隔离演练和下列候选 ZIP 对应 036–039 |
 | 合并候选 | `1.0-preview-compose`，未替换日常实例。见下方交付证据；不属于正式发布 |
 
 `.14` 升级到 042 时保留了旧目录 `/data/workspace-trade-checkpoint`、旧镜像和完整恢复点 `talon-20261215T073024Z-HQMF4NUAQURCIRGTAZIUOWUFOI`。更早的 `/data/workspace-market-breadth` 及恢复点 `talon-20261215T054213Z-P5NNB3GBX2UVM22PVGGLDREIRK` 继续保留。

@@ -116,7 +116,7 @@ func evaluateStrategyWindow(ctx context.Context, store *storage.Store, rule stor
 		return err
 	}
 	for _, row := range rows {
-		if err := store.RecordStrategyEvaluation(ctx, rule, row.InstrumentID, cutoff, asOf, step, row.Evidence, row.Final); err != nil {
+		if err := store.RecordStrategyEvaluationWithEscalation(ctx, rule, row.InstrumentID, cutoff, asOf, step, row.Evidence, row.Final, row.Escalation); err != nil {
 			return err
 		}
 	}

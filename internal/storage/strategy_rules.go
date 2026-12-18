@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 	"talon/internal/strategy"
+	"time"
 )
 
 type StrategyRule struct {
@@ -40,12 +41,25 @@ func scanRule(row rowScanner) (StrategyRule, error) {
 }
 
 func (store *Store) SetStrategyMute(ctx context.Context, id, until int64) error {
-	var updated int64
-	err := store.db.QueryRowContext(ctx, `UPDATE strategy_rule SET muted_until=? WHERE id=? RETURNING id`, until, id).Scan(&updated)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	return err
+	return transact(ctx, store.db, func(tx *sql.Tx) error {
+		var updated int64
+		err := tx.QueryRowContext(ctx, `UPDATE strategy_rule SET muted_until=? WHERE id=? RETURNING id`, until, id).Scan(&updated)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		now := time.Now().UnixMilli()
+		if err != nil || until <= now {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE strategy_outbox SET suppressed_at=? WHERE delivered_at IS NULL AND suppressed_at IS NULL AND expires_at>=? AND signal_id IN (SELECT id FROM strategy_signal WHERE rule_id=?)`, now, now, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE strategy_external SET status='muted',last_status='strategy_muted' WHERE status='pending' AND expires_at>? AND signal_id IN (SELECT id FROM strategy_signal WHERE rule_id=?)`, now, id); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE strategy_external SET retry_suppressed=1,last_status='strategy_muted' WHERE status='sending' AND retry_suppressed=0 AND signal_id IN (SELECT id FROM strategy_signal WHERE rule_id=?)`, id)
+		return err
+	})
 }
 
 func (store *Store) StrategyRules(ctx context.Context, active bool) ([]StrategyRule, error) {

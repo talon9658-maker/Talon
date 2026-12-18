@@ -62,7 +62,7 @@ func (store *Store) SetNotificationChannel(ctx context.Context, channel string, 
 				WHERE channel=? AND status='pending'`, channel); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE strategy_external SET retry_suppressed=1 WHERE channel=? AND status='sending'`, channel); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE strategy_external SET retry_suppressed=1,last_status='channel_disabled' WHERE channel=? AND status='sending' AND retry_suppressed=0`, channel); err != nil {
 				return err
 			}
 		}
