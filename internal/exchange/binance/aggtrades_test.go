@@ -13,7 +13,7 @@ func TestAggregateTradesValidatesAndParsesBoundedPage(t *testing.T) {
 			t.Fatalf("unexpected aggregate trade request: %s", request.URL.String())
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		_, _ = writer.Write([]byte(`[{"a":41,"p":"100.25","q":"2","f":51,"l":52,"T":1000,"m":false},{"a":42,"p":"101","q":"1.5","f":53,"l":53,"T":2000,"m":true}]`))
+		_, _ = writer.Write([]byte(`[{"a":41,"p":"100.25","q":"2","f":51,"l":52,"T":1000,"m":false,"M":true},{"a":42,"p":"101","q":"1.5","f":53,"l":53,"T":2000,"m":true,"M":false}]`))
 	}))
 	defer server.Close()
 	client := Client{HTTP: server.Client(), Endpoint: Endpoint{REST: server.URL + "/api/v3"}}

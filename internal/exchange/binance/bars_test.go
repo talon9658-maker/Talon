@@ -50,7 +50,7 @@ func TestCombinedKlineStreamDropsOutOfOrderFrames(t *testing.T) {
 			closed bool
 			close  string
 		}{{end - 10, false, "11"}, {end - 100, false, "9"}, {end, true, "12"}} {
-			frame := fmt.Appendf(nil, `{"stream":"btcusdt@kline_1m","data":{"e":"kline","E":%d,"s":"BTCUSDT","k":{"s":"BTCUSDT","i":"1m","t":%d,"T":%d,"o":"10","h":"12","l":"9","c":%q,"v":"1","q":"10","x":%t}}}`, event.at, start, end-1, event.close, event.closed)
+			frame := fmt.Appendf(nil, `{"stream":"btcusdt@kline_1m","data":{"e":"kline","E":%d,"s":"BTCUSDT","k":{"s":"BTCUSDT","i":"1m","t":%d,"T":%d,"f":41,"L":42,"o":"10","h":"12","l":"9","c":%q,"v":"1","q":"10","x":%t,"V":"0.4","Q":"4"}}}`, event.at, start, end-1, event.close, event.closed)
 			if err := conn.Write(request.Context(), websocket.MessageText, frame); err != nil {
 				return
 			}
@@ -65,6 +65,9 @@ func TestCombinedKlineStreamDropsOutOfOrderFrames(t *testing.T) {
 	err := client.BarStream(ctx, []string{"BTCUSDT"}, "1m", func(symbol string, bar market.Bar) error {
 		if symbol != "BTCUSDT" {
 			t.Errorf("unexpected symbol %q", symbol)
+		}
+		if bar.Low != "9" || bar.BaseVolume != "1" || bar.QuoteVolume != "10" {
+			t.Errorf("incorrect low or total volumes: %+v", bar)
 		}
 		bars = append(bars, bar)
 		if bar.Closed {

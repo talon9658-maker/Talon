@@ -40,6 +40,11 @@ func (client Client) BarStream(ctx context.Context, symbols []string, interval s
 				EventAt int64  `json:"E"`
 				Symbol  string `json:"s"`
 				Kline   struct {
+					// Binance keys are case-sensitive. Bind both cases to prevent
+					// encoding/json from folding L, V and Q onto low and total volumes.
+					LastTradeID int64  `json:"L"`
+					TakerBase   string `json:"V"`
+					TakerQuote  string `json:"Q"`
 					Symbol      string `json:"s"`
 					Interval    string `json:"i"`
 					OpenAt      int64  `json:"t"`

@@ -81,14 +81,17 @@ func (client Client) readStream(ctx context.Context, address string, receive fun
 
 func streamTickers(data []byte) ([]market.Ticker, error) {
 	var raw []struct {
-		Type   string `json:"e"`
-		Symbol string `json:"s"`
-		Last   string `json:"c"`
-		Open   string `json:"o"`
-		Change string `json:"P"`
-		Volume string `json:"q"`
-		Close  int64  `json:"C"`
-		Event  int64  `json:"E"`
+		Type    string `json:"e"`
+		Symbol  string `json:"s"`
+		Last    string `json:"c"`
+		Open    string `json:"o"`
+		OpenAt  int64  `json:"O"`
+		Delta   string `json:"p"`
+		Change  string `json:"P"`
+		LastQty string `json:"Q"`
+		Volume  string `json:"q"`
+		Close   int64  `json:"C"`
+		Event   int64  `json:"E"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err

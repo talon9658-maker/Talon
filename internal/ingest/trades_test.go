@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -51,8 +52,9 @@ func TestTradeCollectorRestoresCheckpointFromSQLiteOnFirstFrame(t *testing.T) {
 		}
 		defer conn.CloseNow()
 		for index := int64(0); index < 3; index++ {
-			data := map[string]any{"e": "aggTrade", "s": "BTCUSDT", "a": index + 10, "T": base + index*minute + 1000, "p": "100", "q": "2", "m": false}
-			if err := wsjson.Write(ctx, conn, map[string]any{"data": data}); err != nil {
+			stamp := base + index*minute + 1000
+			frame := fmt.Appendf(nil, `{"data":{"e":"aggTrade","E":%d,"s":"BTCUSDT","a":%d,"T":%d,"p":"100","q":"2","m":false,"M":true}}`, stamp+10, index+10, stamp)
+			if err := conn.Write(ctx, websocket.MessageText, frame); err != nil {
 				return
 			}
 		}

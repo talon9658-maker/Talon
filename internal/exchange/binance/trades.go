@@ -34,12 +34,14 @@ func (client Client) TradeStream(ctx context.Context, symbols []string, receive 
 		var raw struct {
 			Data struct {
 				Type       string `json:"e"`
+				EventAt    int64  `json:"E"`
 				Symbol     string `json:"s"`
 				ID         int64  `json:"a"`
 				ObservedAt int64  `json:"T"`
 				Price      string `json:"p"`
 				Quantity   string `json:"q"`
 				BuyerMaker *bool  `json:"m"`
+				BestMatch  bool   `json:"M"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(data, &raw); err != nil {

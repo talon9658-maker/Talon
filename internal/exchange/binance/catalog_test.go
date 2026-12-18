@@ -70,11 +70,14 @@ func TestStreamTickersDerivesSpotChangeFromOpeningPrice(t *testing.T) {
 		{"e":"24hrMiniTicker","s":"BTCUSDT","c":"99.5","o":"100","q":"12000.50","E":1790000000000},
 		{"e":"24hrMiniTicker","s":"ETHUSDT","c":"105","o":"100","q":"500","E":1790000000001},
 		{"e":"24hrMiniTicker","s":"BADUSDT","c":"3","o":"0","q":"10","E":1790000000000},
-		{"e":"24hrTicker","s":"SOLUSDT","c":"10","P":"2.5","q":"120","E":1790000000002}
+		{"e":"24hrTicker","s":"SOLUSDT","c":"10","P":"2.5","p":"0.24","q":"120","Q":"2","O":1789913600002,"E":1790000000002}
 	]`)
 	rows, err := streamTickers(payload)
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("unexpected tickers: %+v, %v", rows, err)
+	}
+	if rows[2].QuoteVolume != "120" {
+		t.Fatalf("last quantity overwrote quote volume: %+v", rows[2])
 	}
 	if rows[0].Symbol != "BTCUSDT" || rows[0].Last != "99.5" || rows[0].Change24h != "-0.00500000000000000000000000" || rows[0].QuoteVolume != "12000.5" || rows[0].ObservedAt != 1790000000000 || rows[1].Change24h != "0.05000000000000000000000000" || rows[2].Change24h != "0.02500000000000000000000000" {
 		t.Fatalf("unexpected ticker values: %+v", rows)

@@ -34,6 +34,7 @@ func (client Client) AggregateTrades(ctx context.Context, symbol string, fromID 
 		LastID     int64  `json:"l"`
 		ObservedAt int64  `json:"T"`
 		BuyerMaker *bool  `json:"m"`
+		BestMatch  bool   `json:"M"`
 	}
 	if err := client.get(ctx, "/aggTrades?"+query.Encode(), &payload); err != nil {
 		return nil, err
