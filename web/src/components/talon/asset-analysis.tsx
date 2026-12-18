@@ -9,10 +9,10 @@ import { radar } from "@/data/mockData"
 import { useWorkspace, watchLimit } from "@/hooks/use-workspace"
 import { Evidence, Heading, Panel, split, Status } from "./desk"
 import { Change, Coin, type QuoteProps } from "./quote"
-import { Trend } from "./trend"
+import { CandleChart } from "./trend"
 
 export function AssetAnalysis({ asset }: QuoteProps) {
-  const { applyWatchlist, watchlist, addRule, select } = useWorkspace()
+  const { applyWatchlist, watchlist, addRule, select, period } = useWorkspace()
   const router = useRouter()
   const watched = watchlist.includes(asset.id)
   const limited = watched ? watchlist.length === 1 : watchlist.length === watchLimit
@@ -33,7 +33,7 @@ export function AssetAnalysis({ asset }: QuoteProps) {
 
   return (
     <>
-      <Heading title="币种分析" note="单一资产的行情方向与信号依据" tag="现货 · 4H · 样例" />
+      <Heading title="币种分析" note="单一资产的行情方向与信号依据" tag={"现货 · " + period + " · 样例"} />
       <Card className="flex-row flex-wrap items-center justify-between rounded-lg px-4 ring-border">
         <div className="flex items-center gap-3">
           <Coin asset={asset} />
@@ -50,8 +50,8 @@ export function AssetAnalysis({ asset }: QuoteProps) {
         </div>
       </Card>
       <div className={split}>
-        <Panel title="价格走势" note="4H · 静态示意线" action={factor && <Status>{factor.direction}</Status>}>
-          <Trend asset={asset} />
+        <Panel title="价格 K 线" action={factor && <Status>{factor.direction}</Status>}>
+          <CandleChart asset={asset} />
         </Panel>
         <Panel title="分析摘要">
           {factor ? <Evidence items={[

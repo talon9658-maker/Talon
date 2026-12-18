@@ -8,9 +8,8 @@ import { signals } from "@/data/mockData"
 import { useWorkspace } from "@/hooks/use-workspace"
 import { cn } from "@/lib/utils"
 import { Heading, Panel, split } from "./desk"
-import { Options } from "./filters"
 import { Change, Coin } from "./quote"
-import { Trend } from "./trend"
+import { CandleChart, CandlePreview } from "./trend"
 import { WatchDialog } from "./watch-dialog"
 
 export function WatchDashboard() {
@@ -45,7 +44,7 @@ export function WatchDashboard() {
                   <strong className="text-xs font-semibold min-[390px]:text-sm sm:text-lg">{asset.price}</strong>
                   <Change asset={asset} />
                 </span>
-                <Trend asset={asset} compact />
+                <CandlePreview asset={asset} />
               </Card>
             </button>
           ))}
@@ -89,7 +88,7 @@ export function WatchDashboard() {
 }
 
 function PriceChart() {
-  const { current, period, setPeriod, showAverage, setShowAverage } = useWorkspace()
+  const { current, period } = useWorkspace()
   return (
     <Card className="min-w-0 rounded-lg px-4 ring-border">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -97,7 +96,7 @@ function PriceChart() {
           <Coin asset={current} />
           <div>
             <h2 className="font-semibold"><Link className="hover:underline" href={"/assets/" + current.id}>{current.name} · {current.symbol}</Link></h2>
-            <p className="text-xs text-muted-foreground">现货 · {period} · 行情走势</p>
+            <p className="text-xs text-muted-foreground">现货 · {period} · K 线</p>
           </div>
         </div>
         <div className="text-right">
@@ -105,16 +104,7 @@ function PriceChart() {
           <span className="text-xs text-muted-foreground">24h </span><Change asset={current} />
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Options label="图表周期" options={["1H", "4H", "1D", "1W"]} value={period} onChange={setPeriod} />
-        <div className="flex gap-1">
-          <Button size="xs" variant={showAverage ? "secondary" : "ghost"} aria-pressed={showAverage}
-            onClick={() => setShowAverage(!showAverage)}>MA20</Button>
-          <Button size="xs" variant="ghost" disabled>成交量 · 暂无样例</Button>
-        </div>
-      </div>
-      <Trend asset={current} average={showAverage} period={period} />
-      <p className="text-xs text-muted-foreground">示意走势 · {period} 观察窗口</p>
+      <CandleChart asset={current} />
     </Card>
   )
 }

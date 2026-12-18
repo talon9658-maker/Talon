@@ -3,14 +3,14 @@
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
-interface FilterProps {
+interface FilterProps<T extends string = string> {
   readonly label: string
-  readonly options: readonly string[]
-  readonly value: string
-  readonly onChange: (value: string) => void
+  readonly options: readonly T[]
+  readonly value: T
+  readonly onChange: (value: T) => void
 }
 
-export function Options({ label, options, value, onChange }: FilterProps) {
+export function Options<T extends string>({ label, options, value, onChange }: FilterProps<T>) {
   return (
     <div role="group" aria-label={label} className="flex gap-1 rounded-lg bg-muted p-1">
       {options.map((option) => (

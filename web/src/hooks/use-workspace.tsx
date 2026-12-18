@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useContext, useState, type ReactNode } from "react"
+import type { Period } from "@/data/demo-candles"
 import { assets, initialRules, signals, type AssetId } from "@/data/mockData"
 
 export const watchLimit = 4
@@ -11,7 +12,7 @@ function useWorkspaceState() {
   const [rules, setRules] = useState(initialRules)
   const [pending, setPending] = useState<readonly typeof signals[number][]>(signals)
   const [query, setQuery] = useState("")
-  const [period, setPeriod] = useState("4H")
+  const [period, setPeriod] = useState<Period>("4H")
   const [showAverage, setShowAverage] = useState(true)
   const watched = assets.filter((asset) => watchlist.includes(asset.id))
   const current = watched.find((asset) => asset.id === selected) ?? watched[0]
