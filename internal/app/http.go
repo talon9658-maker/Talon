@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -111,6 +112,14 @@ func workbenchHandler(assets fs.FS, dev bool) http.Handler {
 		if info, err := fs.Stat(assets, name+".html"); err == nil && !info.IsDir() {
 			name += ".html"
 			w.Header().Set("Cache-Control", "no-cache")
+		}
+		// Next exports nested segment files on Windows but requests dotted names.
+		dir, file := path.Split(name)
+		if strings.HasPrefix(file, "__next.") && strings.HasSuffix(file, ".txt") {
+			if _, err := fs.Stat(assets, name); err != nil {
+				segment := strings.TrimSuffix(strings.TrimPrefix(file, "__next."), ".txt")
+				name = dir + "__next." + strings.ReplaceAll(segment, ".", "/") + ".txt"
+			}
 		}
 		if info, err := fs.Stat(assets, name); err != nil || info.IsDir() {
 			http.NotFound(w, r)
