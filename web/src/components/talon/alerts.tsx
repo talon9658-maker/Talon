@@ -1,57 +1,64 @@
 "use client"
 
-import { Check } from "lucide-react"
+import Link from "next/link"
+import { useState } from "react"
+import { BellOff, Check, CircleCheck, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { signals } from "@/data/mockData"
 import { useWorkspace } from "@/hooks/use-workspace"
-import { Heading, Metrics, Panel, Status } from "./desk"
+import { useAction } from "@/hooks/use-api"
+import { alertStatus, alertTime, type AlertItem, type AlertAction } from "@/hooks/use-alerts"
+import { stamp } from "@/lib/talon"
+import { Heading, LoadState, Metrics, Panel, Status } from "./desk"
 
-interface AlertListProps {
-  readonly pendingOnly?: boolean
+function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
+  const { changeAlert } = useWorkspace()
+  const action = useAction()
+  const status = alertStatus(item)
+  const strategy = "signal_id" in item
+  const run = (name: AlertAction) => action.run(() => changeAlert(item, name))
+  return <article className="flex flex-wrap items-center gap-3 py-4">
+    <Status tone={item.severity === "P1" ? "negative" : "warning"}>{item.severity}</Status>
+    <div className="min-w-40 flex-1 space-y-1 wrap-anywhere">
+      <Link className="font-medium hover:underline" href={strategy ? "/research?signal=" + item.signal_id : "/radar?anomaly=" + item.trigger_event_id + "#anomalies"}>
+        {item.symbol} · {strategy ? item.name + " v" + item.version : item.kind + " · " + item.value + " / " + item.threshold}
+      </Link>
+      <p className="text-xs text-muted-foreground">{stamp(alertTime(item))} · {item.condition_state} · {status}</p>
+      {strategy && item.muted_until && <p className="text-xs">静默截止 {stamp(item.muted_until)}</p>}
+      <span role="status">{action.notice}</span>
+    </div>
+    <div className="flex flex-wrap gap-1">
+      {status === "待确认" && <Button size="xs" variant="outline" disabled={action.busy} onClick={() => run("ack")}><Check />确认</Button>}
+      {strategy && !item.resolved_at && !item.ignored_at && <>
+        <Button size="xs" variant="ghost" disabled={action.busy} onClick={() => run("mute")}><BellOff />静默 1h</Button>
+        <Button size="xs" variant="ghost" disabled={action.busy} onClick={() => run("ignore")}><EyeOff />忽略</Button>
+        <Button size="xs" variant="ghost" disabled={action.busy} onClick={() => run("resolve")}><CircleCheck />解决</Button>
+      </>}
+    </div>
+  </article>
 }
 
-export function AlertList({ pendingOnly }: AlertListProps) {
-  const { pending, acknowledge } = useWorkspace()
-  const rows = pendingOnly ? pending : signals
-  return (
-    <div className="divide-y" aria-live="polite">
-      {rows.map((signal) => (
-        <article key={signal.id} className="flex items-center gap-3 py-4">
-          {!pendingOnly && <Status tone={signal.priority === "P1" ? "negative" : "warning"}>{signal.priority}</Status>}
-          <div className="flex-1">
-            <h3 className="font-medium">{signal.id.toUpperCase()}USDT · {signal.title}</h3>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">{signal.detail} · {signal.time}</p>
-          </div>
-          {pending.includes(signal) ? (
-            <Button size="sm" variant="outline" onClick={() => acknowledge(signal.id)}><Check />确认</Button>
-          ) : <span className="text-xs text-muted-foreground">已确认</span>}
-        </article>
-      ))}
-      {!rows.length && <p className="text-muted-foreground">暂无待确认提醒</p>}
-      {!pendingOnly && (
-        <article className="flex items-center gap-3 py-4">
-          <Status>已恢复</Status>
-          <div className="flex-1">
-            <h3 className="font-medium">SOLUSDT · 波动率回到观察区间</h3>
-            <p className="mt-1 text-xs text-muted-foreground">恢复时间 12:18</p>
-          </div>
-          <span className="text-xs text-muted-foreground">已归档</span>
-        </article>
-      )}
-    </div>
-  )
+export function AlertList({ pendingOnly }: Readonly<{ pendingOnly?: boolean }>) {
+  const { pending, rows, strategies, anomalies } = useWorkspace()
+  const items = pendingOnly ? pending : rows
+  const [limit, setLimit] = useState(30)
+  return <div className="divide-y">
+    <LoadState source={strategies} />
+    <LoadState source={anomalies} />
+    {items.slice(0, limit).map((item) => <AlertRow key={("signal_id" in item ? "rule" : "event") + item.id} item={item} />)}
+    {items.length > limit && <Button variant="outline" onClick={() => setLimit(limit + 30)}>更早记录</Button>}
+    {strategies.data && anomalies.data && !items.length && <p className="text-muted-foreground">暂无{pendingOnly && "待确认"}提醒</p>}
+  </div>
 }
 
 export function Alerts() {
-  const { pending } = useWorkspace()
-  return (
-    <>
-      <Heading title="告警中心" note="待确认提醒与历史触发记录" tag="演示队列" />
-      <Metrics items={[
-        ["待确认", pending.length, "条"], ["高优先级", pending.filter((item) => item.priority === "P1").length, "条"],
-        ["已恢复", 1, "条"], ["通知渠道", "站内", "示意"],
-      ]} />
-      <Panel title="提醒记录" note="触发依据与时间"><AlertList /></Panel>
-    </>
-  )
+  const { pending, rows, strategies, anomalies } = useWorkspace()
+  const loaded = strategies.data && anomalies.data
+  return <>
+    <Heading title="告警中心" note="策略与异动提醒" />
+    <Metrics items={[
+      ["待确认", loaded ? pending.length : "—"], ["高优先级", loaded ? pending.filter((item) => item.severity === "P1").length : "—"],
+      ["已恢复", loaded ? rows.filter((item) => item.condition_state === "recovered").length : "—"], ["策略提醒", strategies.data?.length ?? "—"],
+    ]} />
+    <Panel title="提醒记录"><AlertList /></Panel>
+  </>
 }

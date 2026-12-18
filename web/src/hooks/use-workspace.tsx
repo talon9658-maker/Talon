@@ -1,7 +1,7 @@
 "use client"
 
 import { createContext, useContext, useState, type ReactNode } from "react"
-import { initialRules, signals, type AssetId } from "@/data/mockData"
+import { useAlerts } from "./use-alerts"
 import type { Period } from "@/lib/bars"
 import { useMarketData, type Instrument } from "./use-market"
 import { write } from "@/lib/talon"
@@ -15,16 +15,9 @@ function useWorkspaceState() {
   const [period, setPeriod] = useState<Period>("4H")
   const [showAverage, setShowAverage] = useState(true)
   const [volume, setVolume] = useState(false)
-  const [rules, setRules] = useState(initialRules)
-  const [pending, setPending] = useState<readonly typeof signals[number][]>(signals)
-  function acknowledge(id: AssetId) {
-    setPending((items) => items.filter((item) => item.id !== id))
-  }
-  function addRule() {
-    setRules((items) => [...items, { title: "新规则", condition: "", note: "", enabled: false }])
-  }
+  const alerts = useAlerts()
   return { radarOrder, setRadarOrder, selected, select, query, setQuery, period, setPeriod, showAverage, setShowAverage,
-    volume, setVolume, rules, setRules, pending, acknowledge, addRule }
+    volume, setVolume, ...alerts }
 }
 
 function useCatalog() {
