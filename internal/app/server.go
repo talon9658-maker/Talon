@@ -22,6 +22,7 @@ import (
 )
 
 type Server struct {
+	assets        fs.FS
 	listener      net.Listener
 	httpAddress   string
 	server        *http.Server
@@ -83,6 +84,7 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 		}
 	}
 	return &Server{
+		assets:        assets,
 		listener:      listener,
 		httpAddress:   httpAddress,
 		lock:          lock,
@@ -141,6 +143,7 @@ func (instance *Server) Run(ctx context.Context) (err error) {
 		workers.Go(func() { runTrackingSchedule(workerCtx, instance.store, instance.logger) })
 		workers.Go(func() { ingest.RunCalendar(workerCtx, instance.store, instance.logger, instance.marketEnabled) })
 		if instance.marketEnabled {
+			workers.Go(func() { ingest.RunAssetLogos(workerCtx, instance.store, instance.assets, instance.logger) })
 			workers.Go(func() { runBarBackfillJobs(workerCtx, instance.store, instance.logger) })
 			workers.Go(func() { ingest.RunAnomalyFollowups(workerCtx, instance.store, instance.logger) })
 			workers.Go(func() { runNotifications(workerCtx, instance.store, instance.channels, instance.logger) })

@@ -18,6 +18,7 @@ type Listing struct {
 }
 
 type Asset struct {
+	LogoSHA256    string `json:"logo_sha256,omitempty"`
 	ID            string `json:"id"`
 	Key           string `json:"asset_key"`
 	Ticker        string `json:"ticker"`
@@ -26,6 +27,7 @@ type Asset struct {
 }
 
 type Instrument struct {
+	LogoSHA256    string `json:"logo_sha256,omitempty"`
 	ID            string `json:"id"`
 	AssetID       string `json:"asset_id"`
 	Kind          Kind   `json:"kind"`

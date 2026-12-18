@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"talon/internal/market"
@@ -15,6 +17,29 @@ import (
 )
 
 func registerCatalog(mux *http.ServeMux, store *storage.Store) {
+	mux.HandleFunc("GET /api/v1/assets/{asset_id}/logo", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("asset_id"), 10, 64)
+		if err != nil || id <= 0 {
+			apiError(w, 400, "invalid_asset_id", "资产标识无效")
+			return
+		}
+		data, digest, err := store.AssetLogo(r.Context(), id)
+		if errors.Is(err, storage.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			apiError(w, 500, "logo_read_failed", "读取币种图标失败")
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("ETag", strconv.Quote(digest))
+		w.Header().Set("Cache-Control", "private, no-cache")
+		if r.URL.Query().Get("v") == digest {
+			w.Header().Set("Cache-Control", "private, max-age=2592000, immutable")
+		}
+		http.ServeContent(w, r, "logo.png", time.Time{}, bytes.NewReader(data))
+	})
 	mux.HandleFunc("GET /api/v1/assets", func(writer http.ResponseWriter, request *http.Request) {
 		filter, limit, after, ok := catalogPageParams(writer, request)
 		if !ok {

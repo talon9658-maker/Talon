@@ -105,10 +105,11 @@ const catalogMatch = `(?1='' OR i.kind=?1) AND (?2='' OR i.status=?2)
 
 func (store *Store) FilteredInstruments(ctx context.Context, filter CatalogFilter, after int64, limit int) ([]market.Instrument, error) {
 	query := `SELECT i.id,a.id,i.kind,i.symbol,a.ticker,i.status,r.tick,r.step,r.multiplier,r.version,
-		COALESCE(w.watched,0),COALESCE(w.revision,0)
+		COALESCE(w.watched,0),COALESCE(w.revision,0),COALESCE(l.sha256,'')
 		FROM instrument i JOIN asset a ON a.id=i.asset_id
 		JOIN instrument_rule r ON r.instrument_id=i.id AND r.version=(SELECT MAX(version) FROM instrument_rule WHERE instrument_id=i.id)
 		LEFT JOIN watch w ON w.asset_id=a.id
+		LEFT JOIN asset_logo l ON l.asset_id=a.id
 		WHERE i.id>?4 AND ` + catalogMatch
 	params := filter.parameters(after, limit)
 	if len(filter.InstrumentIDs) > 0 {
@@ -127,7 +128,7 @@ func (store *Store) FilteredInstruments(ctx context.Context, filter CatalogFilte
 	items := make([]market.Instrument, 0)
 	for rows.Next() {
 		var item market.Instrument
-		if err := rows.Scan(&item.ID, &item.AssetID, &item.Kind, &item.Symbol, &item.Ticker, &item.Status, &item.Tick, &item.Step, &item.Multiplier, &item.RuleVersion, &item.Watched, &item.WatchRevision); err != nil {
+		if err := rows.Scan(&item.ID, &item.AssetID, &item.Kind, &item.Symbol, &item.Ticker, &item.Status, &item.Tick, &item.Step, &item.Multiplier, &item.RuleVersion, &item.Watched, &item.WatchRevision, &item.LogoSHA256); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -136,8 +137,9 @@ func (store *Store) FilteredInstruments(ctx context.Context, filter CatalogFilte
 }
 
 func (store *Store) Assets(ctx context.Context, filter CatalogFilter, after int64, limit int) ([]market.Asset, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT a.id,a.asset_key,a.ticker,coalesce(w.watched,0),coalesce(w.revision,0)
+	rows, err := store.db.QueryContext(ctx, `SELECT a.id,a.asset_key,a.ticker,coalesce(w.watched,0),coalesce(w.revision,0),coalesce(l.sha256,'')
 		FROM asset a LEFT JOIN watch w ON w.asset_id=a.id
+		LEFT JOIN asset_logo l ON l.asset_id=a.id
 		WHERE a.id>?4 AND EXISTS (SELECT 1 FROM instrument i WHERE i.asset_id=a.id AND `+catalogMatch+`)
 		ORDER BY a.id LIMIT ?5`, filter.parameters(after, limit)...)
 	if err != nil {
@@ -147,7 +149,7 @@ func (store *Store) Assets(ctx context.Context, filter CatalogFilter, after int6
 	items := make([]market.Asset, 0)
 	for rows.Next() {
 		var item market.Asset
-		if err := rows.Scan(&item.ID, &item.Key, &item.Ticker, &item.Watched, &item.WatchRevision); err != nil {
+		if err := rows.Scan(&item.ID, &item.Key, &item.Ticker, &item.Watched, &item.WatchRevision, &item.LogoSHA256); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
