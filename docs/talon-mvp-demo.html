@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Talon · 行情分析看板 MVP</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --canvas: #0b0e11; --sidebar: #11151a; --panel: #151a1f; --raised: #1b222a;
+      --border: #28313a; --border-soft: #20272f; --text: #e7edf3; --muted: #8f9ba8;
+      --subtle: #697582; --blue: #8ebdff; --green: #19c784; --red: #f15c69;
+      --amber: #e7b84d; --radius: 12px;
+      font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--canvas); color: var(--text); }
+    button, input { font: inherit; }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .sidebar { position: fixed; z-index: 20; inset: 0 auto 0 0; display: flex; flex-direction: column; width: 236px; padding: 18px 14px 16px; border-right: 1px solid var(--border-soft); background: var(--sidebar); transition: width .18s ease, transform .18s ease; }
+    .brand { display: flex; align-items: center; gap: 11px; height: 42px; padding: 0 9px; color: var(--text); text-decoration: none; }
+    .brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #dceaff; color: #152131; }
+    .brand-name { font-size: 13px; font-weight: 750; letter-spacing: .15em; }
+    .brand-caption { margin-top: 3px; color: var(--muted); font-size: 11px; font-weight: 450; letter-spacing: 0; }
+    .nav { display: grid; gap: 21px; margin-top: 34px; }
+    .nav-group { display: grid; gap: 4px; }
+    .nav-label { margin: 0 10px 5px; color: var(--subtle); font-size: 10px; font-weight: 650; letter-spacing: .08em; }
+    .nav-item { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 37px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #a9b4bf; text-align: left; font-size: 12px; cursor: pointer; }
+    .nav-item:hover { background: #171d24; color: var(--text); }
+    .nav-item[aria-current="page"] { border-color: #24364b; background: #17283b; color: #c3dcff; }
+    .nav-item svg { width: 16px; height: 16px; flex: none; }
+    .sidebar-bottom { margin-top: auto; padding: 12px 9px 0; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 10px; line-height: 1.6; }
+    .sidebar-bottom strong { display: block; color: #bec8d1; font-size: 11px; font-weight: 550; }
+    .workspace { min-height: 100vh; margin-left: 236px; transition: margin-left .18s ease; }
+    .topbar { position: sticky; z-index: 10; top: 0; display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 27px; border-bottom: 1px solid var(--border-soft); background: rgb(11 14 17 / 93%); backdrop-filter: blur(14px); }
+    .topbar-left, .topbar-right, .page-title, .status { display: flex; align-items: center; }
+    .topbar-left { gap: 13px; } .topbar-right { gap: 13px; }
+    .icon-button { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+    .icon-button:hover { border-color: var(--border); background: var(--panel); color: var(--text); }
+    .icon-button svg { width: 17px; height: 17px; }
+    .page-title { gap: 9px; margin: 0; font-size: 12px; font-weight: 560; } .page-title span { color: var(--muted); font-weight: 450; }
+    .status { gap: 7px; color: #aeb9c4; font-size: 10px; white-space: nowrap; }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #8593a0; }
+    .demo-badge { padding: 5px 8px; border: 1px solid #54452a; border-radius: 6px; background: #282116; color: #e9c978; font-size: 9px; white-space: nowrap; }
+    main { width: min(1480px, 100%); margin: 0 auto; padding: 25px 27px 34px; }
+    .heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+    .eyebrow { margin: 0 0 6px; color: var(--muted); font-size: 10px; }
+    h1 { margin: 0; font-size: 22px; font-weight: 620; letter-spacing: -.035em; }
+    .heading-note { margin: 7px 0 0; color: var(--muted); font-size: 10px; }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; padding: 0 11px; border: 1px solid var(--border); border-radius: 7px; background: #161c22; color: #c5cfd8; font-size: 10px; cursor: pointer; }
+    .button:hover { border-color: #405468; background: #1b2630; color: var(--text); }
+    .button svg { width: 14px; height: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; }
+    .panel { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+    .watch-cards { grid-column: span 8; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .coin-card { min-width: 0; padding: 15px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease, transform .15s ease; }
+    .coin-card:hover { transform: translateY(-1px); border-color: #45586d; background: #192027; }
+    .coin-card[aria-pressed="true"] { border-color: #456b91; background: linear-gradient(145deg, #192635, #151a1f 70%); box-shadow: inset 0 0 0 1px rgb(142 189 255 / 11%); }
+    .coin-top { display: flex; align-items: center; gap: 9px; }
+    .coin-icon { display: grid; place-items: center; width: 29px; height: 29px; border: 1px solid #3b4652; border-radius: 50%; background: #202831; color: #dce6f0; font-size: 11px; font-weight: 650; }
+    .coin-name { color: var(--text); font-size: 11px; font-weight: 580; } .coin-symbol { margin-top: 3px; color: var(--muted); font-size: 9px; }
+    .coin-price { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-top: 16px; }
+    .coin-price strong { overflow: hidden; color: var(--text); font-size: 17px; font-weight: 630; letter-spacing: -.03em; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    .change { padding: 4px 6px; border-radius: 5px; background: rgb(25 199 132 / 9%); color: var(--green); font-size: 9px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .change.down { background: rgb(241 92 105 / 9%); color: var(--red); }
+    .sparkline { display: block; width: 100%; height: 29px; margin-top: 10px; }
+    .summary-card { grid-column: span 4; display: flex; flex-direction: column; justify-content: space-between; padding: 15px 16px; }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .panel-title { margin: 0; font-size: 11px; font-weight: 620; } .panel-caption { margin: 5px 0 0; color: var(--muted); font-size: 9px; }
+    .summary-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 10px; margin-top: 16px; }
+    .summary-metric span { display: block; color: var(--muted); font-size: 9px; }
+    .summary-metric strong { display: block; margin-top: 5px; color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .summary-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 9px; }
+    .chart-panel { grid-column: span 8; } .signal-panel { grid-column: span 4; padding-bottom: 5px; }
+    .chart-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 17px 17px 4px; }
+    .chart-asset { display: flex; align-items: center; gap: 9px; } .chart-asset .coin-icon { width: 30px; height: 30px; }
+    .chart-asset h2 { margin: 0; font-size: 12px; font-weight: 620; } .chart-asset p { margin: 4px 0 0; color: var(--muted); font-size: 9px; }
+    .chart-current { text-align: right; } .chart-current strong { display: block; font-size: 17px; font-weight: 620; font-variant-numeric: tabular-nums; } .chart-current span { display: block; margin-top: 4px; font-size: 9px; }
+    .chart-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 17px 8px; }
+    .periods, .indicators { display: flex; align-items: center; gap: 3px; }
+    .periods button, .indicators button { min-width: 31px; height: 24px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 9px; cursor: pointer; }
+    .periods button[aria-pressed="true"] { background: #283440; color: #d7e7f8; }
+    .indicators button { border: 1px solid var(--border-soft); } .indicators button[aria-pressed="true"] { border-color: #38516b; color: var(--blue); }
+    .chart-wrap { position: relative; height: 274px; margin: 0 16px 15px; border: 1px solid var(--border-soft); border-radius: 9px; background: #10151a; }
+    .chart-svg { display: block; width: 100%; height: 100%; } .chart-grid { stroke: #242d36; stroke-width: 1; }
+    .chart-area { opacity: .42; } .chart-line { fill: none; stroke: var(--green); stroke-width: 2; vector-effect: non-scaling-stroke; }
+    .chart-line.down { stroke: var(--red); } .ma-line { fill: none; stroke: var(--amber); stroke-dasharray: 4 4; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+    .chart-label { fill: #788591; font: 9px Inter, sans-serif; } .chart-note { position: absolute; right: 10px; bottom: 8px; color: #788591; font-size: 8px; }
+    .signal-panel .panel-head { padding: 17px 16px 13px; }
+    .signal-list { display: grid; gap: 0; padding: 0 15px; }
+    .signal { display: flex; align-items: flex-start; gap: 9px; padding: 12px 1px; border-top: 1px solid var(--border-soft); }
+    .signal-dot { flex: none; width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px rgb(231 184 77 / 9%); }
+    .signal-dot.green { background: var(--green); box-shadow: 0 0 0 3px rgb(25 199 132 / 9%); }
+    .signal-body { min-width: 0; flex: 1; } .signal-title { display: flex; justify-content: space-between; gap: 6px; color: var(--text); font-size: 10px; font-weight: 560; }
+    .signal-time { color: var(--subtle); font-size: 8px; font-weight: 450; white-space: nowrap; } .signal-text { margin: 5px 0 0; color: var(--muted); font-size: 9px; line-height: 1.55; }
+    .signal-link { margin: 7px 0 0; padding: 0; border: 0; background: transparent; color: var(--blue); font-size: 9px; cursor: pointer; }
+    .signal-footer { margin: 4px 15px 0; padding: 11px 0; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 9px; }
+    dialog { width: min(420px, calc(100vw - 28px)); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 24px 80px rgb(0 0 0 / 45%); }
+    dialog::backdrop { background: rgb(0 0 0 / 58%); backdrop-filter: blur(3px); } .dialog-head { padding: 17px 18px 13px; border-bottom: 1px solid var(--border-soft); }
+    .dialog-head h2 { margin: 0; font-size: 13px; } .dialog-head p { margin: 5px 0 0; color: var(--muted); font-size: 9px; }
+    .coin-options { display: grid; gap: 2px; padding: 8px 12px; } .coin-option { display: flex; align-items: center; gap: 9px; padding: 10px 7px; border-radius: 7px; cursor: pointer; }
+    .coin-option:hover { background: #1d252d; } .coin-option input { accent-color: #8ebdff; } .coin-option strong { font-size: 10px; font-weight: 560; } .coin-option span { margin-left: auto; color: var(--muted); font-size: 9px; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border-soft); }
+    .toast { position: fixed; z-index: 60; right: 20px; bottom: 20px; padding: 10px 14px; transform: translateY(8px); border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--text); font-size: 10px; opacity: 0; pointer-events: none; transition: opacity .16s ease, transform .16s ease; }
+    .toast.show { transform: translateY(0); opacity: 1; }
+    .sidebar-collapsed .sidebar { width: 72px; padding-inline: 11px; } .sidebar-collapsed .workspace { margin-left: 72px; }
+    .sidebar-collapsed .brand-name, .sidebar-collapsed .brand-caption, .sidebar-collapsed .nav-label, .sidebar-collapsed .nav-item span, .sidebar-collapsed .sidebar-bottom { display: none; }
+    .sidebar-collapsed .brand { justify-content: center; padding: 0; } .sidebar-collapsed .nav-item { justify-content: center; padding: 0; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+    @media (max-width: 1120px) { main, .topbar { padding-inline: 20px; } .summary-card { padding-inline: 13px; } .coin-card { padding: 12px; } }
+    @media (max-width: 880px) {
+      .sidebar { width: 236px; transform: translateX(-100%); box-shadow: 12px 0 40px rgb(0 0 0 / 30%); } .sidebar.mobile-open { transform: translateX(0); }
+      .workspace, .sidebar-collapsed .workspace { margin-left: 0; } .sidebar-collapsed .sidebar { width: 236px; }
+      .sidebar-collapsed .brand-name, .sidebar-collapsed .brand-caption, .sidebar-collapsed .nav-label, .sidebar-collapsed .nav-item span, .sidebar-collapsed .sidebar-bottom { display: initial; }
+      .sidebar-collapsed .brand { justify-content: flex-start; padding: 0 9px; } .sidebar-collapsed .nav-item { justify-content: flex-start; padding: 0 10px; }
+      .mobile-menu { display: inline-grid !important; } .desktop-collapse { display: none !important; }
+      .watch-cards, .chart-panel { grid-column: span 8; } .summary-card, .signal-panel { grid-column: span 4; }
+    }
+    @media (max-width: 650px) {
+      .topbar { height: 54px; padding-inline: 12px; } .topbar-left { gap: 7px; } .topbar-right { gap: 7px; }
+      .page-title { font-size: 10px; } .page-title span, .status-label { display: none; }
+      .demo-badge { max-width: 72px; overflow: hidden; padding: 4px 5px; font-size: 8px; text-overflow: ellipsis; }
+      main { padding: 18px 12px 24px; } .heading { align-items: flex-start; flex-direction: column; } .heading .button { align-self: flex-end; margin-top: -3px; }
+      .grid { gap: 10px; } .watch-cards { grid-column: 1 / -1; gap: 8px; } .coin-card { padding: 10px 9px; }
+      .coin-top { gap: 6px; } .coin-icon { width: 25px; height: 25px; font-size: 9px; } .coin-name { font-size: 9px; } .coin-symbol { font-size: 8px; }
+      .coin-price { align-items: flex-start; flex-direction: column; gap: 5px; margin-top: 12px; } .coin-price strong { font-size: 13px; } .sparkline { height: 21px; margin-top: 6px; }
+      .summary-card, .chart-panel, .signal-panel { grid-column: 1 / -1; } .summary-card { min-height: auto; }
+      .summary-metrics { grid-template-columns: repeat(4, 1fr); gap: 7px; } .summary-metric strong { font-size: 10px; } .summary-foot { margin-top: 11px; }
+      .chart-head { padding: 14px 12px 3px; } .chart-current strong { font-size: 14px; } .chart-controls { align-items: flex-start; flex-direction: column; padding: 10px 12px; } .chart-wrap { height: 235px; margin: 0 10px 11px; }
+    }
+    @media (max-width: 380px) { .demo-badge { display: none; } .coin-price strong { font-size: 12px; } .coin-card { padding: 9px 7px; } .change { padding: 3px 4px; font-size: 8px; } }
+  </style>
+</head>
+<body>
+  <aside class="sidebar" id="sidebar" aria-label="Talon 主导航">
+    <a class="brand" href="#market" aria-label="Talon 行情分析"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19 9 5l3 9 3-7 4 12M4 19h16" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="brand-name">TALON<div class="brand-caption">市场情报工作台</div></span></a>
+    <nav class="nav" aria-label="主菜单">
+      <div class="nav-group"><p class="nav-label">监控</p><button class="nav-item" aria-current="page" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12h4l3-8 4 16 3-8h4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>行情分析</span></button><button class="nav-item future-link" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v4m10 6h-4M12 22v-4M2 12h4"/></svg><span>雷达</span></button></div>
+      <div class="nav-group"><p class="nav-label">情报</p><button class="nav-item future-link" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" stroke-linejoin="round"/></svg><span>新闻</span></button><button class="nav-item future-link" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-11 4h2m3 0h2" stroke-linecap="round"/></svg><span>事件日历</span></button></div>
+      <div class="nav-group"><p class="nav-label">策略与管理</p><button class="nav-item future-link" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 17h4l3-10 4 13 3-8h2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>策略与告警</span></button><button class="nav-item future-link" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19 13.5a7 7 0 0 0 0-3l2-1.5-2-3.5-2.3.9a7 7 0 0 0-2.6-1.5L14 2h-4l-.4 2.9A7 7 0 0 0 7 6.4l-2.3-.9-2 3.5L4.6 10.5a7 7 0 0 0 0 3l-1.9 1.5 2 3.5 2.3-.9a7 7 0 0 0 2.6 1.5L10 22h4l.4-2.9a7 7 0 0 0 2.6-1.5l2.3.9 2-3.5z" transform="translate(-1 -1)"/></svg><span>系统</span></button></div>
+    </nav>
+    <div class="sidebar-bottom"><strong>本机工作区</strong>本地优先 · 状态由服务接口提供</div>
+  </aside>
+  <div class="workspace" id="app">
+    <header class="topbar"><div class="topbar-left"><button class="icon-button mobile-menu" id="mobileMenu" type="button" aria-label="打开导航" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg></button><button class="icon-button desktop-collapse" id="collapseSidebar" type="button" aria-label="收起侧栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button><p class="page-title">工作台 <span>/</span> 行情分析</p></div><div class="topbar-right"><div class="status" role="status"><span class="status-dot"></span><span class="status-label">接口状态示意</span></div><span class="demo-badge">静态演示数据</span></div></header>
+    <main id="market">
+      <div class="heading"><div><p class="eyebrow">关注资产</p><h1>行情分析看板</h1><p class="heading-note">只查看你关注的币种，选择资产切换对应走势图。</p></div><button class="button" id="manageWatchlist" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>管理关注资产</button></div>
+      <div class="grid">
+        <section class="watch-cards" id="watchCards" aria-label="关注币种行情卡片"></section>
+        <section class="panel summary-card" aria-labelledby="summaryTitle"><div class="panel-head"><div><h2 class="panel-title" id="summaryTitle">关注概览</h2><p class="panel-caption">当前观察范围</p></div></div><div class="summary-metrics"><div class="summary-metric"><span>关注币种</span><strong id="watchCount">3 个</strong></div><div class="summary-metric"><span>当前选择</span><strong id="selectedSymbol">BTCUSDT</strong></div><div class="summary-metric"><span>近期异动</span><strong>2 条</strong></div><div class="summary-metric"><span>报价质量</span><strong>示意状态</strong></div></div><div class="summary-foot"><span>数据更新</span><span>静态样例</span></div></section>
+        <section class="panel chart-panel" aria-labelledby="chartTitle"><div class="chart-head"><div class="chart-asset"><span class="coin-icon" id="chartIcon">₿</span><div><h2 id="chartTitle">Bitcoin · BTCUSDT</h2><p id="chartSubTitle">现货 · 4H · 行情走势</p></div></div><div class="chart-current"><strong id="chartPrice">$67,248.30</strong><span class="change" id="chartChange">+2.41% · 24h</span></div></div><div class="chart-controls"><div class="periods" role="group" aria-label="图表周期"><button type="button" data-period="1H">1H</button><button type="button" data-period="4H" aria-pressed="true">4H</button><button type="button" data-period="1D">1D</button><button type="button" data-period="1W">1W</button></div><div class="indicators" role="group" aria-label="图表指标"><button type="button" data-indicator="ma" aria-pressed="true">MA20</button><button type="button" data-indicator="volume" aria-pressed="false">成交量</button></div></div><div class="chart-wrap"><svg class="chart-svg" viewBox="0 0 760 280" preserveAspectRatio="none" role="img" aria-label="演示价格走势图，不代表实时行情"><defs><linearGradient id="areaFillUp" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#19c784" stop-opacity=".18"/><stop offset="1" stop-color="#19c784" stop-opacity="0"/></linearGradient><linearGradient id="areaFillDown" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#f15c69" stop-opacity=".16"/><stop offset="1" stop-color="#f15c69" stop-opacity="0"/></linearGradient></defs><path class="chart-grid" d="M0 34H760M0 88H760M0 142H760M0 196H760M0 250H760M92 0V280M220 0V280M348 0V280M476 0V280M604 0V280M732 0V280"/><text class="chart-label" x="708" y="29">价格</text><text class="chart-label" x="8" y="269">09:00</text><text class="chart-label" x="204" y="269">13:00</text><text class="chart-label" x="397" y="269">17:00</text><text class="chart-label" x="590" y="269">21:00</text><path class="chart-area" id="chartArea" fill="url(#areaFillUp)"/><path class="chart-line" id="chartLine" d="M0 202 C26 194 44 208 68 188 S106 172 132 185 S169 169 196 153 S236 165 259 142 S300 130 324 148 S362 132 389 117 S428 128 451 105 S490 113 515 96 S552 111 578 91 S617 99 641 73 S682 81 704 63 S738 64 760 45"/><path class="ma-line" id="maLine" d="M0 218 C45 210 85 205 130 197 S218 175 260 165 S342 154 390 139 S477 125 520 116 S608 101 650 91 S720 78 760 69"/></svg><span class="chart-note">示意走势 · 正式版读取历史 K 线</span></div></section>
+        <section class="panel signal-panel" aria-labelledby="signalsTitle"><div class="panel-head"><div><h2 class="panel-title" id="signalsTitle">关注资产异动</h2><p class="panel-caption">仅显示关注币种的近期信号</p></div><button type="button" class="button future-link" style="min-height:27px;padding:0 8px">全部</button></div><div class="signal-list"><article class="signal"><span class="signal-dot"></span><div class="signal-body"><div class="signal-title"><span>BTCUSDT · 成交量放大</span><time class="signal-time">12:38</time></div><p class="signal-text">成交量高于近期基线，价格同步上行。</p><button type="button" class="signal-link future-link">查看历史证据 →</button></div></article><article class="signal"><span class="signal-dot green"></span><div class="signal-body"><div class="signal-title"><span>ETHUSDT · 持仓变化</span><time class="signal-time">12:31</time></div><p class="signal-text">合约持仓量变化达到当前监控阈值。</p><button type="button" class="signal-link future-link">查看历史证据 →</button></div></article></div><div class="signal-footer">正式版显示异动时间、来源和数据质量。</div></section>
+      </div>
+    </main>
+  </div>
+  <dialog id="watchDialog" aria-labelledby="dialogTitle"><form method="dialog"><div class="dialog-head"><h2 id="dialogTitle">管理关注资产</h2><p>选择需要出现在行情卡片中的币种，最多 4 个。</p></div><div class="coin-options" id="coinOptions"></div><div class="dialog-actions"><button class="button" value="cancel">取消</button><button class="button" id="saveWatchlist" value="save" style="border-color:#456b91;background:#1a2a3a;color:#d8e8fa">应用</button></div></form></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script>
+    const assets = {
+      btc: { name: 'Bitcoin', symbol: 'BTCUSDT', icon: '₿', price: '$67,248.30', change: '+2.41%', direction: 'up', line: 'M0 202 C26 194 44 208 68 188 S106 172 132 185 S169 169 196 153 S236 165 259 142 S300 130 324 148 S362 132 389 117 S428 128 451 105 S490 113 515 96 S552 111 578 91 S617 99 641 73 S682 81 704 63 S738 64 760 45' },
+      eth: { name: 'Ethereum', symbol: 'ETHUSDT', icon: '◆', price: '$3,482.16', change: '+1.08%', direction: 'up', line: 'M0 176 C29 166 48 181 79 160 S124 171 151 145 S190 135 218 150 S254 126 282 131 S321 107 350 120 S383 112 411 92 S449 104 481 84 S520 93 550 76 S585 89 615 66 S655 78 690 51 S730 63 760 35' },
+      sol: { name: 'Solana', symbol: 'SOLUSDT', icon: 'S', price: '$183.72', change: '−0.86%', direction: 'down', line: 'M0 83 C26 91 50 72 78 94 S117 81 143 110 S185 99 211 121 S254 110 282 132 S318 118 347 145 S385 131 414 155 S453 141 479 168 S519 150 548 179 S582 160 612 195 S655 176 682 210 S723 198 760 226' },
+      bnb: { name: 'BNB', symbol: 'BNBUSDT', icon: 'B', price: '$592.48', change: '+0.34%', direction: 'up', line: 'M0 156 C35 149 52 161 82 144 S122 158 150 131 S191 138 218 119 S258 129 286 112 S325 122 352 101 S392 115 421 96 S457 105 486 87 S525 99 552 77 S592 94 621 72 S663 82 690 60 S731 70 760 48' },
+      xrp: { name: 'XRP', symbol: 'XRPUSDT', icon: 'X', price: '$0.6241', change: '−1.22%', direction: 'down', line: 'M0 104 C29 92 52 117 81 100 S121 120 151 112 S189 133 219 117 S255 144 285 136 S324 151 354 139 S395 163 424 154 S464 178 492 163 S531 187 560 182 S601 202 628 190 S670 211 700 207 S737 227 760 218' }
+    };
+    const cards = document.getElementById('watchCards');
+    const dialog = document.getElementById('watchDialog');
+    const toast = document.getElementById('toast');
+    const selectedAssets = ['btc', 'eth', 'sol'];
+    let selectedAsset = 'btc';
+    let toastTimer;
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
+    }
+    function renderCards() {
+      cards.replaceChildren();
+      for (const id of selectedAssets) {
+        const asset = assets[id];
+        const card = document.createElement('button');
+        card.className = 'coin-card'; card.type = 'button'; card.dataset.asset = id;
+        card.setAttribute('aria-pressed', String(id === selectedAsset));
+        card.innerHTML = '<span class="coin-top"><span class="coin-icon"></span><span><span class="coin-name"></span><span class="coin-symbol"></span></span></span><span class="coin-price"><strong></strong><span class="change"></span></span><svg class="sparkline" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path fill="none" stroke-width="1.7" vector-effect="non-scaling-stroke" d="M0 24 C10 22 17 25 27 18 S44 20 54 13 S72 16 82 10 S93 13 100 5"/></svg>';
+        card.querySelector('.coin-icon').textContent = asset.icon;
+        card.querySelector('.coin-name').textContent = asset.name;
+        card.querySelector('.coin-symbol').textContent = asset.symbol;
+        card.querySelector('.coin-price strong').textContent = asset.price;
+        card.querySelector('.change').textContent = asset.change;
+        card.querySelector('.change').classList.toggle('down', asset.direction === 'down');
+        card.querySelector('.sparkline path').setAttribute('stroke', asset.direction === 'down' ? '#f15c69' : '#19c784');
+        card.addEventListener('click', () => selectAsset(id));
+        cards.append(card);
+      }
+      document.getElementById('watchCount').textContent = selectedAssets.length + ' 个';
+    }
+    function selectAsset(id) {
+      selectedAsset = id;
+      const asset = assets[id];
+      document.getElementById('selectedSymbol').textContent = asset.symbol;
+      document.getElementById('chartIcon').textContent = asset.icon;
+      document.getElementById('chartTitle').textContent = asset.name + ' · ' + asset.symbol;
+      document.getElementById('chartPrice').textContent = asset.price;
+      const change = document.getElementById('chartChange');
+      change.textContent = asset.change + ' · 24h';
+      change.classList.toggle('down', asset.direction === 'down');
+      document.getElementById('chartLine').setAttribute('d', asset.line);
+      document.getElementById('chartLine').classList.toggle('down', asset.direction === 'down');
+      document.getElementById('chartArea').setAttribute('d', asset.line + ' L760 280 L0 280Z');
+      document.getElementById('chartArea').setAttribute('fill', asset.direction === 'down' ? 'url(#areaFillDown)' : 'url(#areaFillUp)');
+      document.querySelectorAll('.coin-card').forEach(card => card.setAttribute('aria-pressed', String(card.dataset.asset === id)));
+    }
+    function renderOptions() {
+      const options = document.getElementById('coinOptions');
+      options.replaceChildren();
+      for (const [id, asset] of Object.entries(assets)) {
+        const label = document.createElement('label');
+        label.className = 'coin-option';
+        label.innerHTML = '<input type="checkbox"><strong></strong><span></span>';
+        label.querySelector('input').value = id;
+        label.querySelector('input').checked = selectedAssets.includes(id);
+        label.querySelector('strong').textContent = asset.name;
+        label.querySelector('span').textContent = asset.symbol;
+        options.append(label);
+      }
+    }
+    document.getElementById('manageWatchlist').addEventListener('click', () => { renderOptions(); dialog.showModal(); });
+    document.getElementById('coinOptions').addEventListener('change', event => {
+      if (document.querySelectorAll('#coinOptions input:checked').length > 4) {
+        event.target.checked = false;
+        showToast('最多关注 4 个币种');
+      }
+    });
+    document.getElementById('saveWatchlist').addEventListener('click', event => {
+      const checked = [...document.querySelectorAll('#coinOptions input:checked')].map(input => input.value);
+      if (!checked.length) { event.preventDefault(); showToast('至少保留一个关注币种'); return; }
+      selectedAssets.splice(0, selectedAssets.length, ...checked);
+      if (!selectedAssets.includes(selectedAsset)) selectedAsset = selectedAssets[0];
+      renderCards(); selectAsset(selectedAsset);
+    });
+    document.querySelectorAll('[data-period]').forEach(button => button.addEventListener('click', () => {
+      document.querySelectorAll('[data-period]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+      document.getElementById('chartSubTitle').textContent = '现货 · ' + button.dataset.period + ' · 行情走势';
+    }));
+    document.querySelectorAll('[data-indicator]').forEach(button => button.addEventListener('click', () => {
+      const active = button.getAttribute('aria-pressed') !== 'true';
+      button.setAttribute('aria-pressed', String(active));
+      if (button.dataset.indicator === 'ma') document.getElementById('maLine').hidden = !active;
+      if (button.dataset.indicator === 'volume') showToast(active ? '成交量指标将在完整看板接入' : '已关闭成交量指标');
+    }));
+    document.getElementById('collapseSidebar').addEventListener('click', event => {
+      document.body.classList.toggle('sidebar-collapsed');
+      event.currentTarget.setAttribute('aria-label', document.body.classList.contains('sidebar-collapsed') ? '展开侧栏' : '收起侧栏');
+    });
+    document.getElementById('mobileMenu').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('mobile-open'));
+    document.querySelectorAll('.future-link').forEach(button => button.addEventListener('click', () => showToast('此原型聚焦行情分析看板')));
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') document.getElementById('sidebar').classList.remove('mobile-open'); });
+    renderCards(); selectAsset(selectedAsset);
+  </script>
+</body>
+</html>

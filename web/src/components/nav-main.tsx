@@ -30,7 +30,7 @@ export function NavMain({
         {items.map((item) => (
           <SidebarMenuItem key={item.title}>
             <SidebarMenuButton
-              isActive={pathname === item.url || (item.url !== "/" && pathname.startsWith(item.url))}
+              isActive={pathname === item.url}
               tooltip={item.title}
               render={<Link href={item.url} />}
             >

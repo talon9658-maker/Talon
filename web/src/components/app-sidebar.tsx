@@ -1,60 +1,99 @@
-"use client";
+"use client"
 
-import Link from "next/link";
+import * as React from "react"
+import Link from "next/link"
+import { NavMain } from "@/components/nav-main"
+import { NavSecondary } from "@/components/nav-secondary"
+import { NavUser } from "@/components/nav-user"
 import {
-  ActivityIcon,
-  CalendarDaysIcon,
-  ChartCandlestickIcon,
-  FeatherIcon,
-  NewspaperIcon,
-  RadarIcon,
-  Settings2Icon,
-} from "lucide-react";
-import { NavMain } from "@/components/nav-main";
-import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
-import { NavSecondary } from "@/components/nav-secondary";
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from "@/components/ui/sidebar"
+import {
+  LayoutDashboardIcon,
+  WalletIcon,
+  ArrowLeftRightIcon,
+  CreditCardIcon,
+  ChartAreaIcon,
+  TargetIcon,
+  SettingsIcon,
+  LifeBuoyIcon,
+  LandmarkIcon,
+  SendIcon,
+  TrendingUpIcon,
+  BitcoinIcon,
+  BellIcon,
+  LogInIcon,
+  UserPlusIcon,
+} from "lucide-react"
 
-const monitoring = [
-  { title: "市场", url: "/", icon: <ChartCandlestickIcon /> },
-  { title: "雷达", url: "/radar/", icon: <RadarIcon /> },
-];
+const data = {
+  user: {
+    name: "Abderrahim G.",
+    email: "abderrahim@fintech.com",
+    avatar: "/avatars/user.jpg",
+  },
+  navDaily: [
+    { title: "Overview", url: "/dashboard", icon: <LayoutDashboardIcon /> },
+    { title: "Accounts", url: "/accounts", icon: <WalletIcon /> },
+    { title: "Transactions", url: "/transactions", icon: <ArrowLeftRightIcon /> },
+    { title: "Cards", url: "/cards", icon: <CreditCardIcon /> },
+  ],
+  navMoney: [
+    { title: "Transfers", url: "/transfers", icon: <SendIcon /> },
+    { title: "Investments", url: "/investments", icon: <TrendingUpIcon /> },
+    { title: "Crypto", url: "/crypto", icon: <BitcoinIcon /> },
+  ],
+  navInsights: [
+    { title: "Analytics", url: "/analytics", icon: <ChartAreaIcon /> },
+    { title: "Budgets", url: "/budgets", icon: <TargetIcon /> },
+  ],
+  navAuth: [
+    { title: "Sign In", url: "/sign-in", icon: <LogInIcon /> },
+    { title: "Sign Up", url: "/sign-up", icon: <UserPlusIcon /> },
+  ],
+  navSecondary: [
+    { title: "Notifications", url: "/notifications", icon: <BellIcon /> },
+    { title: "Settings", url: "/settings", icon: <SettingsIcon /> },
+    { title: "Help & Support", url: "/support", icon: <LifeBuoyIcon /> },
+  ],
+}
 
-const intelligence = [
-  { title: "新闻", url: "/news/", icon: <NewspaperIcon /> },
-  { title: "事件日历", url: "/calendar/", icon: <CalendarDaysIcon /> },
-];
-
-const administration = [
-  { title: "策略与告警", url: "/strategy/", icon: <ActivityIcon /> },
-  { title: "系统", url: "/system/", icon: <Settings2Icon /> },
-];
-
-export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
+export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   return (
     <Sidebar variant="inset" {...props}>
-      <SidebarHeader className="pt-3">
+      <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" render={<Link href="/" aria-label="Talon 市场工作台" />}>
-              <div className="flex size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                <FeatherIcon className="size-4" />
+            <SidebarMenuButton size="lg" render={<Link href="/dashboard" />}>
+              <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+                <LandmarkIcon className="size-4" />
               </div>
-              <div className="grid flex-1 text-left leading-tight">
-                <span className="truncate text-sm font-semibold tracking-[0.14em]">TALON</span>
-                <span className="truncate text-xs text-muted-foreground">市场情报工作台</span>
+              <div className="grid flex-1 text-left text-sm leading-tight">
+                <span className="truncate font-semibold">Shadcn Fintech</span>
+                <span className="truncate text-xs text-muted-foreground">
+                  Finance Dashboard
+                </span>
               </div>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
-      <SidebarContent className="gap-1">
-        <NavMain items={monitoring} label="监控" />
-        <NavMain items={intelligence} label="情报" />
-        <NavMain items={administration} label="管理" />
+      <SidebarContent>
+        <NavMain items={data.navDaily} label="Daily" />
+        <NavMain items={data.navMoney} label="Money" />
+        <NavMain items={data.navInsights} label="Insights" />
+        <NavMain items={data.navAuth} label="Auth" />
+        <NavSecondary items={data.navSecondary} className="mt-auto" />
       </SidebarContent>
       <SidebarFooter>
-        <NavSecondary />
+        <NavUser user={data.user} />
       </SidebarFooter>
     </Sidebar>
-  );
+  )
 }
