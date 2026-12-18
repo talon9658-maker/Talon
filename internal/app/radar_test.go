@@ -43,6 +43,16 @@ func TestRadarIntensityUsesClosedVisibleHistory(t *testing.T) {
 	if err := store.SaveBars(ctx, 1, hour, bars); err != nil {
 		t.Fatal(err)
 	}
+	day := 24 * hour
+	days := make([]market.Bar, 30)
+	for i := range days {
+		days[i] = bars[0]
+		days[i].OpenAt = end - end%day - int64(30-i)*day
+		days[i].AvailableAt = days[i].OpenAt + day
+	}
+	if err := store.SaveBars(ctx, 1, day, days); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.SaveOIHistory(ctx, 2, points, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +79,13 @@ func TestRadarIntensityUsesClosedVisibleHistory(t *testing.T) {
 		view, err := computeRadar(ctx, store, depth, time.UnixMilli(sample.asOf))
 		if err != nil || len(view.Rows) != 1 {
 			t.Fatalf("radar at %d: %+v, %v", sample.asOf, view, err)
+		}
+		spot := view.Rows[0].Spot
+		if spot == nil || spot.Days != 30 || spot.Opportunity.Coverage != 0.25 || spot.Opportunity.Value != nil || spot.Risk.Value != nil {
+			t.Fatalf("price position should be independent of trade history: %+v", spot)
+		}
+		if (spot.PreviewOpportunity.Value != nil) != (sample.asOf < end+hour) {
+			t.Fatalf("preview requires latest visible closed hour: %+v", spot)
 		}
 		recorder := httptest.NewRecorder()
 		writeJSON(recorder, http.StatusOK, view)

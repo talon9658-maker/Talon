@@ -15,6 +15,8 @@ import (
 )
 
 type radarRow struct {
+	Spot            *market.SpotRadar        `json:"spot,omitempty"`
+	FlowMinutes     int                      `json:"flow_minutes"`
 	Symbol          string                   `json:"symbol"`
 	InstrumentID    string                   `json:"instrument_id"`
 	Market          market.Kind              `json:"market"`
@@ -294,6 +296,7 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 			}
 			window := market.SummarizeTrades(flow, end-5*60000, end)
 			row.FundingFlow = window.Net
+			row.FlowMinutes = window.Complete
 		}
 		var currentFunding, currentDepth *float64
 		if pair.Perpetual != 0 {
@@ -320,8 +323,9 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 			}
 		}
 		var location, flowRank, concentrationRank, riskSellRank *float64
+		var spot market.SpotRadar
 		if primary != 0 {
-			location, flowRank, concentrationRank, riskSellRank, row.Behavior, err = radarHistory(ctx, store, primary, now, hourly)
+			location, flowRank, concentrationRank, riskSellRank, row.Behavior, err = radarHistory(ctx, store, primary, now, hourly, &spot)
 			if err != nil {
 				return result, err
 			}
@@ -332,6 +336,11 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 		}
 		oiRank := market.Rank(row.OIChange, stats["oi_change"], 648, false)
 		depthRank := market.Rank(currentDepth, stats["bid_drop"], 648, false)
+		if primary != 0 && primary == pair.Spot {
+			spot.DepthHours = len(stats["bid_drop"])
+			spot.Score(hourly, hourEnd, result.AsOf, location, flowRank, concentrationRank, riskSellRank, depthRank)
+			row.Spot = &spot
+		}
 		fundingRank := market.Rank(currentFunding, stats["funding_abs"], 648, false)
 		ticker, err := store.AssetTicker(ctx, pair.AssetID)
 		if err != nil {
@@ -359,19 +368,33 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 	return result, nil
 }
 
-func radarHistory(ctx context.Context, store *storage.Store, id int64, now time.Time, hourBars []market.Bar) (location, flowRank, concentrationRank, sellRank *float64, behavior *market.BehaviorEvidence, err error) {
+func radarHistory(ctx context.Context, store *storage.Store, id int64, now time.Time, hourBars []market.Bar, spot *market.SpotRadar) (location, flowRank, concentrationRank, sellRank *float64, behavior *market.BehaviorEvidence, err error) {
+	const day = 86400000
+	dayEnd := now.Truncate(24 * time.Hour).UnixMilli()
+	bars, err := store.BarsAsOf(ctx, id, day, dayEnd-30*day, dayEnd, now.UnixMilli())
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	for _, bar := range bars {
+		if bar.Closed {
+			spot.Days++
+		}
+	}
+	if len(bars) > 0 {
+		location = market.PriceLocation(bars, dayEnd-30*day, dayEnd, day, bars[len(bars)-1].Close)
+	}
 	end := now.Truncate(time.Hour).UnixMilli()
 	const hour = 3600000
 	prior, err := store.RadarHours(ctx, id, end-30*24*hour, end, now.UnixMilli())
 	if err != nil || len(prior) == 0 {
-		return nil, nil, nil, nil, nil, err
+		return location, nil, nil, nil, nil, err
 	}
 	current := prior[len(prior)-1]
-	if current.OpenAt != end-hour {
-		return nil, nil, nil, nil, nil, nil
-	}
 	var flowPrior, narrowPrior, sellPrior []float64
-	for _, row := range prior[:len(prior)-1] {
+	for _, row := range prior {
+		if row.OpenAt == end-hour {
+			continue
+		}
 		if row.LargeNet != nil {
 			flowPrior = append(flowPrior, *row.LargeNet)
 			sellPrior = append(sellPrior, -*row.LargeNet)
@@ -380,6 +403,10 @@ func radarHistory(ctx context.Context, store *storage.Store, id int64, now time.
 			narrowPrior = append(narrowPrior, *row.Width)
 		}
 	}
+	spot.FlowHours, spot.ProfileHours = len(flowPrior), len(narrowPrior)
+	if current.OpenAt != end-hour {
+		return location, nil, nil, nil, nil, nil
+	}
 	const baseline = 648
 	flowRank = market.Rank(current.LargeNet, flowPrior, baseline, false)
 	concentrationRank = market.Rank(current.Width, narrowPrior, baseline, true)
@@ -387,13 +414,6 @@ func radarHistory(ctx context.Context, store *storage.Store, id int64, now time.
 		sell := -*current.LargeNet
 		sellRank = market.Rank(&sell, sellPrior, baseline, false)
 	}
-	const day = 86400000
-	dayEnd := now.Truncate(24 * time.Hour).UnixMilli()
-	bars, err := store.BarsAsOf(ctx, id, day, dayEnd-30*day, dayEnd, now.UnixMilli())
-	if err != nil || len(bars) == 0 {
-		return nil, flowRank, concentrationRank, sellRank, nil, err
-	}
-	location = market.PriceLocation(bars, dayEnd-30*day, dayEnd, day, bars[len(bars)-1].Close)
 	if location == nil || len(prior) < 2 || prior[len(prior)-2].OpenAt != end-2*hour {
 		return location, flowRank, concentrationRank, sellRank, nil, nil
 	}
