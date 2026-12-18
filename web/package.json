@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "build": "next build && pnpm licenses list --prod --json | node licenses.mjs",
+    "start": "cd .. && go run ./cmd/talon",
     "lint": "eslint"
   },
   "dependencies": {

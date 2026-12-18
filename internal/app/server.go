@@ -93,7 +93,7 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 		marketEnabled: config.MarketEnabled,
 		channels:      channels,
 		server: &http.Server{
-			Handler:           newHandler(httpAddress, assets, store, quotes, depth, config.MarketEnabled, channels),
+			Handler:           newHandler(httpAddress, assets, store, quotes, depth, config.MarketEnabled, channels, config.DevWeb),
 			ReadHeaderTimeout: 5 * time.Second,
 			WriteTimeout:      15 * time.Second,
 			IdleTimeout:       60 * time.Second,

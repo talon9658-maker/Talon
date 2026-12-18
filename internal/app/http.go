@@ -3,6 +3,8 @@ package app
 import (
 	"io/fs"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"time"
 
@@ -13,7 +15,7 @@ import (
 
 var version = "0.1.0-dev"
 
-func newHandler(address string, assets fs.FS, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, marketEnabled bool, channels []notify.Channel) http.Handler {
+func newHandler(address string, assets fs.FS, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, marketEnabled bool, channels []notify.Channel, devWeb bool) http.Handler {
 	mux := http.NewServeMux()
 	session := newLocalSession(address)
 	mux.HandleFunc("GET /api/v1/session", session.open)
@@ -56,11 +58,7 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 		}{version, true, true, now, marketStatus, sources}
 		writeJSON(writer, http.StatusOK, status)
 	})
-	mux.Handle("GET /assets/", http.FileServerFS(assets))
-	mux.HandleFunc("GET /{$}", func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set("Cache-Control", "no-cache")
-		http.ServeFileFS(writer, request, assets, "index.html")
-	})
+	mux.Handle("GET /", workbenchHandler(assets, devWeb))
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requestID := newRequestID()
 		writer.Header().Set("X-Request-ID", requestID)
@@ -89,5 +87,35 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 			}
 		}
 		mux.ServeHTTP(writer, request)
+	})
+}
+
+func workbenchHandler(assets fs.FS, dev bool) http.Handler {
+	if dev {
+		proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: "127.0.0.1:3000"})
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Del("Cookie")
+			r.Header.Del(csrfHeader)
+			proxy.ServeHTTP(w, r)
+		})
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.Trim(r.URL.Path, "/")
+		if name == "dashboard" {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		if name == "" {
+			name = "index"
+		}
+		if info, err := fs.Stat(assets, name+".html"); err == nil && !info.IsDir() {
+			name += ".html"
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if info, err := fs.Stat(assets, name); err != nil || info.IsDir() {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFileFS(w, r, assets, name)
 	})
 }

@@ -11,6 +11,7 @@
 !web/**
 web/node_modules
 web/dist
+web/.next
 web/.env*
 web/*.tsbuildinfo
 !docs/

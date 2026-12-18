@@ -15,11 +15,13 @@ type Config struct {
 	RestoreFrom   string
 	UpgradeFrom   string
 	HealthProbe   bool
+	DevWeb        bool
 }
 
 func ParseConfig(args []string) (Config, error) {
 	var config Config
 	flags := flag.NewFlagSet("talon", flag.ContinueOnError)
+	flags.BoolVar(&config.DevWeb, "dev-web", false, "从本机 Next 开发服务 3000 端口加载工作台")
 	flags.StringVar(&config.Listen, "listen", "127.0.0.1:18760", "本机监听地址")
 	flags.StringVar(&config.ContainerHost, "container-host", "", "Compose 显式桥接模式，填写 Windows 端回环地址，例如 127.0.0.1:18760")
 	flags.StringVar(&config.DataDir, "data-dir", "./data", "应用数据目录")
@@ -40,6 +42,9 @@ func ParseConfig(args []string) (Config, error) {
 
 func (config Config) validate() error {
 	address, err := netip.ParseAddrPort(config.Listen)
+	if config.DevWeb && (config.ContainerHost != "" || address.Port() == 3000) {
+		return fmt.Errorf("开发代理需要独立的本机回环端口")
+	}
 	if err != nil || config.ContainerHost == "" && !address.Addr().IsLoopback() {
 		return fmt.Errorf("监听地址 %q 必须为本机 IPv4 或 IPv6 回环地址，例如 127.0.0.1:18760", config.Listen)
 	}

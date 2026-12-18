@@ -12,7 +12,7 @@ import (
 
 func TestLocalSessionProtectsWritesAndWebSocketWithJSONErrors(t *testing.T) {
 	const address = "127.0.0.1:18760"
-	handler := newHandler(address, testAssets, nil, market.NewQuotes(), nil, false, nil)
+	handler := newHandler(address, testAssets, nil, market.NewQuotes(), nil, false, nil, false)
 	bootstrap := httptest.NewRequest(http.MethodGet, "http://"+address+"/api/v1/session", nil)
 	bootstrap.Header.Set("X-Talon-Session", "1")
 	bootstrap.Header.Set("Sec-Fetch-Site", "same-origin")
@@ -65,7 +65,7 @@ func TestLocalSessionProtectsWritesAndWebSocketWithJSONErrors(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "http://"+address+"/ws/v1", nil)
 	request.AddCookie(cookie)
 	response := httptest.NewRecorder()
-	newHandler(address, testAssets, nil, market.NewQuotes(), nil, false, nil).ServeHTTP(response, request)
+	newHandler(address, testAssets, nil, market.NewQuotes(), nil, false, nil, false).ServeHTTP(response, request)
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("new instance accepted cookie from previous instance: %d", response.Code)
 	}
