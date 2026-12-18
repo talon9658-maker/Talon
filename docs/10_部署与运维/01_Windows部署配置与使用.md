@@ -1,6 +1,6 @@
 # Windows 本地部署、配置和使用说明
 
-> 适用于当前 Windows 候选包。真实双市场、外部通知和长稳验收尚未完成。不要在知识库里存放运行数据或安装运行时。
+> 本文供持有旧版 Windows 原生安装包的用户查阅。源码日常部署请使用 [Windows Docker Compose 部署](04_Windows_Docker_Compose部署.md)。
 
 建议将包解压至可写且有余量的独立目录，例如 `D:\TALON`，避开同步盘和 Obsidian。应用自带静态页面与嵌入式 SQLite，无需安装 Go、Node、Python、Docker 或数据库服务，也不要求管理员权限。默认 `data` 存 SQLite、行情分片和 `backups`。
 

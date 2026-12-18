@@ -4,7 +4,15 @@
 
 ## Windows Docker Desktop 部署
 
-启用 **Linux containers**。使用 Compose 交付包时，在解压目录执行：
+启用 **Linux containers**。从源码日常部署时，在项目根目录用 PowerShell 7 运行：
+
+```powershell
+.\scripts\deploy.ps1
+```
+
+脚本构建镜像、检查数据库版本并更新当前 Compose 服务。通过健康检查后，访问 [本机工作台](http://127.0.0.1:18760/)。本机构建、数据库迁移与回退见 [Compose 部署说明](docs/10_部署与运维/04_Windows_Docker_Compose部署.md)。
+
+使用 Compose 离线交付包时，在新的解压目录执行：
 
 ```powershell
 docker load -i .\talon-image.tar
@@ -14,18 +22,7 @@ docker compose up -d --no-build --wait
 
 打开 [本机工作台](http://127.0.0.1:18760/)。复制配置只适用于新的解压目录，不要覆盖已有实例的 `.env`。源码构建、备份、并行目录迁移和回退见 [Windows Compose 部署](docs/10_部署与运维/04_Windows_Docker_Compose部署.md)；候选包与验证证据见 [Compose 候选交付](docs/08_研发实施/10_Docker_Compose候选交付.md)。停止服务不会删数据；不要对日常数据执行 `docker compose down -v`。
 
-## 可选：Windows 原生调试
-
-构建需要 Go 1.26+、Node.js 20.19+（20.x）或 22.12+，以及 npm。在项目根目录运行以下命令。
-
-```powershell
-.\scripts\build.ps1
-.\bin\talon.exe
-```
-
-打开 [本机工作台](http://127.0.0.1:18760/)。终端中按 `Ctrl+C` 关闭服务。默认使用当前目录下的 `data` 作为应用数据目录，同一数据目录只能由一个实例使用。端口或数据目录可通过 `-listen 127.0.0.1:18761`、`-data-dir D:/TalonData` 调整。`-listen` 仅接受回环地址。
-
-首次启动会创建 `data/talon.db` 并拉取交易目录。行情源受限时可查看本机已保存的目录和自选，来源状态显示访问错误。使用 `.\bin\talon.exe -offline` 可暂停外部请求。
+## 工作台
 
 点击交易对可以查看缓存 K 线，切换周期、补采区间或设置人工监控等级。首页显示量价、持仓量及资金费率异动。已有自选和监控池优先采样，真实接入范围与待验项见开发进度。
 
@@ -55,15 +52,7 @@ docker compose up -d --no-build --wait
 
 「系统 → 查看清理预览」按档展示到期样本、候选行数及保留原因，不执行删除，也不承诺节省空间。
 
-```powershell
-.\bin\talon.exe -restore-from .\data\backups\talon-<备份编号> -data-dir .\recovered-data
-```
-
-旧数据库需要升级时，先退出旧进程，再运行 `.\bin\talon.exe -upgrade-from .\data -data-dir .\data-next`。命令先保留完整恢复点，再迁移新目录，不修改旧库。请保留上一版程序以便回退。
-
-如果 Go SDK 位于自定义目录，执行 `.\scripts\build.ps1 -GoExe <go.exe 的完整路径>`。前端依赖锁定在 `web/package-lock.json`。开发前端时，可用 `npm.cmd --prefix web run dev` 启动 Vite，并保持默认端口的 Go 服务运行。Go 构建前需先生成 `web/dist`，发布时该目录会嵌入可执行文件。
-
-候选包用 `.\scripts\package.ps1 -Version 1.0-preview-local` 生成，默认输出到 `bin/release`，包含可直接运行的程序、启动脚本、操作手册、第三方许可和 SHA-256。请把包解压至独立可写目录运行，不把 SQLite 或归档数据放入 Obsidian。
+手动恢复和回退步骤见 [数据目录、备份与升级](docs/10_部署与运维/04_Windows_Docker_Compose部署.md#数据目录备份与升级)。
 
 ## 目录
 
@@ -75,7 +64,7 @@ docker compose up -d --no-build --wait
 | `internal/exchange/binance`、`internal/ingest` | 市场数据规范化、刷新与重连 |
 | `internal/market` | 市场类型、行情快照与数据质量 |
 | `web` | React、TypeScript、Vite、shadcn/ui（Radix）、Tailwind CSS、Motion 和静态资源嵌入入口 |
-| `scripts` | Windows 构建命令 |
+| `scripts` | Compose 部署、镜像打包、许可导出和长稳验收 |
 | `docs` | 产品设计、技术契约和版本任务 |
 
 [开发进度](docs/08_研发实施/00_开发进度.md) · [V0.1 任务清单](docs/08_研发实施/02_V0.1最小行情终端任务清单.md)

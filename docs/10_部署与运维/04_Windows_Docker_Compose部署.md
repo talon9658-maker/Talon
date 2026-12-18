@@ -15,7 +15,19 @@ docker compose ps
 
 打开 [TALON 工作台](http://127.0.0.1:18760/)，使用 `127.0.0.1`，不要改成 `localhost`：应用按端口配置验证 HTTP Host 和 Origin。容器内绑定 `0.0.0.0:18760` 供 Compose 转发，但 Windows 宿主只发布 `127.0.0.1`；不要改成 `0.0.0.0`，不要转发给局域网或互联网。该实例用于单用户本机，不包含登录认证。
 
-## 从源码构建
+## 日常部署
+
+在源码仓库根目录用 PowerShell 7 执行。默认复用当前 Compose 项目、端口、工作目录和命名卷。
+
+```powershell
+.\scripts\deploy.ps1
+```
+
+脚本优先使用 Docker 构建，失败时调用本机 Go、Node.js、pnpm 和 Git for Windows 的 CA 证书交叉构建 Linux 镜像。可用 `-Build Docker` 或 `-Build Local` 固定方式。本机依赖已按锁文件安装时可加 `-SkipInstall`。镜像标签默认为 `git-<短提交号>`，重复部署当前标签会追加 `-rebuild`。使用 `-Version <新标签>` 可以指定版本。
+
+新镜像先执行 `-check-upgrade`。库已兼容时直接更新服务。需要迁移时，脚本先停服，调用 `-upgrade-from` 建立完整恢复点，再在原卷内的全新目录升级。容器健康且宿主端口的 `/api/v1/health` 返回预期版本后，脚本写回 `.env` 的版本和升级后的目录。原服务正在运行时，迁移或切换失败会尝试恢复原镜像及目录。若中途手动中断，请先核对 `docker compose ps -a` 与 `.env`。
+
+## 隔离开发环境
 
 从源码开发默认使用 `dev` 标签。只在新工作区复制 `.env.example`，不要覆盖已有实例的 `.env`。以下示例使用单独的 Compose 项目、端口和数据卷，避免替换日常实例：
 

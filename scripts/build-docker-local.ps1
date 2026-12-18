@@ -35,10 +35,10 @@ try {
     $env:GOOS = 'linux'
     $env:CGO_ENABLED = '0'
     if (!$SkipInstall) {
-        npm.cmd --prefix web ci --no-audit --no-fund
+        pnpm.cmd --dir web install --frozen-lockfile --ignore-scripts
         if ($LASTEXITCODE -ne 0) { throw 'Frontend dependency install failed.' }
     }
-    npm.cmd --prefix web run build
+    pnpm.cmd --dir web run build
     if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
 
     New-Item -ItemType Directory -Path $stage | Out-Null
