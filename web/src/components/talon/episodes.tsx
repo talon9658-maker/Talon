@@ -39,7 +39,7 @@ export function Episodes() {
       </div>}
       <LoadState source={news} />
       {news.data?.data.map(item => <details key={item.minutes} className="text-sm">
-        <summary className="cursor-pointer">触发前 {item.minutes} 分钟 · {item.matches} 篇 · {item.state}</summary>
+        <summary className="cursor-pointer">触发前 {item.minutes} 分钟 · {item.matches} 篇 · {item.state === "coverage_insufficient" ? "新闻覆盖不足" : item.matches ? "已匹配" : "未匹配到相关新闻"}</summary>
         {item.articles?.map(a => <p key={a.revision_id} className="py-2">{a.title}</p>)}
       </details>)}
     </Panel>

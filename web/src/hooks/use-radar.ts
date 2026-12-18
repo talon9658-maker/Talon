@@ -1,13 +1,29 @@
 import { useApi } from "./use-api"
 import type { Kind } from "./use-market"
 
-interface Score {
+export interface Score {
   value: number | null
   coverage: number
   factors: { key: string, score: number | null, weight: number }[]
 }
 
+interface SpotRadar {
+  opportunity: Score
+  risk: Score
+  preview_opportunity: Score
+  preview_risk: Score
+  preview_samples: number
+  preview_minimum: number
+  days: number
+  flow_hours: number
+  profile_hours: number
+  depth_hours: number
+  minimum_hours: number
+}
+
 export interface RadarRow {
+  spot?: SpotRadar
+  flow_minutes: number
   instrument_id: string
   symbol: string
   market: Kind
@@ -30,4 +46,11 @@ interface RadarView {
 
 export function useRadar() {
   return useApi<RadarView>("radar", 60000)
+}
+
+export function displayScore(row: RadarRow, kind: "opportunity" | "risk") {
+  const full = row.spot?.[kind] ?? row[kind]
+  const preview = kind === "opportunity" ? row.spot?.preview_opportunity : row.spot?.preview_risk
+  if (full.value == null && preview?.value != null) return { score: preview, provisional: true }
+  return { score: full, provisional: false }
 }

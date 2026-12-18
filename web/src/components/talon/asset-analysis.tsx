@@ -13,7 +13,7 @@ import { stamp } from "@/lib/talon"
 import { Evidence, Heading, Panel, split } from "./desk"
 import { Change, Coin } from "./quote"
 import { CandleChart } from "./trend"
-import { MarketInsights } from "./market-insights"
+import { MarketInsights, qualityText } from "./market-insights"
 
 export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const { period } = useWorkspace()
@@ -27,6 +27,11 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const contract = useApi<{ data: { perpetual_instrument_id?: string, spot_flow_coverage: number, spot: { status: string }, open_interest_quality: string } }>(
     asset ? "contract-analysis?instrument_id=" + asset.id : null, 30000)
   const quality = contract.data?.data
+  const plan = useApi<{data: {assigned: number, requested: number}}>(asset ? "monitor-pool/" + asset.asset_id : null, 15000)
+  const monitor = plan.data?.data
+  const inactive = monitor && monitor.assigned < 3
+    ? monitor.requested >= 3 ? "L3 名额已满，正在候补" : "未开启 L3 深度监控"
+    : undefined
   if (!asset) return <Panel title="币种分析" note={error ?? (loading ? "正在读取目录…" : "暂无匹配的现货交易对")}>
     <Link href="/markets" className="underline">查看市场监控</Link>
   </Panel>
@@ -57,17 +62,19 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
           <Evidence items={[
             ["报价状态", !quote ? "暂无报价" : fresh && quote.quality === "OK" ? "正常" : "已过期"],
             ["24h 成交额", quote?.quote_volume ?? "—"], ["价格步长", asset.tick],
-            ["盘口状态", quality?.spot.status ?? "—"], ["5 分钟成交覆盖", quality ? quality.spot_flow_coverage + " / 5" : "—"],
-            ["持仓质量", quality?.open_interest_quality ?? "—"],
+            ["盘口状态", inactive ?? qualityText(quality?.spot.status)],
+            ["5 分钟成交覆盖", inactive ? "未采集" : quality ? quality.spot_flow_coverage + " / 5 分钟" : "读取中"],
+            ["永续持仓", !quality ? "读取中" : quality.perpetual_instrument_id ? qualityText(quality.open_interest_quality) : "合约数据暂不可用"],
           ]} />
           {contract.error && <p role="alert">{contract.error}</p>}
-          {score ? <RadarEvidence row={score} /> : <Link href="/data" className="underline">{radar.error ?? "查看监控池与数据覆盖"}</Link>}
+          {plan.error && <p role="alert">{plan.error}</p>}
+          {score && !inactive ? <RadarEvidence row={score} /> : <Link href="/data" className="underline">{radar.error ?? "查看监控池与数据覆盖"}</Link>}
           <Button className="mt-auto" variant="outline" nativeButton={false} render={<Link href={"/strategies?instrument=" + asset.id} />}>
             <BellPlus />预览策略
           </Button>
         </Panel>
       </div>
-      <MarketInsights key={asset.id} id={asset.id} asset={asset.asset_id} perpetual={quality?.perpetual_instrument_id} />
+      <MarketInsights key={asset.id} id={asset.id} asset={asset.asset_id} inactive={inactive} perpetual={quality?.perpetual_instrument_id} />
     </>
   )
 }

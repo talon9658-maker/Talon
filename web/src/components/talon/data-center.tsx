@@ -33,6 +33,11 @@ interface Incident {
   ended_at: number | null
 }
 
+const planStates: Record<string, string> = {
+  selected: "已分配", no_trading_instrument: "暂无可用交易对", collector_capacity: "采集名额已满",
+  level1: "基础行情", pool_capacity: "监控池已满",
+}
+
 function MonitorPool({ reload }: Readonly<{ reload: () => void }>) {
   const { instruments, current } = useMarket()
   const [symbol, setSymbol] = useState("")
@@ -40,13 +45,14 @@ function MonitorPool({ reload }: Readonly<{ reload: () => void }>) {
   const path = asset ? "monitor-pool/" + asset.asset_id : null
   const plan = useApi<{ data: Plan }>(path, 30000)
   const item = plan.data?.data
-  return <Panel title="监控池" note="雷达采样从 L3 开始">
+  return <Panel title="监控池" note="自选自动申请 L3 · 深度监控上限 20 个">
     {asset && <FilterSelect label="监控标的" options={instruments.map((entry) => entry.symbol)} value={asset.symbol} onChange={setSymbol} />}
     <LoadState source={plan} empty={!asset && "暂无可选标的"} />
     {item && <>
       <Evidence items={[
         ["申请 / 分配", "L" + item.requested + " / L" + item.assigned],
-        ...Object.entries(item.markets).map(([key, market]) => [key, market.state] as const),
+        ["深度监控", item.assigned >= 3 ? "已开启" : item.requested >= 3 ? "名额已满，正在候补" : "未开启"],
+        ...Object.entries(item.markets).map(([key, market]) => [key === "SPOT" ? "现货" : "永续合约", planStates[market.state] ?? "待确认"] as const),
       ]} />
       <LevelForm key={item.asset_id} item={item} reload={() => { plan.refresh(); reload() }} />
       <Link className="text-sm underline" href={"/assets?instrument=" + asset.id}>查看 K 线与历史缺口</Link>
@@ -62,7 +68,7 @@ function LevelForm({ item, reload }: Readonly<{ item: Plan, reload: () => void }
     <Button variant="outline" disabled={action.busy} onClick={() => action.run(async () => {
       await write("monitor-pool/" + item.asset_id + "/" + level.slice(1), undefined, "PUT")
       reload()
-    }, item.ticker + " 已保存为 " + level)}><Save />保存监控等级</Button>
+    }, item.ticker + (level === "L1" ? " 已解除手动固定" : " 已申请 " + level))}><Save />{level === "L1" ? "解除手动固定" : "保存监控等级"}</Button>
     <span role="status">{action.notice}</span>
   </>
 }

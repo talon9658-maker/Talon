@@ -35,12 +35,21 @@ async function latestFeatures(id: string, signal: AbortSignal) {
 }
 
 interface InsightsProps {
+  inactive?: string
   id: string
   asset: string
   perpetual?: string
 }
 
-export function MarketInsights({ id, asset, perpetual }: Readonly<InsightsProps>) {
+const qualityLabels: Record<string, string> = {
+  OK: "正常", STALE: "数据已过期", GAP: "存在断档", WARMUP: "正在同步", HISTORICAL_UNAVAILABLE: "无历史盘口",
+}
+
+export function qualityText(status?: string) {
+  return status ? qualityLabels[status] ?? "数据暂不可用" : "读取中"
+}
+
+export function MarketInsights({ id, asset, perpetual, inactive }: Readonly<InsightsProps>) {
   const [window, setWindow] = useState("1h")
   const depth = useApi<{data: {bid?: number, ask?: number, status: string}}>("depth?instrument_id=" + id, 10000)
   const flow = useApi<{data: {net?: string, buy?: string, sell?: string, complete: number, expected: number, status: string}}>(
@@ -53,21 +62,25 @@ export function MarketInsights({ id, asset, perpetual }: Readonly<InsightsProps>
   const book = depth.data?.data
   const trade = flow.data?.data
   const sample = contracts.data?.data[0]
+  const pending = !trade ? "读取中" : trade.complete === 0 ? "等待完整成交分钟" : "窗口内成交不完整"
   return <div className="grid gap-4 lg:grid-cols-2">
     <Panel title="盘口与资金流" action={<Options label="成交窗口" options={["1h", "4h", "24h"]} value={window} onChange={setWindow} />}>
       <LoadState source={depth} /><LoadState source={flow} />
       <Evidence items={[
-        ["买一 / 卖一", [book?.bid ?? "—", book?.ask ?? "—"].join(" / ") + " · " + (book?.status ?? "—")],
-        ["主动买入 / 卖出", [trade?.buy ?? "—", trade?.sell ?? "—"].join(" / ")], ["净流入", trade?.net ?? "—"],
-        ["分钟覆盖", trade && trade.complete + " / " + trade.expected + " · " + trade.status],
+        ["买一 / 卖一", inactive ?? (book?.status === "OK" ? [book.bid, book.ask].join(" / ") : qualityText(book?.status))],
+        ["主动买入 / 卖出", trade?.buy != null && trade.sell != null ? [trade.buy, trade.sell].join(" / ") : inactive ?? pending],
+        ["净流入", trade?.net ?? inactive ?? pending],
+        ["成交覆盖", trade && trade.complete + " / " + trade.expected + " 分钟 · " + (inactive ? "已暂停" : qualityText(trade.status))],
       ]} />
     </Panel>
     <Panel title="行情指标与板块" note={feature.data && "5m 开盘时间 · " + stamp(feature.data.open_at)}>
       <LoadState source={feature} /><LoadState source={contracts} />
       <Evidence items={[
         ["5m 收益率", feature.data?.return == null ? "—" : (feature.data.return * 100).toFixed(3) + "%"],
-        ["永续持仓量", perpetual ? sample?.open_interest || "—" : "暂无配对合约"],
-        ["资金费率", sample?.funding_rate ? (Number(sample.funding_rate) * 100).toFixed(4) + "% · " + contracts.data?.quality : "—"],
+        ...(perpetual && sample ? [
+          ["永续持仓量", sample.open_interest] as const,
+          ["资金费率", (Number(sample.funding_rate) * 100).toFixed(4) + "% · " + qualityText(contracts.data?.quality)] as const,
+        ] : []),
       ]} />
       <LoadState source={tags} />
       {tags.data && <form className="flex gap-2" key={tags.data.revision} onSubmit={event => {
