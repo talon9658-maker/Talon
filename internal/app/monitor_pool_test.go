@@ -13,6 +13,41 @@ import (
 	"talon/internal/storage"
 )
 
+func TestWatchUsesSpareL3CapacityAndRespectsLock(t *testing.T) {
+	ctx := t.Context()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var listings []market.Listing
+	var watches []storage.WatchTarget
+	for index := range market.DefaultCollectorLimit + 1 {
+		id := fmt.Sprint(index + 1)
+		ticker := "ALT" + id
+		listings = append(listings, market.Listing{AssetKey: "binance:" + ticker, Ticker: ticker, Symbol: ticker + "USDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"})
+		watches = append(watches, storage.WatchTarget{AssetID: id, Watched: true})
+	}
+	if err := store.SaveCatalog(ctx, "binance", market.Spot, listings, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetWatchBatch(ctx, watches); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	pool, err := store.MonitorPool(ctx, now)
+	if err != nil || len(pool) != len(watches) || pool[19].Assigned != 3 || pool[20].Assigned != 2 || pool[20].Requested != 3 {
+		t.Fatalf("watch overflow: %+v %v", pool, err)
+	}
+	if err := store.SetMonitorLock(ctx, 1, 2, now); err != nil {
+		t.Fatal(err)
+	}
+	pool, err = store.MonitorPool(ctx, now)
+	if err != nil || len(pool) != len(watches) || !pool[0].Locked || pool[0].Assigned != 2 || pool[20].Assigned != 3 {
+		t.Fatalf("manual override and promotion: %+v %v", pool, err)
+	}
+}
+
 func TestMonitorPoolDetailsDistinguishBudgetAndSampleFreshness(t *testing.T) {
 	ctx := t.Context()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))

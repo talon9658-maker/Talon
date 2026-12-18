@@ -68,7 +68,8 @@ func TestHourlyRadarBackfillUsesBoundedPagesForL3Only(t *testing.T) {
 	if err != nil || !paused.Paused {
 		t.Fatalf("pause: %+v %v", paused, err)
 	}
-	if err := seedStrategyBars(ctx, market.Spot, client, store, targets, now); err != nil {
+	// Even when regular K-line slots omit BTC, its L3 baseline is needed.
+	if err := seedStrategyBars(ctx, market.Spot, client, store, targets[1:], now); err != nil {
 		t.Fatal(err)
 	}
 	limitsMu.Lock()

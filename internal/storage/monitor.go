@@ -17,7 +17,10 @@ func (store *Store) MonitorPool(ctx context.Context, now int64) ([]market.Monito
 func monitorPool(ctx context.Context, query monitorQueryer, now int64) ([]market.MonitorAllocation, error) {
 	rows, err := query.QueryContext(ctx, `SELECT m.asset_id,a.ticker,m.source,m.level,m.requested_at,m.expires_at FROM monitor_demand m JOIN asset a ON a.id=m.asset_id
 		WHERE m.requested_at<=?1 AND (m.expires_at=0 OR m.expires_at>?1) AND EXISTS (SELECT 1 FROM instrument i WHERE i.asset_id=a.id AND i.status='TRADING')
-		UNION ALL SELECT w.asset_id,a.ticker,'watch',2,w.updated_at,0 FROM watch w JOIN asset a ON a.id=w.asset_id
+		UNION ALL SELECT w.asset_id,a.ticker,'watch',CASE WHEN EXISTS (
+			SELECT 1 FROM monitor_demand m WHERE m.asset_id=w.asset_id AND m.source='manual'
+			AND m.requested_at<=?1 AND (m.expires_at=0 OR m.expires_at>?1)
+		) THEN 2 ELSE 3 END,w.updated_at,0 FROM watch w JOIN asset a ON a.id=w.asset_id
 		WHERE w.watched=1 AND w.updated_at<=?1 AND EXISTS (SELECT 1 FROM instrument i WHERE i.asset_id=a.id AND i.status='TRADING')
 		UNION ALL SELECT n.asset_id,a.ticker,'news',3,n.requested_at,n.expires_at FROM news_monitor_request n JOIN asset a ON a.id=n.asset_id
 		WHERE n.expires_at>?1 AND n.requested_at<=?1

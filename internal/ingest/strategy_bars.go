@@ -51,19 +51,24 @@ func runStrategyBars(ctx context.Context, kind market.Kind, client binance.Clien
 }
 
 func seedStrategyBars(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, targets []storage.BarTarget, now time.Time) error {
-	if len(targets) == 0 {
-		return nil
-	}
 	radarTargets, err := store.MonitorTargetsAtLevel(ctx, kind, watchedBarLimit, 3)
 	if err != nil {
 		return err
 	}
 	radarIDs := make(map[int64]bool, len(radarTargets))
+	// Tracking and locked L2 assets can occupy the regular K-line slots.
+	ordered := make([]storage.BarTarget, 0, len(radarTargets)+len(targets))
 	for _, target := range radarTargets {
 		radarIDs[target.ID] = true
+		ordered = append(ordered, target)
+	}
+	for _, target := range targets {
+		if !radarIDs[target.ID] {
+			ordered = append(ordered, target)
+		}
 	}
 	var failures error
-	for _, target := range targets {
+	for _, target := range ordered {
 		var coreHourStart, hourEnd int64
 		for _, lookback := range backgroundStrategyBars {
 			step := market.Interval(lookback.interval).Milliseconds()
