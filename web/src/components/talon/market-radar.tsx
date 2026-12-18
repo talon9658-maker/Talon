@@ -49,25 +49,34 @@ async function profile(id: string, signal: AbortSignal) {
   return { axes, count: bars.length, to }
 }
 
-export function MarketRadar({ row }: Readonly<{ row: RadarRow }>) {
+interface MarketRadarProps {
+  id: string
+  row?: RadarRow
+  choices: Map<string, string>
+  select: (id: string) => void
+}
+
+export function MarketRadar({ id, row, choices, select }: Readonly<MarketRadarProps>) {
   const [mode, setMode] = useState("量价")
-  const history = useApi(mode === "量价" ? row.instrument_id : null, 60000, profile)
-  const score = mode === "机会" ? row.opportunity : row.risk
-  const axes = mode === "量价" ? history.data?.axes : score.factors?.map(factor => ({ label: labels[factor.key] ?? factor.key, value: factor.score }))
+  const history = useApi(mode === "量价" ? id : null, 60000, profile)
+  const score = mode === "机会" ? row?.opportunity : row?.risk
+  const axes = mode === "量价" ? history.data?.axes : score?.factors?.map(factor => ({ label: labels[factor.key] ?? factor.key, value: factor.score }))
   const complete = axes && axes.length >= 3 && axes.every(axis => axis.value != null)
   const note = mode === "量价" ? history.data && (stamp(history.data.to) + " 收盘 · 过去 7 天分位 · " + history.data.count + " 根")
-    : "因子得分 · 权重覆盖 " + (score.coverage * 100).toFixed(1) + "%"
-  return <Panel title={row.symbol + " · 因子雷达"} note={note}
+    : score && "因子得分 · 权重覆盖 " + (score.coverage * 100).toFixed(1) + "%"
+  return <Panel title={<label>因子雷达 · <select className="bg-background" aria-label="雷达交易对" value={id} onChange={event => select(event.target.value)}>
+    {Array.from(choices, ([key, symbol]) => <option key={key} value={key}>{symbol}</option>)}
+  </select></label>} note={note}
     action={<Options label="雷达维度" options={["量价", "机会", "风险"]} value={mode} onChange={setMode} />}>
     <LoadState source={history} empty={!axes?.length && "暂无足够的闭合样本"} />
     {!!axes?.length && <>
-      <div className="h-64 min-w-0" aria-hidden>
+      <div className="h-64 min-w-0 sm:h-72" aria-hidden>
         <ResponsiveContainer width="100%" height="100%">
-          <RadarChart data={axes} outerRadius="65%">
+          <RadarChart data={axes} outerRadius="72%">
             <PolarGrid stroke="var(--border)" />
             <PolarAngleAxis dataKey="label" tick={{ fill: "var(--foreground)", fontSize: 11 }} />
-            <PolarRadiusAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} axisLine={false} tick={false} />
-            {complete && <Radar dataKey="value" stroke="var(--chart-1)" strokeWidth={2} fill="var(--chart-1)" fillOpacity={0.24} dot isAnimationActive={false} />}
+            <PolarRadiusAxis domain={[0, 100]} tickCount={5} axisLine={false} tick={false} />
+            {complete && <Radar dataKey="value" stroke="var(--primary)" strokeWidth={2} fill="var(--primary)" fillOpacity={0.14} dot isAnimationActive={false} />}
           </RadarChart>
         </ResponsiveContainer>
       </div>

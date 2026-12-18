@@ -6,13 +6,13 @@ import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useRadar, type RadarRow } from "@/hooks/use-radar"
 import { stamp } from "@/lib/talon"
-import { useWorkspace } from "@/hooks/use-workspace"
+import { useMarket, useWorkspace } from "@/hooks/use-workspace"
 import { Anomalies } from "./anomalies"
 import { Episodes } from "./episodes"
 import { MarketRadar } from "./market-radar"
 import { useApi } from "@/hooks/use-api"
 import type { Page } from "@/lib/talon"
-import { Evidence, Heading, LoadState, Metrics, Panel, split, Status } from "./desk"
+import { Evidence, Heading, LoadState, Metrics, Panel, Status } from "./desk"
 import { FilterSelect } from "./filters"
 
 const rankings: Record<string, string> = { 默认排序: "", 机会优先: "opportunity", 风险优先: "risk", 资金流: "flow", 持仓变化: "oi", 异动强度: "intensity" }
@@ -25,7 +25,11 @@ export function Radar() {
   const kind = rankings[order]
   const ranked = useApi<Page<RadarRow>>(kind ? "radars/" + kind + "?limit=100" : null, 60000)
   const rows = (kind ? ranked.data : view)?.data ?? []
-  const current = rows.find((item) => item.instrument_id === selected) ?? rows[0] ?? view?.data[0]
+  const { watched } = useMarket()
+  const choices = new Map(watched.map(item => [item.id, item.symbol]))
+  for (const row of [...(view?.data ?? []), ...rows]) choices.set(row.instrument_id, row.symbol + (row.market === "SPOT" ? "" : " · 永续"))
+  const id = choices.has(selected) ? selected : rows[0]?.instrument_id ?? view?.data[0]?.instrument_id ?? watched[0]?.id
+  const current = rows.find(item => item.instrument_id === id) ?? view?.data.find(item => item.instrument_id === id)
   return (
     <>
       <Heading title="市场雷达" note="1 小时评分 · 5 分钟资金流与持仓变化" tag={stamp(view?.as_of)} />
@@ -34,7 +38,7 @@ export function Radar() {
         ["风险覆盖", view?.risk_coverage ?? "—"], ["资金流覆盖", view?.flow_coverage ?? "—"],
       ]} />
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        {current && <MarketRadar row={current} />}
+        {id && <MarketRadar key={id} id={id} row={current} choices={choices} select={setSelected} />}
         <Panel title="机会与风险" note="按监控池采样" action={
           <FilterSelect label="排序方式" options={Object.keys(rankings)} value={order} onChange={value => { setOrder(value); setSelected("") }} />
         }>
@@ -50,7 +54,7 @@ export function Radar() {
             <TableBody>
               {rows.map((row) => (
                 <TableRow key={row.instrument_id} data-state={current === row ? "selected" : undefined}>
-                  <TableCell>{row.market === "SPOT" ? <Link className="font-medium hover:underline" href={"/assets?instrument=" + row.instrument_id}>{row.symbol}</Link> : row.symbol}</TableCell>
+                  <TableCell><button className="font-medium hover:underline" onClick={() => setSelected(row.instrument_id)}>{row.symbol}</button></TableCell>
                   <TableCell>
                     <Status>{row.market === "SPOT" ? "现货" : "永续"}</Status>
                   </TableCell>
@@ -60,21 +64,20 @@ export function Radar() {
                   {kind === "oi" && <TableCell>{row.oi_change == null ? "—" : (row.oi_change * 100).toFixed(2) + "%"}</TableCell>}
                   {kind === "intensity" && <TableCell>{row.intensity?.value?.toFixed(1) ?? "—"}</TableCell>}
                   <TableCell className="text-right">
-                    <Button size="xs" variant="ghost" aria-pressed={current === row} onClick={() => setSelected(row.instrument_id)}>因子</Button>
+                    {row.market === "SPOT" && <Button size="xs" variant="ghost" nativeButton={false} render={<Link href={"/assets?instrument=" + row.instrument_id} />}>分析</Button>}
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table></div>
           <LoadState source={kind ? ranked : radar} empty={!rows.length && <Link className="underline" href="/data">暂无入榜数据，查看监控池</Link>} />
+          {current && <div className="border-t pt-3 text-sm">
+            <h3 className="mb-2 font-medium">信号依据 · {current.symbol}</h3>
+            <div className="max-h-56 overflow-auto"><RadarEvidence row={current} /></div>
+          </div>}
         </Panel>
       </div>
-      <div className={split}>
-        <Episodes />
-        <Panel title="信号依据" note={current?.symbol}>
-          {current ? <RadarEvidence row={current} /> : "暂无因子"}
-        </Panel>
-      </div>
+      <Episodes />
       <Anomalies />
     </>
   )

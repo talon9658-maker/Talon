@@ -28,7 +28,12 @@ function useCatalog() {
       const items = changes.map(({ asset_id, watch_revision, watched }) => ({
         asset_id, revision: watch_revision, watched: !watched,
       }))
-      await write("watch-batch", { items }, "PUT")
+      if (items.length === 1) {
+        const { asset_id, watched, revision } = items[0]
+        await write("watch/" + asset_id, { watched, revision }, "PUT")
+      } else {
+        await write("watch-batch", { items }, "PUT")
+      }
     } finally {
       market.refresh()
     }

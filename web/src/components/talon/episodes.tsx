@@ -29,7 +29,7 @@ export function Episodes() {
   const path = current ? "anomaly-episodes/" + current.id : null
   const detail = useApi<{data: Episode}>(path, 60000)
   const news = useApi<Page<Window>>(path && path + "/news", 60000)
-  return <div className="grid min-w-0 content-start gap-4">
+  return <div className="grid min-w-0 gap-4 lg:grid-cols-2">
     <Panel title="聚合异动" action={current && <FilterSelect label="异动事件" value={current.id + " · " + current.ticker}
       options={rows.map(row => row.id + " · " + row.ticker)} onChange={value => select(value.split(" ")[0])} />}>
       <LoadState source={list} empty={!current && "暂无聚合事件"} />
