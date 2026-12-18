@@ -3,8 +3,10 @@ package ingest
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -18,19 +20,27 @@ func Run(ctx context.Context, store *storage.Store, quotes *market.Quotes, depth
 	var workers sync.WaitGroup
 	workers.Go(func() { runPriceScan(ctx, store, quotes, logger) })
 	for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
+		endpoint := binance.PublicEndpoint(kind)
+		streamClient := binance.Client{HTTP: &http.Client{Timeout: 12 * time.Second}, Endpoint: endpoint}
+		barClient := binance.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Endpoint: endpoint}
+		if kind == market.Spot {
+			transport := http.DefaultTransport.(*http.Transport).Clone()
+			transport.TLSHandshakeTimeout = 15 * time.Second
+			defer transport.CloseIdleConnections()
+			streamClient.HTTP = &http.Client{Transport: transport, Timeout: 20 * time.Second}
+			barClient = streamClient
+		}
 		workers.Go(func() {
-			client := binance.Client{HTTP: &http.Client{Timeout: 12 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}
-			runMarket(ctx, kind, client, store, quotes, logger)
+			runMarket(ctx, kind, streamClient, store, quotes, logger)
 		})
 		workers.Go(func() {
 			runDepth(ctx, kind, binance.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, depth, logger)
 		})
 		workers.Go(func() {
-			runTrades(ctx, kind, binance.Client{HTTP: &http.Client{Timeout: 12 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
+			runTrades(ctx, kind, streamClient, store, logger)
 		})
 		workers.Go(func() {
-			client := binance.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}
-			runWatchedBars(ctx, kind, client, store, logger)
+			runWatchedBars(ctx, kind, barClient, store, logger)
 		})
 		workers.Go(func() {
 			runStrategyBars(ctx, kind, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
@@ -81,8 +91,10 @@ func refreshCatalog(ctx context.Context, kind market.Kind, client binance.Client
 	if err := reload(); err != nil && ctx.Err() == nil {
 		logger.Warn("读取缓存目录失败", "kind", kind, "error", err)
 	}
+	var retry catalogBackoff
 	for ctx.Err() == nil {
 		catalog, err := client.Catalog(ctx, kind)
+		delay := retry.next(kind, err)
 		now := time.Now()
 		if err == nil {
 			err = store.SaveCatalog(ctx, "binance", kind, catalog.Listings, now)
@@ -96,16 +108,32 @@ func refreshCatalog(ctx context.Context, kind market.Kind, client binance.Client
 		if err != nil {
 			quotes.CatalogStatus(kind, failureStatus(err), reason(err), now)
 			diagnostics.observe(ctx, store, logger, kind, "catalog", failureStatus(err), quoteFailureCode(err), now)
-			logger.Warn("刷新 Binance 目录失败", "kind", kind, "error", err)
+			logger.Warn("刷新 Binance 目录失败", "kind", kind, "error", err, "retry_in", delay)
 		} else {
 			quotes.CatalogStatus(kind, "ready", "", now)
 			diagnostics.observe(ctx, store, logger, kind, "catalog", "healthy", 0, now)
 			logger.Info("已刷新 Binance 目录", "kind", kind, "included", len(catalog.Listings), "excluded", len(catalog.Excluded), "pending", len(catalog.Pending))
 		}
-		if !wait(ctx, retryDelay(err, 5*time.Minute)) {
+		if !wait(ctx, delay) {
 			return
 		}
 	}
+}
+
+type catalogBackoff struct {
+	delay time.Duration
+}
+
+func (retry *catalogBackoff) next(kind market.Kind, err error) time.Duration {
+	const normal = 5 * time.Minute
+	var networkError net.Error
+	interrupted := errors.As(err, &networkError) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
+	if kind == market.Spot && interrupted {
+		retry.delay = min(normal, max(15*time.Second, 2*retry.delay))
+		return retry.delay
+	}
+	retry.delay = 0
+	return retryDelay(err, normal)
 }
 
 func runStream(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, quotes *market.Quotes, logger *slog.Logger) {

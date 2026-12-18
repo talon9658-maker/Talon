@@ -52,7 +52,7 @@ func (client Client) Stream(ctx context.Context, update func([]market.Ticker, ti
 }
 
 func (client Client) readStream(ctx context.Context, address string, receive func([]byte) error) error {
-	dialCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	conn, response, err := websocket.Dial(dialCtx, address, &websocket.DialOptions{HTTPClient: client.HTTP})
 	cancel()
 	if err != nil {

@@ -121,6 +121,37 @@ func await(t *testing.T, ctx context.Context, predicate func() bool) {
 	}
 }
 
+func TestCatalogBackoff(t *testing.T) {
+	var retry catalogBackoff
+	timeout := fmt.Errorf("read exchangeInfo: %w", context.DeadlineExceeded)
+	for attempt, seconds := range []time.Duration{15, 30, 60, 120, 240, 300, 300} {
+		if got := retry.next(market.Spot, timeout); got != seconds*time.Second {
+			t.Fatalf("timeout %d: got %v, want %ds", attempt+1, got, seconds)
+		}
+	}
+	for _, test := range []struct {
+		kind market.Kind
+		err  error
+		want time.Duration
+	}{
+		{market.Spot, nil, 5 * time.Minute},
+		{market.Spot, io.ErrUnexpectedEOF, 15 * time.Second},
+		{market.Spot, io.EOF, 30 * time.Second},
+		{market.Spot, &json.SyntaxError{}, 5 * time.Minute},
+		{market.Spot, timeout, 15 * time.Second},
+		{market.Perpetual, timeout, 5 * time.Minute},
+		{market.Perpetual, &binance.HTTPError{Status: 451}, 15 * time.Minute},
+	} {
+		if got := retry.next(test.kind, test.err); got != test.want {
+			t.Fatalf("%s %T: got %v, want %v", test.kind, test.err, got, test.want)
+		}
+	}
+	limited := &binance.HTTPError{Status: 429, RetryAt: time.Now().Add(10 * time.Minute)}
+	if got := retry.next(market.Spot, limited); got < 10*time.Minute-time.Second {
+		t.Fatalf("catalog ignored Retry-After: %v", got)
+	}
+}
+
 func TestRetryAfter(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "120")
