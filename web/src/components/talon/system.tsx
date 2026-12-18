@@ -24,6 +24,8 @@ function storage(bytes: number) {
 
 export function System() {
   const status = useApi<SystemStatus>("system", 10000)
+  const health = useApi<{market: string, ready: boolean, version: string}>("health", 10000)
+  const archive = useApi<{space_limited: boolean, tiers: {source_interval_ms: number, target_interval_ms: number, standard_days: number, focused_days: number, sample: unknown}[]}>("system/archive-preview", 60000)
   const action = useAction()
   const data = status.data
   if (!data) return <LoadState source={status} />
@@ -34,11 +36,14 @@ export function System() {
       ["实时订阅", websocket.subscribed, "/ " + websocket.limit]]} />
     <div className={split}>
       <Panel title="服务概览">
+        <LoadState source={health} />
         <Evidence items={[
+          ["服务版本", health.data?.version], ["行情状态", health.data?.market],
           ...Object.entries(data.quote_pipeline).map(([key, value]) => [key, value.state + (value.p99_ms == null ? "" : " · P99 " + value.p99_ms + " ms")] as const),
           ["站内待处理", queues.station_pending], ["外部待发送", queues.external_pending], ["到期追踪", queues.tracking_due],
           ["历史补采", disk.history_paused ? "暂停" : "已开放"], ["可用空间", storage(disk.available_bytes)], ["存储预算", storage(disk.budget_bytes)],
         ]} />
+        <a className="text-sm hover:underline" href="/api/v1/resources" download="talon-resources.json">下载资源快照</a>
         <Link href="/data" className="text-sm hover:underline">查看数据来源与缺口</Link>
       </Panel>
       <Panel title="研究与备份">
@@ -52,5 +57,12 @@ export function System() {
         <p role="status">{action.notice}</p>
       </Panel>
     </div>
+    <Panel title="归档预览" note={archive.data?.space_limited ? "存储空间受限" : "普通 / 重点保留天数"}>
+      <LoadState source={archive} />
+      {archive.data?.tiers.map(tier => <details key={tier.source_interval_ms}>
+        <summary className="cursor-pointer">{tier.source_interval_ms / 60000}m → {tier.target_interval_ms / 60000}m · {tier.standard_days} / {tier.focused_days} 天</summary>
+        <pre className="max-h-48 overflow-auto text-xs">{tier.sample ? JSON.stringify(tier.sample, null, 2) : "暂无到期分片"}</pre>
+      </details>)}
+    </Panel>
   </>
 }

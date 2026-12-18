@@ -1,4 +1,5 @@
 "use client"
+import { HistoryJobs } from "./history-jobs"
 
 import Link from "next/link"
 import { useState } from "react"
@@ -101,6 +102,7 @@ export function DataCenter() {
       </Panel>
       <MonitorPool reload={pool.refresh} />
     </div>
+    <HistoryJobs />
     <Panel title="报价质量记录">
       <LoadState source={incidents} empty={!incidents.data?.data.length && "暂无中断记录"} />
       {incidents.data?.data.map((row) => <div className="flex flex-wrap justify-between gap-2" key={row.id}>
