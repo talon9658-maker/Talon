@@ -4,20 +4,24 @@ import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { signals } from "@/data/mockData"
-import { useWorkspace } from "@/hooks/use-workspace"
+import { useApi } from "@/hooks/use-api"
+import { stamp, type Page } from "@/lib/talon"
+import { useWorkspace, useMarket } from "@/hooks/use-workspace"
 import { cn } from "@/lib/utils"
 import { Heading, Panel, split } from "./desk"
-import { Change, Coin } from "./quote"
+import { assetHref, Change, Coin } from "./quote"
 import { CandleChart, CandlePreview } from "./trend"
 import { WatchDialog } from "./watch-dialog"
 
 export function WatchDashboard() {
-  const { watched, select, current, watchlist } = useWorkspace()
-  const recent = signals.filter(({ id }) => watchlist.includes(id))
+  const { select } = useWorkspace()
+  const { watched, current, quotes, fresh, error, loading } = useMarket()
+  const events = useApi<Page<{ id: string, symbol: string, asset_id: string, kind: string, observed_at: number, phase: string }>>("anomalies", 30000)
+  const recent = events.data?.data.filter((event) => watched.some((item) => item.asset_id === event.asset_id)) ?? []
+  const quote = current && quotes.get(current.id)
   const overview = [
-    ["关注币种", watched.length + " 个"], ["当前选择", current.symbol],
-    ["近期异动", recent.length + " 条"], ["报价质量", "示意状态"],
+    ["关注币种", watched.length + " 个"], ["当前选择", current?.symbol ?? "—"],
+    ["近期异动", events.data ? recent.length + " 条" : "—"], ["报价质量", !quote ? "暂无报价" : fresh && quote.quality === "OK" ? "正常" : "已过期"],
   ]
   return (
     <>
@@ -29,20 +33,22 @@ export function WatchDashboard() {
           watched.length === 3 && "grid-cols-3",
           watched.length === 4 && "grid-cols-2 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-4",
         )}>
-          {watched.map((asset) => (
-            <button key={asset.id} type="button" aria-pressed={current.id === asset.id}
+          {!watched.length && <Panel title="关注资产"><p>{error ?? (loading ? "正在读取目录…" : "尚未关注现货资产")}</p><Link href="/markets" className="underline">查看市场监控</Link></Panel>}
+          {watched.slice(0, 4).map((asset) => (
+            <button key={asset.id} type="button" aria-pressed={current?.id === asset.id}
               className="group min-w-0 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               onClick={() => select(asset.id)}>
               <Card className="h-full justify-between gap-3 rounded-lg p-2 ring-border transition-colors group-aria-pressed:bg-muted/60 group-aria-pressed:ring-foreground/60 hover:bg-muted motion-reduce:transition-none sm:p-4">
                 <span className="flex flex-wrap items-center gap-2">
                   <Coin asset={asset} />
                   <span className="text-xs font-semibold sm:text-sm">
-                    {asset.name}<span className="mt-0.5 block text-[10px] font-normal text-muted-foreground sm:text-xs">{asset.symbol}</span>
+                    {asset.ticker}<span className="mt-0.5 block text-[10px] font-normal text-muted-foreground sm:text-xs">{asset.symbol}</span>
                   </span>
                 </span>
                 <span className="flex flex-wrap items-center justify-between gap-1.5">
-                  <strong className="text-xs font-semibold min-[390px]:text-sm sm:text-lg">{asset.price}</strong>
-                  <Change asset={asset} />
+                  <strong className="text-xs font-semibold min-[390px]:text-sm sm:text-lg">{quotes.get(asset.id)?.last ?? "—"}</strong>
+                  <Change quote={quotes.get(asset.id)} />
+                  {(!fresh || quotes.get(asset.id)?.quality !== "OK") && <span className="text-xs text-muted-foreground">{quotes.has(asset.id) ? "已过期" : "等待报价"}</span>}
                 </span>
                 <CandlePreview asset={asset} />
               </Card>
@@ -59,27 +65,27 @@ export function WatchDashboard() {
             ))}
           </dl>
           <div className="mt-auto flex justify-between border-t pt-2 text-xs text-muted-foreground">
-            <span>数据更新</span><span>静态样例 · 12:40</span>
+            <span>数据更新</span><span>{stamp(quote?.observed_at)}</span>
           </div>
         </Panel>
-        <PriceChart />
+        {current ? <PriceChart /> : <Panel title="现货 K 线"><Link href="/system">查看采集状态</Link></Panel>}
         <Panel title="关注资产异动" note="关注币种的近期信号"
           action={<Button nativeButton={false} variant="outline" size="xs" render={<Link href="/alerts" />}>全部</Button>}>
           <div className="divide-y">
-            {recent.map((signal) => (
+            {recent.slice(0, 6).map((signal) => (
               <article key={signal.id} className="space-y-2 py-4 first:pt-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={cn("size-2 rounded-full", signal.priority === "P1" ? "bg-amber-500" : "bg-emerald-500")} />
-                  <strong className="text-[13px] font-semibold">{signal.id.toUpperCase()}USDT · {signal.title}</strong>
-                  <time className="ml-auto text-xs text-muted-foreground">{signal.time}</time>
+                  <span className={cn("size-2 rounded-full", signal.phase === "trigger" ? "bg-amber-500" : "bg-emerald-500")} />
+                  <strong className="text-[13px] font-semibold">{signal.symbol} · {signal.kind}</strong>
+                  <time className="ml-auto text-xs text-muted-foreground">{stamp(signal.observed_at)}</time>
                 </div>
-                <p className="pl-4 text-xs leading-5 text-muted-foreground">{signal.detail}</p>
-                <Link className="inline-flex items-center gap-1 pl-4 text-xs font-medium hover:underline" href={"/research#" + signal.id}>
+                <p className="pl-4 text-xs leading-5 text-muted-foreground">{signal.phase}</p>
+                <Link className="inline-flex items-center gap-1 pl-4 text-xs font-medium hover:underline" href={"/research?anomaly=" + signal.id}>
                   查看历史证据 <ArrowRight className="size-3.5" />
                 </Link>
               </article>
             ))}
-            {!recent.length && <p className="text-sm text-muted-foreground">关注币种暂无近期异动</p>}
+            {!recent.length && <p className="text-sm text-muted-foreground">{events.error ?? (events.loading ? "加载中…" : "关注币种暂无近期异动")}</p>}
           </div>
         </Panel>
       </div>
@@ -88,20 +94,22 @@ export function WatchDashboard() {
 }
 
 function PriceChart() {
-  const { current, period } = useWorkspace()
+  const { period } = useWorkspace()
+  const { current, quotes } = useMarket()
+  const quote = quotes.get(current.id)
   return (
     <Card className="min-w-0 rounded-lg px-4 ring-border">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Coin asset={current} />
           <div>
-            <h2 className="font-semibold"><Link className="hover:underline" href={"/assets/" + current.id}>{current.name} · {current.symbol}</Link></h2>
+            <h2 className="font-semibold"><Link className="hover:underline" href={assetHref(current)}>{current.symbol}</Link></h2>
             <p className="text-xs text-muted-foreground">现货 · {period} · K 线</p>
           </div>
         </div>
         <div className="text-right">
-          <strong className="block text-lg font-semibold">{current.price}</strong>
-          <span className="text-xs text-muted-foreground">24h </span><Change asset={current} />
+          <strong className="block text-lg font-semibold">{quote?.last ?? "—"}</strong>
+          <span className="text-xs text-muted-foreground">24h </span><Change quote={quote} />
         </div>
       </div>
       <CandleChart asset={current} />

@@ -71,10 +71,15 @@ func TestWatchBatchIsAtomicWithAssetRevisionsAcrossMarkets(t *testing.T) {
 	if len(results) != 1 || results[0].Watched || results[0].Revision != 2 {
 		t.Fatalf("batch unwatch: %+v", results)
 	}
+	send(`{"items":[{"asset_id":"1","revision":1,"watched":false},{"asset_id":"2","revision":0,"watched":true}]}`, 409)
+	results = send(`{"items":[{"asset_id":"1","revision":1,"watched":false},{"asset_id":"2","revision":2,"watched":true}]}`, 200)
+	if len(results) != 2 || results[0].Watched || !results[1].Watched {
+		t.Fatalf("mixed batch: %+v", results)
+	}
 	stop()
 	reopened, _ := startForTest(t, config)
 	instruments, err := reopened.store.Instruments(ctx, "", 0, 10)
-	if err != nil || len(instruments) != 3 || !instruments[0].Watched || instruments[1].Watched || !instruments[2].Watched || instruments[2].WatchRevision != 1 {
+	if err != nil || len(instruments) != 3 || instruments[0].Watched || !instruments[1].Watched || instruments[2].Watched || instruments[2].WatchRevision != 2 {
 		t.Fatalf("restart or market sharing had wrong state: %+v %v", instruments, err)
 	}
 }

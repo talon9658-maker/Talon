@@ -1,60 +1,66 @@
 "use client"
 
 import { createContext, useContext, useState, type ReactNode } from "react"
-import type { Period } from "@/data/demo-candles"
-import { assets, initialRules, signals, type AssetId } from "@/data/mockData"
+import { initialRules, signals, type AssetId } from "@/data/mockData"
+import type { Period } from "@/lib/bars"
+import { useMarketData, type Instrument } from "./use-market"
+import { write } from "@/lib/talon"
 
 export const watchLimit = 4
 
 function useWorkspaceState() {
-  const [watchlist, setWatchlist] = useState<AssetId[]>(["btc", "eth", "sol"])
-  const [selected, select] = useState<AssetId>("btc")
-  const [rules, setRules] = useState(initialRules)
-  const [pending, setPending] = useState<readonly typeof signals[number][]>(signals)
+  const [selected, select] = useState("")
   const [query, setQuery] = useState("")
   const [period, setPeriod] = useState<Period>("4H")
   const [showAverage, setShowAverage] = useState(true)
-  const watched = assets.filter((asset) => watchlist.includes(asset.id))
-  const current = watched.find((asset) => asset.id === selected) ?? watched[0]
-
-  function applyWatchlist(ids: AssetId[]) {
-    if (!ids.length || ids.length > watchLimit) return
-    setWatchlist(ids)
-    if (!ids.includes(selected)) select(ids[0])
-  }
-
+  const [volume, setVolume] = useState(false)
+  const [rules, setRules] = useState(initialRules)
+  const [pending, setPending] = useState<readonly typeof signals[number][]>(signals)
   function acknowledge(id: AssetId) {
     setPending((items) => items.filter((item) => item.id !== id))
   }
-
-  function addRule(symbol?: string) {
-    setRules((items) => [...items, {
-      title: (symbol ?? "示例规则 " + (items.length + 1)) + " · 价格波动",
-      condition: "价格波动超过 2% · 观察窗口 15 分钟",
-      note: "本地演示规则 · 未触发",
-      enabled: Boolean(symbol),
-    }])
+  function addRule() {
+    setRules((items) => [...items, { title: "新规则", condition: "", note: "", enabled: false }])
   }
+  return { selected, select, query, setQuery, period, setPeriod, showAverage, setShowAverage,
+    volume, setVolume, rules, setRules, pending, acknowledge, addRule }
+}
 
-  return {
-    watchlist, watched, current, select, applyWatchlist, rules, setRules, addRule,
-    pending, acknowledge, query, setQuery, period, setPeriod, showAverage, setShowAverage,
+function useCatalog() {
+  const market = useMarketData("SPOT")
+  const watched = market.instruments.filter((item) => item.watched)
+  async function changeWatch(changes: Instrument[]) {
+    try {
+      const items = changes.map(({ asset_id, watch_revision, watched }) => ({
+        asset_id, revision: watch_revision, watched: !watched,
+      }))
+      await write("watch-batch", { items }, "PUT")
+    } finally {
+      market.refresh()
+    }
   }
+  return { ...market, watched, changeWatch }
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspaceState> | null>(null)
+const Market = createContext<ReturnType<typeof useCatalog> | null>(null)
 
-interface WorkspaceProviderProps {
-  readonly children: ReactNode
-}
-
-export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
+export function WorkspaceProvider({ children }: Readonly<{ children: ReactNode }>) {
   const value = useWorkspaceState()
-  return <Workspace.Provider value={value}>{children}</Workspace.Provider>
+  const catalog = useCatalog()
+  return <Workspace.Provider value={value}><Market.Provider value={catalog}>{children}</Market.Provider></Workspace.Provider>
 }
 
 export function useWorkspace() {
-  const workspace = useContext(Workspace)
-  if (!workspace) throw new Error("WorkspaceProvider is required")
-  return workspace
+  const value = useContext(Workspace)
+  if (!value) throw new Error("WorkspaceProvider is required")
+  return value
+}
+
+export function useMarket() {
+  const market = useContext(Market)
+  const { selected } = useWorkspace()
+  if (!market) throw new Error("WorkspaceProvider is required")
+  const current = market.watched.find((item) => item.id === selected) ?? market.watched[0]
+  return { ...market, current }
 }

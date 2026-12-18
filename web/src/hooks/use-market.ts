@@ -1,0 +1,98 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { message, openSession, pages } from "@/lib/talon"
+import { useApi } from "./use-api"
+
+export type Kind = "SPOT" | "USDT_PERP"
+export interface Instrument {
+  id: string
+  asset_id: string
+  ticker: string
+  symbol: string
+  kind: Kind
+  tick: string
+  status: string
+  watched: boolean
+  watch_revision: number
+}
+export interface Quote {
+  instrument_id: string
+  last: string
+  change_24h: string
+  quote_volume: string
+  quality: string
+  observed_at: number
+}
+interface Feed {
+  kind: Kind
+  quotes: Map<string, Quote>
+  connected: boolean
+  fresh: boolean
+  error?: string
+}
+
+const empty = new Map<string, Quote>()
+export function useMarketData(kind: Kind) {
+  const catalog = useApi("instruments?kind=" + kind + "&limit=500", 60000, pages<Instrument>)
+  const [feed, setFeed] = useState<Feed>()
+  useEffect(() => {
+    let disposed = false
+    let retry: ReturnType<typeof setTimeout>
+    let socket: WebSocket | undefined
+    function reconnect(error: string) {
+      if (disposed) return
+      setFeed((previous) => ({ kind, quotes: previous?.kind === kind ? previous.quotes : empty, connected: false, fresh: false, error }))
+      retry = setTimeout(connect, 4000)
+    }
+    async function connect() {
+      try {
+        await openSession()
+        if (disposed) return
+        const url = new URL("/ws/v1", window.location.href)
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+        const ws = new WebSocket(url)
+        socket = ws
+        let epoch = ""
+        let sequence = 0
+        ws.onclose = () => reconnect("行情断开，正在重连")
+        ws.onmessage = (event) => {
+          if (disposed || ws !== socket) return
+          const frame = JSON.parse(event.data)
+          if (frame.op === "hello" && frame.schema === 1 && frame.epoch) {
+            epoch = frame.epoch
+            ws.send(JSON.stringify({ op: "subscribe", topic: "quotes", subscription: "market", kind }))
+            return
+          }
+          if (!epoch || frame.epoch !== epoch || frame.subscription !== "market" ||
+              frame.op !== (sequence ? "delta" : "snapshot") || frame.prev_seq !== sequence ||
+              frame.seq !== sequence + 1 || !Array.isArray(frame.data)) {
+            ws.close()
+            return
+          }
+          sequence = frame.seq
+          setFeed((previous) => {
+            const quotes = new Map<string, Quote>(frame.op === "snapshot" ? [] : previous?.quotes)
+            for (const quote of frame.data) quotes.set(quote.instrument_id, quote)
+            for (const id of frame.removed ?? []) quotes.delete(id)
+            return { kind, connected: true, fresh: frame.quote_fresh, quotes }
+          })
+        }
+      } catch (error) {
+        reconnect(message(error))
+      }
+    }
+    void connect()
+    return () => {
+      disposed = true
+      clearTimeout(retry)
+      socket?.close()
+    }
+  }, [kind])
+  const current = feed?.kind === kind ? feed : undefined
+  return {
+    instruments: catalog.data ?? [], quotes: current?.quotes ?? empty,
+    connected: current?.connected ?? false, fresh: current?.fresh ?? false,
+    error: catalog.error ?? current?.error, loading: catalog.loading, refresh: catalog.refresh,
+  }
+}

@@ -174,6 +174,7 @@ const MaxWatchBatch = 50
 var ErrInvalidWatchBatch = errors.New("invalid watch batch")
 
 type WatchTarget struct {
+	Watched  bool   `json:"watched"`
 	AssetID  string `json:"asset_id"`
 	Revision int    `json:"revision"`
 }
@@ -183,7 +184,7 @@ type WatchResult struct {
 	market.Watch
 }
 
-func (store *Store) SetWatchBatch(ctx context.Context, watched bool, targets []WatchTarget) ([]WatchResult, error) {
+func (store *Store) SetWatchBatch(ctx context.Context, targets []WatchTarget) ([]WatchResult, error) {
 	if len(targets) == 0 || len(targets) > MaxWatchBatch {
 		return nil, ErrInvalidWatchBatch
 	}
@@ -204,7 +205,7 @@ func (store *Store) SetWatchBatch(ctx context.Context, watched bool, targets []W
 	stamp := time.Now().UnixMilli()
 	err := transact(ctx, store.db, func(tx *sql.Tx) error {
 		for index, id := range ids {
-			watch, err := updateWatch(ctx, tx, id, watched, targets[index].Revision, stamp)
+			watch, err := updateWatch(ctx, tx, id, targets[index].Watched, targets[index].Revision, stamp)
 			if err != nil {
 				return err
 			}

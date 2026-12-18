@@ -13,7 +13,7 @@ import {
   SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
   SidebarProvider, SidebarTrigger, useSidebar,
 } from "@/components/ui/sidebar"
-import { useWorkspace } from "@/hooks/use-workspace"
+import { useWorkspace, useMarket } from "@/hooks/use-workspace"
 
 const groups = [
   { title: "监控", items: [
@@ -53,10 +53,11 @@ function WorkbenchNavigation({ children }: WorkbenchShellProps) {
   const pathname = usePathname()
   const active = pathname.startsWith("/assets/") ? "/assets" : pathname
   const page = groups.flatMap((group) => group.items).find((item) => item.href === active)
-  const { current, pending } = useWorkspace()
+  const { pending } = useWorkspace()
+  const { current, connected, fresh, error } = useMarket()
   const { setOpenMobile, isMobile, open } = useSidebar()
   const closeMenu = () => setOpenMobile(false)
-  const assetHref = active === "/assets" ? pathname : "/assets/" + current.id
+  const assetHref = current ? "/assets?instrument=" + current.id : "/assets"
 
   return (
     <>
@@ -104,7 +105,7 @@ function WorkbenchNavigation({ children }: WorkbenchShellProps) {
         </SidebarContent>
         <SidebarFooter className="m-4 gap-1 border-t px-1 pt-3 text-xs group-data-[collapsible=icon]:hidden">
           <strong>本机工作区</strong>
-          <span className="text-muted-foreground">本地优先 · 演示模式</span>
+          <span className="text-muted-foreground">本地优先 · Binance</span>
         </SidebarFooter>
       </Sidebar>
       <SidebarInset className="min-w-0 tabular-nums">
@@ -115,9 +116,9 @@ function WorkbenchNavigation({ children }: WorkbenchShellProps) {
           <strong className="font-medium">{active === "/" ? "行情分析" : page?.label}</strong>
           <div className="ml-auto flex items-center gap-2 sm:gap-4">
             <Link href="/system" className="hidden items-center gap-2 text-xs text-muted-foreground hover:text-foreground sm:flex">
-              <Activity className="size-3.5" />接口状态示意
+              <Activity className="size-3.5" />系统状态
             </Link>
-            <Badge variant="secondary" className="text-[11px]">静态演示数据</Badge>
+            <Badge variant="secondary" className="text-[11px]">{error ? "连接异常" : fresh ? "行情在线" : connected ? "等待行情" : "连接中"}</Badge>
             <ThemeToggle />
           </div>
         </header>

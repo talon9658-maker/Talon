@@ -9,12 +9,12 @@ export interface Candle {
 
 // Map the entire wick to the bar so the axis includes highs and lows even for a doji.
 export function candleRange(candle: Candle) {
-  return [candle.low, candle.high]
+  return candle.openClose ? [candle.low, candle.high] : null
 }
 
 export function CandleShape({ payload, x, y, width, height }: BarShapeProps) {
   const candle = payload as Candle | undefined
-  if (!candle || x == null || y == null) return null
+  if (!candle?.openClose || x == null || y == null) return null
 
   const { low, high, openClose: [open, close] } = candle
   const scale = high === low ? 0 : height / (high - low)

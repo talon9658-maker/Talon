@@ -3,12 +3,13 @@
 import { useState } from "react"
 import { Card } from "@/components/ui/card"
 import { news } from "@/data/mockData"
-import { useWorkspace } from "@/hooks/use-workspace"
+import { useMarket } from "@/hooks/use-workspace"
 import { Evidence, Heading, Status } from "./desk"
 import { Options } from "./filters"
 
 export function News() {
-  const { watchlist } = useWorkspace()
+  const { watched } = useMarket()
+  const watchlist = watched.map((asset) => asset.ticker.toLowerCase())
   const [category, setCategory] = useState("全部")
   const [selected, setSelected] = useState<string>()
   const items = news.filter(({ id }) => {

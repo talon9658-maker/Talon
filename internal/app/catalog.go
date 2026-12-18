@@ -82,25 +82,30 @@ func registerCatalog(mux *http.ServeMux, store *storage.Store) {
 		var payload struct {
 			Watched *bool `json:"watched"`
 			Items   []struct {
+				Watched  *bool  `json:"watched"`
 				AssetID  string `json:"asset_id"`
 				Revision *int   `json:"revision"`
 			} `json:"items"`
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 8192))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&payload); err != nil || payload.Watched == nil || len(payload.Items) == 0 || len(payload.Items) > storage.MaxWatchBatch || decoder.Decode(new(any)) != io.EOF {
+		if err := decoder.Decode(&payload); err != nil || len(payload.Items) == 0 || len(payload.Items) > storage.MaxWatchBatch || decoder.Decode(new(any)) != io.EOF {
 			apiError(writer, 400, "invalid_watch_batch", "请提交自选状态及 1–50 个不重复的标的和修订号")
 			return
 		}
 		targets := make([]storage.WatchTarget, 0, len(payload.Items))
 		for _, item := range payload.Items {
-			if item.Revision == nil {
-				apiError(writer, 400, "invalid_watch_batch", "所有标的都需要修订号")
+			if item.Revision == nil || (item.Watched == nil) == (payload.Watched == nil) {
+				apiError(writer, 400, "invalid_watch_batch", "请提供修订号，并选择统一或逐项设置自选状态")
 				return
 			}
-			targets = append(targets, storage.WatchTarget{AssetID: item.AssetID, Revision: *item.Revision})
+			watched := item.Watched
+			if watched == nil {
+				watched = payload.Watched
+			}
+			targets = append(targets, storage.WatchTarget{Watched: *watched, AssetID: item.AssetID, Revision: *item.Revision})
 		}
-		result, err := store.SetWatchBatch(request.Context(), *payload.Watched, targets)
+		result, err := store.SetWatchBatch(request.Context(), targets)
 		switch {
 		case errors.Is(err, storage.ErrInvalidWatchBatch):
 			apiError(writer, 400, "invalid_watch_batch", "资产标识或修订号无效，或批次中包含重复标的")

@@ -1,11 +1,13 @@
 "use client"
 
-import { useMemo } from "react"
+import { Download } from "lucide-react"
+import { useApi, useAction } from "@/hooks/use-api"
+import { stamp, write } from "@/lib/talon"
 import { Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts"
 import { CandleShape, candleRange } from "@/components/crypto/candle-shape"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
-import { demoCandles, periods, type Period } from "@/data/demo-candles"
+import { loadBars, periods, type Period } from "@/lib/bars"
 import { useWorkspace } from "@/hooks/use-workspace"
 import { Options } from "./filters"
 import type { QuoteProps } from "./quote"
@@ -17,16 +19,19 @@ interface CandlesticksProps extends QuoteProps {
 }
 
 function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
-  const data = useMemo(() => demoCandles(asset, period, compact ? 18 : 40), [asset, period, compact])
-  const price = new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: asset.decimals,
-    maximumFractionDigits: asset.decimals,
-  })
+  const { volume } = useWorkspace()
+  const action = useAction()
+  const history = useApi(asset.id + ":" + period, 60000, loadBars)
+  const result = history.data
+  if (!result) return <p className="text-xs text-muted-foreground">{history.error ?? "正在读取 K 线…"}</p>
+  const data = compact ? result.rows.slice(-18) : result.rows
+  const price = new Intl.NumberFormat("en-US", { maximumFractionDigits: 12 })
   const tick = (label: string) => period === "1H" ? label.slice(11) : label.slice(5, 10)
   return (
-    <ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " " + period + " K 线"}
+    <>
+    {data.some((row) => row.openClose) ? <><ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " " + period + " K 线"}
       className={compact ? "h-12 w-full aspect-auto" : "h-60 w-full aspect-auto sm:h-72"}>
-      <ComposedChart data={data} accessibilityLayer={!compact} barCategoryGap="15%"
+      <ComposedChart data={data} accessibilityLayer={!compact} barCategoryGap="15%" barGap="-100%"
         margin={{ top: 5, right: 1, bottom: 3, left: 1 }}>
         {!compact && <CartesianGrid vertical={false} strokeDasharray="4 4" />}
         <XAxis hide={compact} dataKey="label" axisLine={false} tickLine={false} tickFormatter={tick}
@@ -37,7 +42,7 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
           <ChartTooltip isAnimationActive={false} cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
             content={({ active, payload }) => {
               const bar: (typeof data)[number] | undefined = payload?.[0]?.payload
-              if (!active || !bar) return null
+              if (!active || !bar?.openClose) return null
               const [open, close] = bar.openClose
               return (
                 <div className="rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-md">
@@ -47,7 +52,8 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
                     <dt>最高</dt><dd>{price.format(bar.high)}</dd>
                     <dt>最低</dt><dd>{price.format(bar.low)}</dd>
                     <dt>收盘</dt><dd>{price.format(close)}</dd>
-                    {average && <><dt>MA20</dt><dd>{price.format(bar.mean)}</dd></>}
+                    <dt>成交量</dt><dd>{bar.volume ?? "—"}</dd>
+                    {average && <><dt>MA20</dt><dd>{bar.mean == null ? "预热中" : price.format(bar.mean)}</dd></>}
                   </dl>
                 </div>
               )
@@ -58,6 +64,26 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
           stroke="var(--muted-foreground)" strokeWidth={1.5} isAnimationActive={false} />}
       </ComposedChart>
     </ChartContainer>
+    {!compact && volume && <ChartContainer config={{}} aria-label={asset.ticker + " 成交量"} className="h-20 w-full aspect-auto border-t">
+      <ComposedChart data={data} barCategoryGap="15%" margin={{ top: 4, right: 1, bottom: 3, left: 1 }}>
+        <XAxis hide dataKey="label" />
+        <YAxis orientation="right" width={72} tickCount={3} tickLine={false} axisLine={false}
+          tickFormatter={new Intl.NumberFormat("en", { notation: "compact" }).format} />
+        <Bar dataKey="volume" name={asset.ticker} fill="var(--muted-foreground)" opacity={0.55} isAnimationActive={false} />
+        <ChartTooltip isAnimationActive={false} />
+      </ComposedChart>
+    </ChartContainer>}
+    </> : <p className="my-auto text-xs text-muted-foreground">暂无完整 K 线</p>}
+    {!compact && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+      <span>UTC · 已收盘 · 更新于 {stamp(result.asOf)}</span>
+      {result.gaps > 0 && <Button variant="outline" size="xs" disabled={action.busy}
+        title={stamp(result.from) + " 至 " + stamp(result.to)} onClick={() => action.run(async () => {
+          await write("bars/backfill?" + result.query, undefined)
+          history.refresh()
+        }, "已重新读取历史行情")}><Download />补采 {result.gaps} 段缺口</Button>}
+      <span role="status">{action.notice}</span>
+    </div>}
+    </>
   )
 }
 
@@ -67,7 +93,7 @@ export function CandlePreview({ asset }: QuoteProps) {
 }
 
 export function CandleChart({ asset }: QuoteProps) {
-  const { period, setPeriod, showAverage, setShowAverage } = useWorkspace()
+  const { period, setPeriod, showAverage, setShowAverage, volume, setVolume } = useWorkspace()
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -75,11 +101,11 @@ export function CandleChart({ asset }: QuoteProps) {
         <div className="flex gap-1">
           <Button size="xs" variant={showAverage ? "secondary" : "ghost"} aria-pressed={showAverage}
             onClick={() => setShowAverage(!showAverage)}>MA20</Button>
-          <Button size="xs" variant="ghost" disabled>成交量 · 暂无样例</Button>
+          <Button size="xs" variant={volume ? "secondary" : "ghost"} aria-pressed={volume} onClick={() => setVolume(!volume)}>成交量</Button>
         </div>
       </div>
-      <Candlesticks asset={asset} period={period} average={showAverage} />
-      <p className="text-xs text-muted-foreground">模拟 K 线 · {period} · UTC · USDT</p>
+      <Candlesticks key={asset.id + period} asset={asset} period={period} average={showAverage} />
+
     </>
   )
 }

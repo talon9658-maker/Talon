@@ -51,7 +51,7 @@ export async function pages<T>(path: string, signal: AbortSignal) {
   let cursor = ""
   do {
     const page = await request<Page<T>>(path + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""), { signal })
-    rows.push(...page.data)
+    rows.push(...(page.data ?? []))
     cursor = page.next_cursor ?? ""
   } while (cursor)
   return rows

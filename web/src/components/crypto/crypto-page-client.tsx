@@ -9,67 +9,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChartContainer } from "@/components/ui/chart"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
-type Kind = "SPOT" | "USDT_PERP"
+import { useMarketData, type Kind } from "@/hooks/use-market"
 type Interval = "15m" | "1h" | "4h" | "1d"
 export type CryptoPrices = Record<string, number>
-type Instrument = { id: string; asset_id: string; symbol: string; watched: boolean; watch_revision: number }
-type Quote = { instrument_id: string; last: string; change_24h: string; quote_volume: string; quality: "OK" | "STALE"; observed_at: number }
 type BarRow = { open_at: number; open: string; high: string; low: string; close: string; quote_volume: string; closed: boolean }
 
 const intervalMs: Record<Interval, number> = { "15m": 900000, "1h": 3600000, "4h": 14400000, "1d": 86400000 }
 const clock = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short" })
 const number = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 8 })
-
-function useMarketData(kind: Kind) {
-  const [instruments, setInstruments] = React.useState<Instrument[]>([])
-  const [quotes, setQuotes] = React.useState<Map<string, Quote>>(new Map())
-  const [connected, setConnected] = React.useState(false)
-  const [error, setError] = React.useState("")
-
-  React.useEffect(() => {
-    const controller = new AbortController()
-    void fetch("/api/v1/instruments?kind=" + kind + "&limit=500", { cache: "no-store", signal: controller.signal })
-      .then(async (response) => { if (!response.ok) throw new Error("暂时无法读取交易目录"); return response.json() as Promise<{ data: Instrument[] }> })
-      .then((payload) => { if (!controller.signal.aborted) { setInstruments(payload.data.filter((item) => item.watched)); setError("") } })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message) })
-    return () => controller.abort()
-  }, [kind])
-
-  React.useEffect(() => {
-    let socket: WebSocket | undefined
-    let retry: ReturnType<typeof setTimeout> | undefined
-    let disposed = false
-    const connect = async () => {
-      try {
-        const response = await fetch("/api/v1/session", { headers: { "X-Talon-Session": "1" }, credentials: "same-origin", cache: "no-store" })
-        if (!response.ok) throw new Error("本机会话未就绪")
-      } catch (failure) {
-        if (!disposed) { setError(failure instanceof Error ? failure.message : "行情连接失败"); retry = setTimeout(connect, 3000) }
-        return
-      }
-      if (disposed) return
-      const url = new URL("/ws/v1", window.location.href)
-      url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-      socket = new WebSocket(url)
-      let epoch = ""
-      let sequence = 0
-      socket.onopen = () => setConnected(true)
-      socket.onmessage = (event) => {
-        const frame = JSON.parse(event.data) as { op: string; epoch?: string; schema?: number; seq?: number; prev_seq?: number; data?: Quote[] }
-        if (frame.op === "hello" && frame.schema === 1 && frame.epoch) { epoch = frame.epoch; socket?.send(JSON.stringify({ op: "subscribe", topic: "quotes", subscription: "market", kind })) }
-        if ((frame.op === "snapshot" || frame.op === "delta") && frame.epoch === epoch && frame.seq === sequence + 1 && frame.prev_seq === sequence && Array.isArray(frame.data)) {
-          sequence = frame.seq
-          setQuotes((current) => { const next = frame.op === "snapshot" ? new Map<string, Quote>() : new Map(current); frame.data?.forEach((quote) => next.set(quote.instrument_id, quote)); return next })
-        }
-      }
-      socket.onclose = () => { if (!disposed) { setConnected(false); retry = setTimeout(connect, 3000) } }
-    }
-    void connect()
-    return () => { disposed = true; clearTimeout(retry); socket?.close() }
-  }, [kind])
-
-  return { instruments, quotes, connected, error }
-}
 
 export function CryptoPageClient() {
   const [kind, setKind] = React.useState<Kind>("SPOT")
@@ -78,7 +25,8 @@ export function CryptoPageClient() {
   const [bars, setBars] = React.useState<BarRow[]>([])
   const [historyAt, setHistoryAt] = React.useState<number>()
   const [historyError, setHistoryError] = React.useState("")
-  const { instruments, quotes, connected, error } = useMarketData(kind)
+  const { instruments: directory, quotes, connected, error } = useMarketData(kind)
+  const instruments = directory.filter((item) => item.watched)
   const selected = instruments.find((item) => item.id === selectedId) ?? instruments[0]
   const quote = selected ? quotes.get(selected.id) : undefined
 

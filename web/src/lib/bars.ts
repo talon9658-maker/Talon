@@ -1,0 +1,63 @@
+import { request } from "./talon"
+
+export const periods = ["1H", "4H", "1D", "1W"] as const
+export type Period = typeof periods[number]
+const hour = 3600000
+const day = hour * 24
+const steps = { "1H": hour, "4H": hour * 4, "1D": day, "1W": day * 7 }
+
+interface Bar {
+  open_at: number
+  open: string
+  high: string
+  low: string
+  close: string
+  base_volume: string
+  closed: boolean
+}
+
+export function aggregateBars(bars: Bar[], period: Period, from: number, to: number) {
+  const step = steps[period]
+  const byTime = new Map(bars.filter((bar) => bar.closed).map((bar) => [bar.open_at, bar]))
+  const rows = []
+  const closes: number[] = []
+  for (let time = from; time < to; time += step) {
+    const label = new Date(time).toISOString().slice(0, 16).replace("T", " ")
+    const count = period === "1W" ? 7 : 1
+    const group: Bar[] = []
+    for (let i = 0; i < count; i++) {
+      const bar = byTime.get(time + i * day)
+      if (bar) group.push(bar)
+    }
+    if (group.length !== count) {
+      closes.length = 0
+      rows.push({ label, openClose: null, mean: null, volume: null })
+      continue
+    }
+    const close = Number(group[count - 1].close)
+    closes.push(close)
+    if (closes.length > 20) closes.shift()
+    rows.push({
+      label, openClose: [Number(group[0].open), close],
+      high: Math.max(...group.map((bar) => Number(bar.high))),
+      low: Math.min(...group.map((bar) => Number(bar.low))),
+      volume: group.every((bar) => bar.base_volume) ? group.reduce((sum, bar) => sum + Number(bar.base_volume), 0) : null,
+      mean: closes.length === 20 ? closes.reduce((sum, n) => sum + n, 0) / 20 : null,
+    })
+  }
+  const visible = rows.slice(-40)
+  return visible.some((row) => row.openClose) ? visible : []
+}
+
+export async function loadBars(key: string, signal: AbortSignal) {
+  const [id, interval] = key.split(":")
+  const period = interval as Period
+  const step = steps[period]
+  // Unix epoch starts on Thursday. Binance weekly buckets start on Monday.
+  const offset = period === "1W" ? 4 * day : 0
+  const to = Math.floor((Date.now() - offset) / step) * step + offset
+  const from = to - step * 59
+  const query = new URLSearchParams({ instrument_id: id, interval: period === "1W" ? "1d" : period.toLowerCase(), from: String(from), to: String(to) }).toString()
+  const result = await request<{ data: Bar[], gaps: unknown[], as_of: number }>("bars?" + query, { signal })
+  return { rows: aggregateBars(result.data ?? [], period, from, to), asOf: result.as_of, gaps: result.gaps?.length ?? 0, query, from, to }
+}
