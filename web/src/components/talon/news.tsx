@@ -7,6 +7,7 @@ import { useApi } from "@/hooks/use-api"
 import { stamp, type Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Panel, split } from "./desk"
 import { Options } from "./filters"
+import { NewsTools, ReviewNews } from "./news-tools"
 
 interface EventItem {
   id: string
@@ -53,7 +54,9 @@ export function News() {
           ["方向", event.assessment.direction], ["关联异动", matches.data ? matches.data.data.length + " 条 / " + matches.data.window_minutes + " 分钟" : "—"]]} />
         <LoadState source={matches} />
         <p className="text-sm text-muted-foreground">{event.assessment.reason}</p>
+        <ReviewNews key={event.id} id={event.id} articles={items.flatMap(item => item.articles)} refresh={feed.refresh} />
       </Panel>}
     </div>
+    <NewsTools refresh={feed.refresh} />
   </>
 }

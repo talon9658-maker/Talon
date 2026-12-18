@@ -4,7 +4,10 @@ import { useEffect, useState } from "react"
 import { Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { useApi } from "@/hooks/use-api"
+import { useAction, useApi } from "@/hooks/use-api"
+import { Input } from "@/components/ui/input"
+import { write } from "@/lib/talon"
+import { Category } from "./news-tools"
 import { useMarket } from "@/hooks/use-workspace"
 import { stamp, type Page } from "@/lib/talon"
 import { Options } from "./filters"
@@ -63,9 +66,47 @@ interface Entry {
   local_date: string
   time_zone: string
   cancelled: boolean
+  revision: number
+  prior: string
+  forecast: string
+  actual: string
+  url: string
+}
+
+function EntryEditor({ path, close }: Readonly<{path: string, close: () => void}>) {
+  const detail = useApi<{data: Entry}>(path || null)
+  const action = useAction()
+  const row = detail.data?.data
+  const [newKey] = useState(() => crypto.randomUUID())
+  if (path && !row) return <LoadState source={detail} />
+  const zone = row?.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  const time = row?.scheduled_at ? new Date(row.scheduled_at).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" }) : ""
+  const locked = row?.source === "fomc"
+  return <form onSubmit={event => {
+    event.preventDefault()
+    const fields = Object.fromEntries(new FormData(event.currentTarget))
+    const body = { ...fields, revision: row?.revision ?? 0, importance: Number(fields.importance), cancelled: fields.cancelled === "on",
+      time_zone: zone, asset_id: row?.asset_id ?? "", url: row?.url ?? "", prior: row?.prior ?? "", forecast: row?.forecast ?? "", actual: row?.actual ?? "" }
+    void action.run(async () => {
+      await write("calendar/" + (row?.key ?? newKey), body, "PUT")
+      close()
+    })
+  }}>
+    <fieldset disabled={locked || action.busy} className="grid gap-3 text-sm sm:grid-cols-2">
+      <Input aria-label="事件标题" placeholder="事件标题" required name="title" defaultValue={row?.title} />
+      <Category value={row?.category} />
+      <label>日期 · {zone}<Input required type="date" name="local_date" defaultValue={row?.local_date} /></label>
+      <label>时间（可选）<Input type="time" name="local_time" defaultValue={time} /></label>
+      <label>重要度<Input type="number" min={1} max={3} required name="importance" defaultValue={row?.importance ?? 2} /></label>
+      {row && <label><input type="checkbox" name="cancelled" defaultChecked={row.cancelled} /> 取消事件</label>}
+      {!locked && <Button type="submit"><Save />保存事件</Button>}
+    </fieldset>
+    <p role="status">{action.notice}</p>
+  </form>
 }
 
 export function Calendar() {
+  const [path, edit] = useState<string | null>(null)
   const { watched } = useMarket()
   const [range, setRange] = useState("全部")
   const calendar = useApi<Page<Entry>>("calendar", 60000)
@@ -81,7 +122,10 @@ export function Calendar() {
   })
   return (
     <>
-      <Heading title="事件日历" note="宏观与市场事件" tag={stamp(now)} />
+      <Heading title="事件日历" note={"宏观与市场事件 · " + stamp(now)} action={<Button onClick={() => edit("")}>新建事件</Button>} />
+      {path != null && <Panel title={path ? "事件详情" : "新建事件"} action={<Button variant="ghost" onClick={() => edit(null)}>关闭</Button>}>
+        <EntryEditor key={path} path={path} close={() => { edit(null); calendar.refresh(); history.refresh() }} />
+      </Panel>}
       <div className={split}>
         <Panel title="事件安排" action={<Options label="事件范围" options={["全部", "未来 48 小时", "偏好"]} value={range} onChange={setRange} />}>
           <LoadState source={calendar} empty={!events.length && "当前范围暂无事件"} />
@@ -89,7 +133,7 @@ export function Calendar() {
             {events.map((event) => (
               <article key={event.source + event.key} className="flex flex-wrap items-center gap-3 py-4">
                 <div className="flex-1">
-                  <h3 className="font-medium">{event.title}</h3>
+                  <button className="text-left font-medium hover:underline" onClick={() => edit("calendar/" + event.source + "/" + event.key)}>{event.title}</button>
                   <p className="mt-1 text-xs leading-5 text-muted-foreground">{event.source} · {event.scheduled_at ? stamp(event.scheduled_at) : event.local_date + " · " + event.time_zone}</p>
                 </div>
                 <Status tone={event.cancelled ? "negative" : event.scheduled_at ? "positive" : "warning"}>
