@@ -1,10 +1,10 @@
-import { useState } from "react"
+import type { Instrument } from "@/hooks/use-market"
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer } from "recharts"
 import { useApi } from "@/hooks/use-api"
-import { displayScore, type RadarRow } from "@/hooks/use-radar"
+import { ChartTooltip } from "@/components/ui/chart"
 import { request, stamp, type Page } from "@/lib/talon"
 import { LoadState, Panel } from "./desk"
-import { Options } from "./filters"
+import { X } from "lucide-react"
 
 interface Candle {
   open_at: number
@@ -13,7 +13,7 @@ interface Candle {
   high: string
   low: string
   close: string
-  base_volume: string
+  quote_volume: string
 }
 
 export const factorLabels: Record<string, string> = {
@@ -29,13 +29,12 @@ function measures(bar: Candle) {
   const close = Number(bar.close)
   const high = Number(bar.high)
   const low = Number(bar.low)
-  return [Math.abs(close / open - 1), Number(bar.base_volume), (high - low) / open,
+  return [close / open - 1, Number(bar.quote_volume), (high - low) / open,
     (high - Math.max(open, close)) / open, (Math.min(open, close) - low) / open, (close - low) / (high - low)]
 }
 
-async function profile(id: string, signal: AbortSignal) {
+async function profile(id: string, to: number, signal: AbortSignal) {
   const hour = 3600000
-  const to = Math.floor(Date.now() / hour) * hour
   const from = to - 169 * hour
   const result = await request<Page<Candle>>("bars?instrument_id=" + id + "&interval=1h&from=" + from + "&to=" + to, { signal })
   const bars = result.data.filter(bar => bar.closed).sort((a, b) => a.open_at - b.open_at)
@@ -43,7 +42,7 @@ async function profile(id: string, signal: AbortSignal) {
   if (!last || last.open_at !== to - hour || bars.length < 24) return null
   const baseline = bars.map(measures)
   const values = measures(last)
-  const axes = ["涨跌幅度", "成交量", "振幅", "上影线", "下影线", "收盘位置"].map((label, i) => {
+  const axes = ["价格动量", "成交活跃度", "波动强度", "上影线", "下影线", "收盘位置"].map((label, i) => {
     const sample = baseline.map(row => row[i]).filter(Number.isFinite)
     const rank = sample.filter(value => value < values[i]).length + sample.filter(value => value === values[i]).length / 2
     return { label, value: sample.length >= 24 && Number.isFinite(values[i]) ? rank * 100 / sample.length : null }
@@ -51,44 +50,40 @@ async function profile(id: string, signal: AbortSignal) {
   return { axes, count: bars.length, to }
 }
 
-interface MarketRadarProps {
-  id: string
-  row?: RadarRow
-  choices: Map<string, string>
-  select: (id: string) => void
+const colors = ["var(--foreground)", "var(--color-emerald-500)", "var(--color-rose-500)"]
+
+async function compare(key: string, signal: AbortSignal) {
+  const to = Math.floor(Date.now() / 3600000) * 3600000
+  const profiles = await Promise.allSettled(key.split(",").map(id => profile(id, to, signal)))
+  const series = profiles.map(result => result.status === "fulfilled" ? result.value : null)
+  const axes = series.find(item => item)?.axes.map(({ label }, i) => ({
+    label, ...Object.fromEntries(series.map((item, index) => ["series" + index, item?.axes[i].value])),
+  }))
+  return { to, series, axes }
 }
 
-export function MarketRadar({ id, row, choices, select }: Readonly<MarketRadarProps>) {
-  const [mode, setMode] = useState("量价")
-  const history = useApi(mode === "量价" ? id : null, 60000, profile)
-  const result = row && displayScore(row, mode === "机会" ? "opportunity" : "risk")
-  const score = result?.score
-  const axes = mode === "量价" ? history.data?.axes : score?.factors?.map(factor => ({ label: factorLabels[factor.key] ?? factor.key, value: factor.score }))
-  const complete = axes && axes.length >= 3 && axes.every(axis => axis.value != null)
-  const note = mode === "量价" ? history.data && (stamp(history.data.to) + " 收盘 · 过去 7 天分位 · " + history.data.count + " 根")
-    : result?.provisional ? "短期参考 · 低置信度 · " + row?.spot?.preview_samples + " 个历史小时样本"
-    : score && "正式分 · 权重覆盖 " + (score.coverage * 100).toFixed(1) + "%"
-  return <Panel title={<label>因子雷达 · <select className="bg-background" aria-label="雷达交易对" value={id} onChange={event => select(event.target.value)}>
-    {Array.from(choices, ([key, symbol]) => <option key={key} value={key}>{symbol}</option>)}
-  </select></label>} note={note}
-    action={<Options label="雷达维度" options={["量价", "机会", "风险"]} value={mode} onChange={setMode} />}>
-    <LoadState source={history} empty={!axes?.length && (mode === "量价" ? "等待最新收盘线及至少 24 个历史小时样本" : "等待 L3 监控采样")} />
-    {!!axes?.length && <>
-      <div className="h-64 min-w-0 sm:h-72" aria-hidden>
-        <ResponsiveContainer width="100%" height="100%">
-          <RadarChart data={axes} outerRadius="72%">
-            <PolarGrid stroke="var(--border)" />
-            <PolarAngleAxis dataKey="label" tick={{ fill: "var(--foreground)", fontSize: 11 }} />
-            <PolarRadiusAxis domain={[0, 100]} tickCount={5} axisLine={false} tick={false} />
-            {complete && <Radar dataKey="value" stroke="var(--primary)" strokeWidth={2} fill="var(--primary)" fillOpacity={0.14} dot isAnimationActive={false} />}
-          </RadarChart>
-        </ResponsiveContainer>
-      </div>
-      {!complete && <p className="text-xs text-muted-foreground">{mode === "量价" ? "部分小时线没有有效波动" : "正在积累样本，详见信号依据"}</p>}
-      <dl className="grid grid-cols-3 gap-y-3 text-center text-xs tabular-nums">
-        {axes.map(axis => <div key={axis.label}><dt className="text-muted-foreground">{axis.label}</dt>
-          <dd className="mt-1 font-semibold">{axis.value == null ? "待采样" : axis.value.toFixed(1) + (mode === "量价" ? "%" : " 分")}</dd></div>)}
-      </dl>
-    </>}
+export function MarketRadar({ assets, toggle }: Readonly<{ assets: Instrument[], toggle: (id: string) => void }>) {
+  const history = useApi(assets.map(asset => asset.id).join(",") || null, 60000, compare)
+  const data = history.data
+  return <Panel title="量价对比" note={data && stamp(data.to) + " 收盘 · 近 7 天分位"} action={<span className="text-xs tabular-nums">{assets.length} / 3</span>}>
+    <div className="flex flex-wrap gap-3 text-xs">
+      {assets.map((asset, index) => <button key={asset.id} className="flex items-center gap-1 hover:underline" onClick={() => toggle(asset.id)} aria-label={"移除对比 " + asset.ticker}>
+        <span className="h-0.5 w-4" style={{backgroundColor: colors[index]}} />{asset.ticker}
+        {data && !data.series[index]?.axes.every(axis => axis.value != null) && " · 样本不足"}<X className="size-3" />
+      </button>)}
+    </div>
+    <LoadState source={history} empty={!data?.axes && (assets.length ? "等待最新收盘线和至少 24 个历史小时样本" : "暂无对比标的")} />
+    {data?.axes && <div className="h-64 min-w-0">
+      <ResponsiveContainer width="100%" height="100%">
+        <RadarChart data={data.axes} outerRadius="64%">
+          <PolarGrid stroke="var(--border)" />
+          <PolarAngleAxis dataKey="label" tick={{ fill: "var(--foreground)", fontSize: 11 }} />
+          <PolarRadiusAxis domain={[0, 100]} tickCount={5} axisLine={false} tick={false} />
+          <ChartTooltip formatter={value => Number(value).toFixed(1) + "%"} contentStyle={{background:"var(--popover)",borderColor:"var(--border)"}} />
+          {assets.map((asset, index) => data.series[index]?.axes.every(axis => axis.value != null) &&
+            <Radar key={asset.id} name={asset.ticker} dataKey={"series" + index} stroke={colors[index]} strokeWidth={2} fill={colors[index]} fillOpacity={0.08} dot isAnimationActive={false} />)}
+        </RadarChart>
+      </ResponsiveContainer>
+    </div>}
   </Panel>
 }

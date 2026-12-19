@@ -16,7 +16,7 @@ import { CandleChart } from "./trend"
 import { MarketInsights, qualityText } from "./market-insights"
 
 export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
-  const { period } = useWorkspace()
+  const { period, select } = useWorkspace()
   const { current, instruments, loading, error, watched, quotes, changeWatch, fresh } = useMarket()
   const id = useSearchParams().get("instrument")
   const action = useAction()
@@ -40,7 +40,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   return (
     <>
       <Heading title="币种分析" note={"现货 · " + period + " · " + stamp(quote?.observed_at)} action={
-        <Link className="text-sm underline" href={"/radar?instrument=" + asset.id}>返回市场雷达对比</Link>
+        <Link className="text-sm underline" href="/radar" onClick={() => select(asset.id)}>返回市场雷达对比</Link>
       } />
       <Card className="flex-row flex-wrap items-center justify-between rounded-lg px-4 ring-border">
         <div className="flex items-center gap-3">
