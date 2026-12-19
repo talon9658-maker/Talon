@@ -12,7 +12,7 @@ import { displayScore, useRadar, type RadarRow } from "@/hooks/use-radar"
 import { stamp } from "@/lib/talon"
 import { useMarket, useWorkspace } from "@/hooks/use-workspace"
 import { Anomalies, type Anomaly } from "./anomalies"
-import { factorLabels, MarketRadar } from "./market-radar"
+import { factorLabels, MarketRadar, median } from "./market-radar"
 import { useApi } from "@/hooks/use-api"
 import type { Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Metrics, Panel } from "./desk"
@@ -25,6 +25,7 @@ export function Radar() {
   const router = useRouter()
   const { radarOrder: order, setRadarOrder: setOrder, selected } = useWorkspace()
   const { instruments, quotes, fresh, error } = useMarket()
+  const [quadrant, setQuadrant] = useState("全部")
   const [scope, setScope] = useState("监控池")
   const [model, setModel] = useState("参考分")
   const [selectedIds, setSelectedIds] = useState<string[]>()
@@ -67,9 +68,32 @@ export function Radar() {
     }
     return {asset, quote, flow, reason, metrics, volume: Number(quote?.quote_volume ?? 0), opportunity: opportunity?.value, risk: risk?.value}
   })
-  const ranked = entries.filter(item => item.asset.symbol.includes(query.trim().toUpperCase()) && (order === "默认排序" || item.metrics[order] != null))
-  if (order !== "默认排序") ranked.sort((a,b) => Number(b.metrics[order]) - Number(a.metrics[order]))
+
   const points = entries.filter(item => item.opportunity != null && item.risk != null)
+  const riskMid = median(points.map(item => Number(item.risk)))
+  const opportunityMid = median(points.map(item => Number(item.opportunity)))
+  const regions = ["高机会低风险", "高机会高风险", "低机会低风险", "低机会高风险"]
+  function region(item: typeof entries[number]) {
+    if (item.opportunity == null || item.risk == null) return ""
+    return regions[(item.opportunity >= opportunityMid ? 0 : 2) + (item.risk >= riskMid ? 1 : 0)]
+  }
+  const field = order === "风险优先" ? "risk" : "opportunity"
+  const previousField = preview ? field === "risk" ? "preview_risk" : "preview_opportunity" : field
+  const ordered = entries.filter(item => order === "默认排序" || item.metrics[order] != null)
+  if (order !== "默认排序") ordered.sort((a,b) => Number(b.metrics[order]) - Number(a.metrics[order]))
+  const comparable = ordered.flatMap(item => {
+    const previous = rows.get(item.asset.id)?.previous?.[previousField]
+    const current = item[field]
+    return previous != null && current != null ? [{id: item.asset.id, previous, current}] : []
+  })
+  const ranks = new Map(comparable.map(item => {
+    const rank = 1 + comparable.filter(other => other.current > item.current).length
+    const before = 1 + comparable.filter(other => other.previous > item.previous).length
+    return [item.id, {rank, delta: before - rank}]
+  }))
+  const showRank = ["默认排序", "机会优先", "风险优先"].includes(order)
+  const ranked = ordered.filter(item => item.asset.symbol.includes(query.trim().toUpperCase()) && (quadrant === "全部" || region(item) === quadrant))
+  const profiles = Array.from(rows.values()).flatMap(row => row.spot?.profile?.every(value => value != null) ? [row.spot.profile as number[]] : [])
   const live = entries.filter(item => fresh && item.quote?.quality === "OK")
   const up = live.filter(item => Number(item.quote?.change_24h) > 0).length
   const extra = ["异动强度", "成交额放大", "持仓变化"].includes(order)
@@ -77,6 +101,7 @@ export function Radar() {
     <Heading title="市场雷达" note={"现货 · " + stamp(radar.data?.as_of)} action={
       <Options label="雷达范围" options={["自选", "监控池", "全市场"]} value={scope} onChange={value => {
         setScope(value)
+        setQuadrant("全部")
         setSelectedIds(undefined)
         setQuery("")
       }} />
@@ -91,7 +116,7 @@ export function Radar() {
     ]} />
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
       <Panel title="机会与风险" note={"已评分 " + points.length + " / " + entries.length + " · 气泡大小为 24h 成交额"} action={
-        <Options label="评分模型" options={["参考分", "正式分"]} value={model} onChange={setModel} />
+        <Options label="评分模型" options={["参考分", "正式分"]} value={model} onChange={value => { setModel(value); setQuadrant("全部") }} />
       }>
         <div className="flex min-h-72 flex-col justify-center gap-2 text-xs text-muted-foreground">
           <p>{preview ? "短期量价 · 低置信度" : "现货正式分 · 成交与盘口"}</p>
@@ -102,36 +127,42 @@ export function Radar() {
                 <XAxis type="number" dataKey="risk" domain={[0,100]} name="风险" label={{value:"风险分", position:"insideBottom", offset:-10}} />
                 <YAxis type="number" dataKey="opportunity" domain={[0,100]} width={46} name="机会" label={{value:"机会分", position:"top", offset:14}} />
                 <ZAxis dataKey="volume" range={[60,530]} name="成交额" />
-                <ReferenceLine x={50} stroke="var(--muted-foreground)" /><ReferenceLine y={50} stroke="var(--muted-foreground)" />
+                <ReferenceLine x={riskMid} stroke="var(--muted-foreground)" /><ReferenceLine y={opportunityMid} stroke="var(--muted-foreground)" />
                 <Tooltip content={({payload}) => {
                   const item: typeof entries[number] | undefined = payload?.[0]?.payload
                   return item && <div className="rounded-md border bg-popover p-3 text-popover-foreground">
                     <strong>{item.asset.symbol} · {formatPrice(item.quote?.last, item.asset.tick)}</strong>
                     <p>机会 {item.opportunity?.toFixed(1)} · 风险 {item.risk?.toFixed(1)}</p>
+                    <p>{region(item)}</p>
                     <p>{item.reason} · 成交额 {compact.format(item.volume)}</p>
                   </div>
                 }} />
-                <Scatter data={points} fill="var(--primary)" fillOpacity={0.6} className="cursor-pointer" isAnimationActive={false}
+                <Scatter data={points.filter(item => quadrant === "全部" || region(item) === quadrant)} fill="var(--primary)" fillOpacity={0.6} className="cursor-pointer" isAnimationActive={false}
                   onClick={point => router.push(assetHref(point.payload.asset))} />
               </ScatterChart>
             </ResponsiveContainer>}
+          {points.length > 0 && <p>中位数 · 机会 {opportunityMid.toFixed(1)} / 风险 {riskMid.toFixed(1)}</p>}
+          <Options label="象限筛选" options={["全部", ...regions]} value={quadrant} onChange={setQuadrant} />
         </div>
       </Panel>
-      <MarketRadar assets={comparison.map(id => choices.get(id)!)} toggle={toggle} />
+      <MarketRadar profiles={profiles} assets={comparison.map(id => choices.get(id)!)} toggle={toggle} />
     </div>
     <Panel title="现货排行" note={model + " · " + ranked.length + " 个标的"} action={<div className="flex flex-wrap gap-2">
       <Input className="h-8 w-32" aria-label="搜索交易对" placeholder="搜索交易对" value={query} onChange={e => setQuery(e.target.value)} />
       <FilterSelect label="排序方式" options={rankings} value={order} onChange={setOrder} />
     </div>}>
-      <div className="max-h-96 overflow-auto"><Table className="min-w-[780px] table-fixed tabular-nums">
+      {showRank && <p className="text-xs text-muted-foreground">{field === "risk" ? "风险" : "机会"}排名 · 较上小时 · {comparable.length} 个共同样本</p>}
+      <div className="max-h-96 overflow-auto"><Table className="min-w-[960px] table-fixed tabular-nums">
         <TableHeader><TableRow>
           <TableHead className="w-14">对比</TableHead><TableHead className="w-36">交易对</TableHead>
+          {showRank && <TableHead className="w-24">名次 / 升降</TableHead>}
           {["最新价", "24h 涨跌", "机会", "风险", "5m 净流入", ...(extra ? [order] : [])].map(label => <TableHead key={label} className="text-right">{label}</TableHead>)}
           <TableHead className="w-40 text-right">突出因子</TableHead>
         </TableRow></TableHeader>
         <TableBody>{ranked.map(item => <TableRow key={item.asset.id}>
           <TableCell><Checkbox aria-label={"对比 " + item.asset.symbol} checked={comparison.includes(item.asset.id)} disabled={comparison.length === 3 && !comparison.includes(item.asset.id)} onCheckedChange={() => toggle(item.asset.id)} /></TableCell>
           <TableCell className="truncate"><Link className="font-medium hover:underline" href={assetHref(item.asset)}>{item.asset.symbol}</Link></TableCell>
+          {showRank && <TableCell>{rankText(ranks.get(item.asset.id))}</TableCell>}
           <TableCell className="truncate text-right" title={item.quote?.last}>{formatPrice(item.quote?.last, item.asset.tick)}</TableCell>
           <TableCell className="text-right"><Change quote={item.quote} /></TableCell>
           {(["opportunity", "risk"] as const).map(key => {
@@ -152,6 +183,12 @@ export function Radar() {
     </Panel>
     <Anomalies events={events.data?.data ?? []} error={events.error} />
   </>
+}
+
+function rankText(item?: { rank: number, delta: number }) {
+  if (!item) return "待对比"
+  const change = item.delta > 0 ? "↑" + item.delta : item.delta < 0 ? "↓" + -item.delta : "持平"
+  return item.rank + " · " + change
 }
 
 function scoreText(row: RadarRow, kind: "opportunity" | "risk") {

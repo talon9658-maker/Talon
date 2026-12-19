@@ -18,6 +18,25 @@ type SpotScoreSample struct {
 	PreviewRisk        *float64 `json:"preview_risk"`
 }
 
+func (store *Store) SpotScoresAtHour(ctx context.Context, hour int64) (map[int64]*SpotScoreSample, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT instrument_id,sampled_at,opportunity,risk,preview_opportunity,preview_risk
+		FROM spot_radar_history WHERE hour_at=?`, hour)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[int64]*SpotScoreSample)
+	for rows.Next() {
+		var id int64
+		item := &SpotScoreSample{Hour: hour}
+		if err := rows.Scan(&id, &item.SampledAt, &item.Opportunity, &item.Risk, &item.PreviewOpportunity, &item.PreviewRisk); err != nil {
+			return nil, err
+		}
+		result[id] = item
+	}
+	return result, rows.Err()
+}
+
 func (store *Store) SaveSpotScores(ctx context.Context, stamp int64, scores map[int64]*market.SpotRadar) error {
 	hour := stamp - stamp%market.RadarHour
 	return transact(ctx, store.db, func(tx *sql.Tx) error {

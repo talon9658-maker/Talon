@@ -15,6 +15,7 @@ import (
 )
 
 type radarRow struct {
+	Previous        *storage.SpotScoreSample `json:"previous,omitempty"`
 	Spot            *market.SpotRadar        `json:"spot,omitempty"`
 	FlowMinutes     int                      `json:"flow_minutes"`
 	Symbol          string                   `json:"symbol"`
@@ -294,6 +295,10 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 	}
 	hourEnd := now.Truncate(time.Hour).UnixMilli()
 	const hour = market.RadarHour
+	previous, err := store.SpotScoresAtHour(ctx, hourEnd-hour)
+	if err != nil {
+		return result, err
+	}
 	for symbol, id := range bySymbol {
 		pair, err := store.ContractPair(ctx, id)
 		if err != nil {
@@ -381,6 +386,7 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 			spot.DepthHours = len(stats["bid_drop"])
 			spot.Score(hourly, hourEnd, result.AsOf, location, flowRank, concentrationRank, riskSellRank, depthRank)
 			row.Spot = &spot
+			row.Previous = previous[primary]
 		}
 		fundingRank := market.Rank(currentFunding, stats["funding_abs"], 648, false)
 		ticker, err := store.AssetTicker(ctx, pair.AssetID)

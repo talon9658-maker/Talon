@@ -8,6 +8,7 @@ export interface Score {
 }
 
 interface SpotRadar {
+  profile: (number | null)[]
   opportunity: Score
   risk: Score
   preview_opportunity: Score
@@ -23,6 +24,7 @@ interface SpotRadar {
 
 export interface RadarRow {
   spot?: SpotRadar
+  previous?: Record<"opportunity" | "risk" | "preview_opportunity" | "preview_risk", number | null>
   flow_minutes: number
   instrument_id: string
   symbol: string

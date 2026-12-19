@@ -5,17 +5,18 @@ import "strconv"
 const SpotPreviewMinimum = 24
 
 type SpotRadar struct {
-	Opportunity        RadarScore `json:"opportunity"`
-	Risk               RadarScore `json:"risk"`
-	PreviewOpportunity RadarScore `json:"preview_opportunity"`
-	PreviewRisk        RadarScore `json:"preview_risk"`
-	PreviewSamples     int        `json:"preview_samples"`
-	PreviewMinimum     int        `json:"preview_minimum"`
-	Days               int        `json:"days"`
-	FlowHours          int        `json:"flow_hours"`
-	ProfileHours       int        `json:"profile_hours"`
-	DepthHours         int        `json:"depth_hours"`
-	MinimumHours       int        `json:"minimum_hours"`
+	Profile            [6]*float64 `json:"profile"`
+	Opportunity        RadarScore  `json:"opportunity"`
+	Risk               RadarScore  `json:"risk"`
+	PreviewOpportunity RadarScore  `json:"preview_opportunity"`
+	PreviewRisk        RadarScore  `json:"preview_risk"`
+	PreviewSamples     int         `json:"preview_samples"`
+	PreviewMinimum     int         `json:"preview_minimum"`
+	Days               int         `json:"days"`
+	FlowHours          int         `json:"flow_hours"`
+	ProfileHours       int         `json:"profile_hours"`
+	DepthHours         int         `json:"depth_hours"`
+	MinimumHours       int         `json:"minimum_hours"`
 }
 
 // Preview scores use only closed spot candles and never feed the full model.
@@ -38,6 +39,8 @@ func (spot *SpotRadar) Score(bars []Bar, end, asOf int64, location, flow, concen
 		{Key: "high_position", Score: highPosition, Weight: 20, Required: true},
 	})
 	var returns, volumes, ranges []float64
+	var upperShadows, lowerShadows, positions []float64
+	var upper, lower *float64
 	var change, volume, amplitude, position, drawdown *float64
 	for _, bar := range bars {
 		if !bar.Closed || bar.OpenAt < end-7*24*RadarHour || bar.OpenAt >= end || bar.OpenAt%RadarHour != 0 || bar.AvailableAt > asOf || bar.AvailableAt < bar.OpenAt+RadarHour {
@@ -52,7 +55,10 @@ func (spot *SpotRadar) Score(bars []Bar, end, asOf int64, location, flow, concen
 			continue
 		}
 		move, spread := closePrice/open-1, (high-low)/open
+		up := (high - max(open, closePrice)) / open
+		down := (min(open, closePrice) - low) / open
 		if bar.OpenAt == end-RadarHour {
+			upper, lower = &up, &down
 			change, volume, amplitude = &move, &amount, &spread
 			if high > low {
 				strength := 100 * (closePrice - low) / (high - low)
@@ -61,19 +67,29 @@ func (spot *SpotRadar) Score(bars []Bar, end, asOf int64, location, flow, concen
 			}
 			continue
 		}
+		upperShadows = append(upperShadows, up)
+		lowerShadows = append(lowerShadows, down)
+		if high > low {
+			positions = append(positions, 100*(closePrice-low)/(high-low))
+		}
 		returns = append(returns, move)
 		volumes = append(volumes, amount)
 		ranges = append(ranges, spread)
 	}
 	spot.PreviewSamples = len(returns)
+	spot.Profile = [6]*float64{
+		Rank(change, returns, SpotPreviewMinimum, false), Rank(volume, volumes, SpotPreviewMinimum, false),
+		Rank(amplitude, ranges, SpotPreviewMinimum, false), Rank(upper, upperShadows, SpotPreviewMinimum, false),
+		Rank(lower, lowerShadows, SpotPreviewMinimum, false), Rank(position, positions, SpotPreviewMinimum, false),
+	}
 	spot.PreviewOpportunity = ScoreRadar([]Factor{
-		{Key: "return_rank", Score: Rank(change, returns, SpotPreviewMinimum, false), Weight: 40, Required: true},
-		{Key: "volume_rank", Score: Rank(volume, volumes, SpotPreviewMinimum, false), Weight: 30, Required: true},
+		{Key: "return_rank", Score: spot.Profile[0], Weight: 40, Required: true},
+		{Key: "volume_rank", Score: spot.Profile[1], Weight: 30, Required: true},
 		{Key: "close_position", Score: position, Weight: 30, Required: true},
 	})
 	spot.PreviewRisk = ScoreRadar([]Factor{
 		{Key: "decline_rank", Score: Rank(change, returns, SpotPreviewMinimum, true), Weight: 40, Required: true},
-		{Key: "range_rank", Score: Rank(amplitude, ranges, SpotPreviewMinimum, false), Weight: 30, Required: true},
+		{Key: "range_rank", Score: spot.Profile[2], Weight: 30, Required: true},
 		{Key: "close_drawdown", Score: drawdown, Weight: 30, Required: true},
 	})
 }
