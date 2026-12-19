@@ -148,6 +148,7 @@ func (instance *Server) Run(ctx context.Context) (err error) {
 			workers.Go(func() { ingest.RunAnomalyFollowups(workerCtx, instance.store, instance.logger) })
 			workers.Go(func() { runNotifications(workerCtx, instance.store, instance.channels, instance.logger) })
 			workers.Go(func() { ingest.Run(workerCtx, instance.store, instance.quotes, instance.depth, instance.logger) })
+			workers.Go(func() { instance.sampleSpotScores(workerCtx) })
 			workers.Go(func() { ingest.RunNews(workerCtx, instance.store, instance.logger) })
 		}
 		workers.Wait()

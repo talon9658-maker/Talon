@@ -3,7 +3,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { CartesianGrid, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from "recharts"
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from "recharts"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Change, assetHref } from "./quote"
@@ -11,8 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { displayScore, useRadar, type RadarRow } from "@/hooks/use-radar"
 import { stamp } from "@/lib/talon"
 import { useMarket, useWorkspace } from "@/hooks/use-workspace"
-import { Anomalies } from "./anomalies"
-import { Episodes } from "./episodes"
+import { Anomalies, type Anomaly } from "./anomalies"
 import { factorLabels, MarketRadar } from "./market-radar"
 import { useApi } from "@/hooks/use-api"
 import type { Page } from "@/lib/talon"
@@ -31,7 +30,7 @@ export function Radar() {
   const [selectedIds, setSelectedIds] = useState<string[]>()
   const [query, setQuery] = useState("")
   const radar = useRadar()
-  const events = useApi<Page<{instrument_id:string, phase:string, kind:string, observed_at:number, value:number}>>("anomalies", 30000)
+  const events = useApi<Page<Anomaly>>("anomalies", 30000)
   const rows = new Map(radar.data?.data.filter(row => row.market === "SPOT").map(row => [row.instrument_id, row]))
   const recent = new Map<string, number>()
   const cutoff = (events.data?.as_of ?? radar.data?.as_of ?? 0) - 86400000
@@ -144,8 +143,7 @@ export function Radar() {
       </Table></div>
       {!ranked.length && <p className="text-sm text-muted-foreground">{order === "持仓变化" ? "合约持仓数据暂不可用" : "当前范围暂无符合条件的标的"}</p>}
     </Panel>
-    <Episodes />
-    <Anomalies />
+    <Anomalies events={events.data?.data ?? []} error={events.error} />
   </>
 }
 
@@ -155,11 +153,28 @@ function scoreText(row: RadarRow, kind: "opportunity" | "risk") {
   return (provisional ? "参考 " : "") + score.value.toFixed(1)
 }
 
+interface HistoryPoint {
+  hour: number
+  sampled_at: number
+  opportunity: number | null
+  risk: number | null
+  preview_opportunity: number | null
+  preview_risk: number | null
+}
+
 export function RadarEvidence({ row }: Readonly<{ row: RadarRow }>) {
   const [mode, setMode] = useState("机会")
   const kind = mode === "机会" ? "opportunity" : "risk"
   const { score, provisional } = displayScore(row, kind)
   const spot = row.spot
+  const history = useApi<Page<HistoryPoint>>(spot ? "radar/history?instrument_id=" + row.instrument_id : null, 300000)
+  const series = history.data?.data.flatMap((item, index, items) => {
+    const key = provisional ? (kind === "opportunity" ? "preview_opportunity" : "preview_risk") : kind
+    const point = { hour:item.hour, value:item[key] }
+    const previous = items[index-1]
+    return previous && item.hour - previous.hour > 3600000 ? [{hour: previous.hour + 3600000, value:null}, point] : [point]
+  }) ?? []
+  const count = series.filter(item => item.value != null).length
   const progress: Record<string, string> = {}
   if (spot) {
     const hours = (count: number) => count + " / " + spot.minimum_hours + " 小时"
@@ -182,6 +197,18 @@ export function RadarEvidence({ row }: Readonly<{ row: RadarRow }>) {
         <strong>{factor.score?.toFixed(1) ?? "待采样"}</strong>
       </div>)}
     </div>
+    {spot && <div className="min-w-0 text-xs">
+      <div className="flex justify-between text-muted-foreground"><span>{mode}{provisional ? "参考分" : "正式分"}趋势 · 近 30 天</span><span>{count} 个小时样本</span></div>
+      <LoadState source={history} empty={count < 2 && "等待累积两个小时样本"} />
+      {count >= 2 && <ResponsiveContainer width="100%" height={100}>
+        <LineChart data={series} margin={{top: 6, right: 8, left: 6}}>
+          <XAxis type="number" dataKey="hour" domain={["dataMin", "dataMax"]} tickFormatter={value => stamp(value).slice(5,-3)} minTickGap={26} fontSize={10} />
+          <YAxis domain={[0,100]} hide />
+          <Tooltip labelFormatter={value => stamp(Number(value))} contentStyle={{background:"var(--popover)"}} />
+          <Line dataKey="value" name={mode + "分"} stroke="var(--primary)" dot={count < 10} isAnimationActive={false} />
+        </LineChart>
+      </ResponsiveContainer>}
+    </div>}
     {spot && <details className="mt-2 text-xs" open={score.value == null}>
       <summary className="cursor-pointer">正式分采集进度</summary>
       <Evidence items={spot[kind].factors.map(factor => [factorLabels[factor.key], progress[factor.key] + (factor.score != null ? " · 已就绪" : " · 采样中")] as const)} />

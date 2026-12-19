@@ -41,7 +41,48 @@ type radarView struct {
 	IntensityCoverage   int        `json:"intensity_coverage"`
 }
 
+func (instance *Server) sampleSpotScores(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		now := time.Now()
+		view, err := computeRadarForScope(ctx, instance.store, instance.depth, now, string(market.Spot))
+		if err == nil {
+			scores := make(map[int64]*market.SpotRadar)
+			for _, row := range view.Rows {
+				if row.Spot != nil {
+					id, _ := strconv.ParseInt(row.InstrumentID, 10, 64)
+					scores[id] = row.Spot
+				}
+			}
+			err = instance.store.SaveSpotScores(ctx, view.AsOf, scores)
+		}
+		if err != nil && ctx.Err() == nil {
+			instance.logger.Warn("评分历史采样失败", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func registerRadar(mux *http.ServeMux, store *storage.Store, depth *market.DepthCache) {
+	mux.HandleFunc("GET /api/v1/radar/history", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.URL.Query().Get("instrument_id"), 10, 64)
+		if err != nil || id <= 0 {
+			apiError(w, 400, "invalid_instrument", "请选择有效交易对")
+			return
+		}
+		now := time.Now().UnixMilli()
+		rows, err := store.SpotScoreHistory(r.Context(), id, now)
+		if err != nil {
+			apiError(w, 500, "radar_read_failed", "读取评分历史失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"data": rows, "as_of": now})
+	})
 	registerRadarQueries(mux, func(ctx context.Context, now time.Time, scope string) (radarView, error) {
 		return computeRadarForScope(ctx, store, depth, now, scope)
 	}, time.Now)

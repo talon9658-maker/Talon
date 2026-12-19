@@ -15,6 +15,31 @@ import (
 	"time"
 )
 
+func TestSpotScoreHourlyRetention(t *testing.T) {
+	ctx := t.Context()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "scores.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().Truncate(time.Hour)
+	listing := market.Listing{AssetKey: "binance:BTC", Ticker: "BTC", Symbol: "BTCUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"}
+	if err := store.SaveCatalog(ctx, "binance", market.Spot, []market.Listing{listing}, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []int{-43200, -60, -55, -58, 0} {
+		value := float64(-offset)
+		scores := map[int64]*market.SpotRadar{1: {PreviewOpportunity: market.RadarScore{Value: &value}}}
+		if err := store.SaveSpotScores(ctx, now.Add(time.Duration(offset)*time.Minute).UnixMilli(), scores); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := store.SpotScoreHistory(ctx, 1, now.UnixMilli())
+	if err != nil || len(items) != 2 || items[0].PreviewOpportunity == nil || *items[0].PreviewOpportunity != 55 || items[1].Opportunity != nil || items[1].PreviewOpportunity == nil || *items[1].PreviewOpportunity != 0 {
+		t.Fatalf("unexpected history: %+v %v", items, err)
+	}
+}
+
 func TestRadarIntensityUsesClosedVisibleHistory(t *testing.T) {
 	ctx := context.Background()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
