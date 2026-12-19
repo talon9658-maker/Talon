@@ -32,6 +32,18 @@ func TestKlineTimestampsAndClose(t *testing.T) {
 	}
 }
 
+func TestLiveWeekStartsOnMondayUTC(t *testing.T) {
+	const week = 7 * 24 * time.Hour
+	monday := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	for _, start := range []time.Time{monday, monday.Add(72 * time.Hour)} {
+		bar := market.Bar{OpenAt: start.UnixMilli(), AvailableAt: start.Add(time.Second).UnixMilli(),
+			Open: "10", High: "12", Low: "9", Close: "11", BaseVolume: "1", QuoteVolume: "10"}
+		if err := bar.Validate(week.Milliseconds()); (err == nil) != start.Equal(monday) {
+			t.Fatalf("week opening at %s: %v", start, err)
+		}
+	}
+}
+
 func TestCombinedKlineStreamDropsOutOfOrderFrames(t *testing.T) {
 	end := time.Now().Truncate(time.Minute).UnixMilli()
 	start := end - 60000

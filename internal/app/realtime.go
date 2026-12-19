@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"talon/internal/exchange/binance"
 	"talon/internal/market"
 	"talon/internal/storage"
 )
@@ -57,7 +59,7 @@ func (feed *feedCounters) snapshot() feedMetrics {
 	return feedMetrics{Connections: connections, Subscribed: min(subscribed, connections), Limit: feedConnectionLimit, Rejected: feed.rejected.Load()}
 }
 
-func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quotes, counters *feedCounters) {
+func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quotes, counters *feedCounters, marketEnabled bool) {
 	available := make(chan struct{}, feedConnectionLimit)
 	mux.Handle("GET /api/v1/quotes", newQuotePageHandler(store, quotes, time.Now))
 	mux.HandleFunc("GET /ws/v1", func(writer http.ResponseWriter, request *http.Request) {
@@ -77,6 +79,14 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 		defer counters.connections.Add(-1)
 		defer conn.CloseNow()
 		conn.SetReadLimit(4096)
+		if request.URL.Query().Get("topic") == "bars" {
+			if !marketEnabled {
+				conn.Close(websocket.StatusPolicyViolation, "market paused")
+				return
+			}
+			streamChart(request, conn, store, counters)
+			return
+		}
 		ctx, cancel := context.WithCancel(request.Context())
 		defer cancel()
 		commands := make(chan feedCommand, 4)
@@ -199,6 +209,33 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 			}
 		}
 	})
+}
+
+// Each chart socket carries complete exchange snapshots for one spot interval.
+// Closing the chart cancels the upstream subscription, including a pending dial.
+func streamChart(request *http.Request, conn *websocket.Conn, store *storage.Store, counters *feedCounters) {
+	params := request.URL.Query()
+	id, err := strconv.ParseInt(params.Get("instrument_id"), 10, 64)
+	interval := params.Get("interval")
+	if err != nil || id <= 0 || (market.Interval(interval) == 0 && interval != "1w") {
+		conn.Close(websocket.StatusPolicyViolation, "invalid bar subscription")
+		return
+	}
+	ctx := conn.CloseRead(request.Context())
+	kind, symbol, err := store.InstrumentTarget(ctx, id)
+	if err != nil || kind != market.Spot {
+		conn.Close(websocket.StatusPolicyViolation, "spot instrument required")
+		return
+	}
+	counters.subscribed.Add(1)
+	defer counters.subscribed.Add(-1)
+	client := binance.Client{HTTP: http.DefaultClient, Endpoint: binance.PublicEndpoint(kind)}
+	err = client.BarStream(ctx, []string{symbol}, interval, func(_ string, bar market.Bar) error {
+		return writeFeed(ctx, conn, bar)
+	})
+	if err != nil && ctx.Err() == nil {
+		conn.Close(websocket.StatusTryAgainLater, "bar stream unavailable")
+	}
 }
 
 func validKind(kind market.Kind) bool { return kind == market.Spot || kind == market.Perpetual }

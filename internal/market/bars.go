@@ -46,7 +46,12 @@ func Interval(value string) time.Duration {
 var barDecimal = regexp.MustCompile(`^[0-9]{1,24}(\.[0-9]{1,24})?$`)
 
 func (bar Bar) Validate(step int64) error {
-	if step <= 0 || bar.OpenAt <= 0 || bar.OpenAt%step != 0 || bar.AvailableAt < bar.OpenAt || bar.Closed && bar.AvailableAt-bar.OpenAt < step {
+	// Binance weeks open Monday at 00:00 UTC, four days after the Unix epoch.
+	var offset int64
+	if step == (7 * 24 * time.Hour).Milliseconds() {
+		offset = (4 * 24 * time.Hour).Milliseconds()
+	}
+	if step <= 0 || bar.OpenAt <= 0 || (bar.OpenAt-offset)%step != 0 || bar.AvailableAt < bar.OpenAt || bar.Closed && bar.AvailableAt-bar.OpenAt < step {
 		return errors.New("invalid bar time bucket")
 	}
 	values := make([]*big.Rat, 0, 6)

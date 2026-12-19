@@ -13,6 +13,9 @@ import (
 
 func (client Client) BarStream(ctx context.Context, symbols []string, interval string, receive func(string, market.Bar) error) error {
 	step := market.Interval(interval).Milliseconds()
+	if interval == "1w" {
+		step = (7 * 24 * time.Hour).Milliseconds()
+	}
 	if step == 0 || len(symbols) == 0 || len(symbols) > 20 {
 		return errors.New("invalid Binance K-line subscription")
 	}

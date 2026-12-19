@@ -98,7 +98,7 @@ func TestQuotesHTTPFiltersByIDsAndPagesCatalogCoverage(t *testing.T) {
 	quotes.Directory(market.Spot, []string{btc.Symbol, eth.Symbol})
 	quotes.Apply(market.Spot, []market.Ticker{{Symbol: btc.Symbol, Last: "100", ObservedAt: now.UnixMilli()}}, now, true)
 	mux := http.NewServeMux()
-	registerQuotes(mux, store, quotes, &feedCounters{})
+	registerQuotes(mux, store, quotes, &feedCounters{}, false)
 	get := func(query string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		response := httptest.NewRecorder()

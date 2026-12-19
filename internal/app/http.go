@@ -22,7 +22,7 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 	mux.HandleFunc("GET /api/v1/session", session.open)
 	var feed feedCounters
 	registerCatalog(mux, store)
-	registerQuotes(mux, store, quotes, &feed)
+	registerQuotes(mux, store, quotes, &feed, marketEnabled)
 	registerBars(mux, store, marketEnabled, &http.Client{Timeout: 10 * time.Second})
 	registerBarBackfillJobs(mux, store, marketEnabled)
 	registerDerivatives(mux, store)

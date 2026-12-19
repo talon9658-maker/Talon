@@ -17,8 +17,8 @@ type strategyBarLookback struct {
 
 const strategyCoreHours = int64(7 * 24)
 
-// Keep enough closed bars for 40 visible candles and the first MA20 value.
-const chartLookback = 40 + 19
+// Keep enough closed bars for 120 visible candles and the first MA20 value.
+const chartLookback = 120 + 19
 
 var backgroundStrategyBars = []strategyBarLookback{
 	{"1d", chartLookback}, {"4h", 181}, {"1h", strategyCoreHours},
