@@ -124,8 +124,18 @@ type AnomalyEvent struct {
 }
 
 func (store *Store) Anomalies(ctx context.Context, limit int) ([]AnomalyEvent, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT e.id,i.id,i.asset_id,i.kind,i.symbol,e.kind,e.phase,e.observed_at,e.available_at,e.value,e.baseline,e.threshold,e.rule_version
-		FROM anomaly_event e JOIN instrument i ON e.instrument_id=i.id ORDER BY e.id DESC LIMIT ?`, limit)
+	return store.InstrumentAnomalies(ctx, 0, limit)
+}
+
+func (store *Store) InstrumentAnomalies(ctx context.Context, instrument int64, limit int) ([]AnomalyEvent, error) {
+	query := `SELECT e.id,i.id,i.asset_id,i.kind,i.symbol,e.kind,e.phase,e.observed_at,e.available_at,e.value,e.baseline,e.threshold,e.rule_version
+		FROM anomaly_event e JOIN instrument i ON e.instrument_id=i.id`
+	var args []any
+	if instrument > 0 {
+		query += " WHERE e.instrument_id=?"
+		args = append(args, instrument)
+	}
+	rows, err := store.db.QueryContext(ctx, query+" ORDER BY e.id DESC LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

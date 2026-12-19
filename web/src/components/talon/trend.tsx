@@ -1,10 +1,11 @@
 "use client"
 
 import { RefreshCw } from "lucide-react"
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
+import { anomalyName } from "@/lib/anomaly"
 import { useApi } from "@/hooks/use-api"
 import { stamp } from "@/lib/talon"
-import { Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts"
+import { Bar, CartesianGrid, ComposedChart, Line, ReferenceDot, XAxis, YAxis } from "recharts"
 import { CandleShape, candleRange } from "@/components/crypto/candle-shape"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
@@ -17,9 +18,12 @@ interface CandlesticksProps extends QuoteProps {
   readonly period: Period
   readonly compact?: boolean
   readonly average?: boolean
+  readonly ema?: boolean
+  readonly bands?: boolean
+  readonly events?: { observed_at: number, kind: string }[]
 }
 
-function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
+function Candlesticks({ asset, period, compact, average, ema, bands, events }: CandlesticksProps) {
   const { volume } = useWorkspace()
   const key = asset.id + ":" + period
   const history = useApi(key, 60000, loadBars)
@@ -31,7 +35,9 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
   }, [key, refresh])
   const result = history.data
   if (!result) return <p className="text-xs text-muted-foreground">{history.error ?? "正在读取 K 线…"}</p>
-  const data = compact ? result.rows.slice(-18) : result.rows
+  const data = (compact ? result.rows.slice(-18) : result.rows).map(row => ({
+    ...row, signals: events?.filter(event => event.observed_at > row.time && event.observed_at <= row.time + result.step).map(event => anomalyName(event.kind)),
+  }))
   const price = new Intl.NumberFormat("en-US", { maximumFractionDigits: 12 })
   const axisPrice = new Intl.NumberFormat("en-US", {
     maximumFractionDigits: asset.tick.split(".")[1]?.replace(/0+$/, "").length ?? 0,
@@ -67,7 +73,10 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
                     <dt>收盘</dt><dd>{price.format(close)}</dd>
                     <dt>成交量</dt><dd>{bar.volume ?? "—"}</dd>
                     {average && <><dt>MA20</dt><dd>{bar.mean == null ? "预热中" : price.format(bar.mean)}</dd></>}
+                    {ema && bar.ema != null && <><dt>EMA20</dt><dd>{price.format(bar.ema)}</dd></>}
+                    {bands && bar.upper != null && bar.lower != null && <><dt>布林带</dt><dd>{price.format(bar.lower)} 至 {price.format(bar.upper)}</dd></>}
                   </dl>
+                  {!!bar.signals?.length && <p className="mt-2">{bar.signals.join(" · ")}</p>}
                 </div>
               )
             }} />
@@ -75,6 +84,9 @@ function Candlesticks({ asset, period, compact, average }: CandlesticksProps) {
         <Bar dataKey={candleRange} name="K 线" isAnimationActive={false} shape={(props) => <CandleShape {...props} />} />
         {average && <Line dataKey="mean" name="MA20" dot={false} activeDot={false}
           stroke="var(--muted-foreground)" strokeWidth={1.5} isAnimationActive={false} />}
+        {ema && <Line dataKey="ema" stroke="var(--foreground)" strokeDasharray="5 3" dot={false} isAnimationActive={false} />}
+        {bands && ["upper", "lower"].map(key => <Line key={key} dataKey={key} stroke="var(--color-amber-500)" strokeWidth={1} dot={false} isAnimationActive={false} />)}
+        {data.map(row => row.high != null && !!row.signals?.length && <ReferenceDot key={row.label} x={row.label} y={row.high} r={4} fill="var(--color-amber-500)" stroke="var(--background)" />)}
       </ComposedChart>
     </ChartContainer>
     {!compact && volume && <ChartContainer config={{}} aria-label={asset.ticker + " 成交量"} className="h-20 w-full aspect-auto border-t">
@@ -102,19 +114,23 @@ export function CandlePreview({ asset }: QuoteProps) {
   return <Candlesticks asset={asset} period={period} compact />
 }
 
-export function CandleChart({ asset }: QuoteProps) {
+export function CandleChart({ asset, events }: QuoteProps & Pick<CandlesticksProps, "events">) {
+  const [ema, setEma] = useState(false)
+  const [bands, setBands] = useState(false)
   const { period, setPeriod, showAverage, setShowAverage, volume, setVolume } = useWorkspace()
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Options label="图表周期" options={periods} value={period} onChange={setPeriod} />
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
           <Button size="xs" variant={showAverage ? "secondary" : "ghost"} aria-pressed={showAverage}
             onClick={() => setShowAverage(!showAverage)}>MA20</Button>
+          <Button size="xs" variant={ema ? "secondary" : "ghost"} aria-pressed={ema} onClick={() => setEma(!ema)}>EMA20</Button>
+          <Button size="xs" variant={bands ? "secondary" : "ghost"} aria-pressed={bands} onClick={() => setBands(!bands)}>布林带</Button>
           <Button size="xs" variant={volume ? "secondary" : "ghost"} aria-pressed={volume} onClick={() => setVolume(!volume)}>成交量</Button>
         </div>
       </div>
-      <Candlesticks key={asset.id + period} asset={asset} period={period} average={showAverage} />
+      <Candlesticks key={asset.id + period} asset={asset} period={period} average={showAverage} ema={ema} bands={bands} events={events} />
 
     </>
   )

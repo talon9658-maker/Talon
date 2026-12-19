@@ -1,4 +1,5 @@
 import { useState } from "react"
+import type { Anomaly } from "./anomalies"
 import { Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -35,6 +36,7 @@ async function latestFeatures(id: string, signal: AbortSignal) {
 }
 
 interface InsightsProps {
+  events: Anomaly[]
   inactive?: string
   id: string
   asset: string

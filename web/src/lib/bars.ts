@@ -22,6 +22,7 @@ export function aggregateBars(bars: Bar[], period: Period, from: number, to: num
   const byTime = new Map(bars.filter((bar) => bar.closed).map((bar) => [bar.open_at, bar]))
   const rows = []
   const closes: number[] = []
+  let ema: number | null = null
   for (let time = from; time < to; time += step) {
     const label = new Date(time).toISOString().slice(0, 16).replace("T", " ")
     const count = period === "1W" ? 7 : 1
@@ -32,18 +33,22 @@ export function aggregateBars(bars: Bar[], period: Period, from: number, to: num
     }
     if (group.length !== count) {
       closes.length = 0
-      rows.push({ label, openClose: null, mean: null, volume: null })
+      ema = null
+      rows.push({ label, time, openClose: null, mean: null, volume: null })
       continue
     }
     const close = Number(group[count - 1].close)
     closes.push(close)
     if (closes.length > 20) closes.shift()
+    const mean = closes.length === 20 ? closes.reduce((sum, n) => sum + n, 0) / 20 : null
+    ema = ema == null ? mean : ema + 2 / 21 * (close - ema)
+    const spread = mean == null ? 0 : 2 * Math.sqrt(closes.reduce((sum, n) => sum + (n - mean) ** 2, 0) / 20)
     rows.push({
-      label, openClose: [Number(group[0].open), close],
+      label, time, mean, ema, upper: mean == null ? null : mean + spread, lower: mean == null ? null : mean - spread,
+      openClose: [Number(group[0].open), close],
       high: Math.max(...group.map((bar) => Number(bar.high))),
       low: Math.min(...group.map((bar) => Number(bar.low))),
       volume: group.every((bar) => bar.base_volume) ? group.reduce((sum, bar) => sum + Number(bar.base_volume), 0) : null,
-      mean: closes.length === 20 ? closes.reduce((sum, n) => sum + n, 0) / 20 : null,
     })
   }
   const visible = rows.slice(-40)
@@ -95,5 +100,5 @@ export async function loadBars(key: string, signal: AbortSignal) {
       warning = message(error)
     }
   }
-  return { rows: aggregateBars(result.data ?? [], period, from, to), asOf: result.as_of, gaps: result.gaps?.length ?? 0, warning }
+  return { rows: aggregateBars(result.data ?? [], period, from, to), step, asOf: result.as_of, gaps: result.gaps?.length ?? 0, warning }
 }

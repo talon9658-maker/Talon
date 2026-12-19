@@ -8,7 +8,9 @@ import { anomalyBasis, anomalyName, anomalyReading, anomalyState } from "@/lib/a
 import { stamp, type Page } from "@/lib/talon"
 import { Evidence, LoadState, Panel, split } from "./desk"
 
-interface Anomaly {
+export interface Anomaly {
+  instrument_id: string
+  market: string
   id: string
   symbol: string
   kind: string

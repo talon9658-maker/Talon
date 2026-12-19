@@ -9,11 +9,22 @@ import { RadarEvidence } from "./radar"
 import { useRadar } from "@/hooks/use-radar"
 import { useApi, useAction } from "@/hooks/use-api"
 import { useMarket, useWorkspace, watchLimit } from "@/hooks/use-workspace"
-import { stamp } from "@/lib/talon"
+import { stamp, request, type Page } from "@/lib/talon"
 import { Evidence, Heading, Panel, split } from "./desk"
 import { Change, Coin } from "./quote"
 import { CandleChart } from "./trend"
 import { MarketInsights, qualityText } from "./market-insights"
+import type { Anomaly } from "./anomalies"
+
+async function dayRange(id: string, signal: AbortSignal) {
+  const hour = 3600000
+  const to = Math.floor(Date.now() / hour) * hour
+  const result = await request<Page<{ high: string, low: string, closed: boolean }>>(
+    "bars?instrument_id=" + id + "&interval=1h&from=" + (to - 24 * hour) + "&to=" + to, { signal })
+  const bars = result.data.filter(bar => bar.closed)
+  if (bars.length !== 24) return null
+  return { high: Math.max(...bars.map(bar => Number(bar.high))), low: Math.min(...bars.map(bar => Number(bar.low))) }
+}
 
 export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const { period, select } = useWorkspace()
@@ -27,6 +38,9 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const contract = useApi<{ data: { perpetual_instrument_id?: string, spot_flow_coverage: number, spot: { status: string }, open_interest_quality: string } }>(
     asset ? "contract-analysis?instrument_id=" + asset.id : null, 30000)
   const quality = contract.data?.data
+  const range = useApi(asset?.id ?? null, 60000, dayRange)
+  const events = useApi<Page<Anomaly>>(asset ? "anomalies?instrument_id=" + asset.id : null, 30000)
+  const triggers = events.data?.data.filter(event => event.phase === "triggered") ?? []
   const plan = useApi<{data: {assigned: number, requested: number}}>(asset ? "monitor-pool/" + asset.asset_id : null, 15000)
   const monitor = plan.data?.data
   const inactive = monitor && monitor.assigned < 3
@@ -50,6 +64,10 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
             <strong className="mr-2 text-xl">{quote?.last ?? "—"}</strong><Change quote={quote} />
           </div>
         </div>
+        <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted-foreground tabular-nums">
+          <div>24h 成交额 · USDT<strong className="mt-1 block text-sm text-foreground">{quote ? Number(quote.quote_volume).toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : "—"}</strong></div>
+          <div>近 24 根小时线高 / 低<strong className="mt-1 block text-sm text-foreground">{range.data ? range.data.high + " / " + range.data.low : range.error ?? "等待完整小时线"}</strong></div>
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           {limited && <Link href="/" className="text-xs text-muted-foreground underline">{asset.watched ? "至少保留一个资产" : "关注已满"} · 管理关注</Link>}
           <Button variant="outline" disabled={limited || action.busy} onClick={() => action.run(() => changeWatch([asset]))} aria-pressed={asset.watched}>
@@ -59,24 +77,29 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
         </div>
       </Card>
       <div className={split}>
-        <Panel title="价格 K 线"><CandleChart key={asset.id} asset={asset} /></Panel>
-        <Panel title="分析摘要">
+        <Panel title="价格 K 线" note={triggers.length ? "橙点 · 历史异动" : undefined}><CandleChart key={asset.id} asset={asset} events={triggers} /></Panel>
+        <Panel title="综合分析" className="gap-3" action={<Link className="text-xs underline" href="/data">数据质量</Link>}>
+          {score && !inactive && <RadarEvidence row={score} />}
+          {radar.error && <p role="alert">{radar.error}</p>}
+          <details className="text-xs" open={!!inactive}>
+          <summary className="cursor-pointer">{inactive ?? "监控状态与报价精度"}</summary>
           <Evidence items={[
             ["报价状态", !quote ? "暂无报价" : fresh && quote.quality === "OK" ? "正常" : "已过期"],
-            ["24h 成交额", quote?.quote_volume ?? "—"], ["价格步长", asset.tick],
+            ["价格步长", asset.tick],
             ["盘口状态", inactive ?? qualityText(quality?.spot.status)],
             ["5 分钟成交覆盖", inactive ? "未采集" : quality ? quality.spot_flow_coverage + " / 5 分钟" : "读取中"],
             ["永续持仓", !quality ? "读取中" : quality.perpetual_instrument_id ? qualityText(quality.open_interest_quality) : "合约数据暂不可用"],
           ]} />
+          </details>
           {contract.error && <p role="alert">{contract.error}</p>}
           {plan.error && <p role="alert">{plan.error}</p>}
-          {score && !inactive ? <RadarEvidence row={score} /> : <Link href="/data" className="underline">{radar.error ?? "查看监控池与数据覆盖"}</Link>}
           <Button className="mt-auto" variant="outline" nativeButton={false} render={<Link href={"/strategies?instrument=" + asset.id} />}>
             <BellPlus />预览策略
           </Button>
         </Panel>
       </div>
-      <MarketInsights key={asset.id} id={asset.id} asset={asset.asset_id} inactive={inactive} perpetual={quality?.perpetual_instrument_id} />
+      {events.error && <p role="alert">{events.error}</p>}
+      <MarketInsights key={asset.id} id={asset.id} asset={asset.asset_id} inactive={inactive} perpetual={quality?.perpetual_instrument_id} events={triggers} />
     </>
   )
 }

@@ -88,7 +88,16 @@ func registerDerivatives(mux *http.ServeMux, store *storage.Store) {
 		writeJSON(writer, 200, map[string]int{"manual_level": level})
 	})
 	mux.HandleFunc("GET /api/v1/anomalies", func(writer http.ResponseWriter, request *http.Request) {
-		rows, err := store.Anomalies(request.Context(), 100)
+		var id int64
+		if raw := request.URL.Query().Get("instrument_id"); raw != "" {
+			parsed, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || parsed <= 0 {
+				apiError(writer, 400, "invalid_instrument", "请选择有效交易对")
+				return
+			}
+			id = parsed
+		}
+		rows, err := store.InstrumentAnomalies(request.Context(), id, 100)
 		if err != nil {
 			apiError(writer, 500, "anomaly_read_failed", "读取异动记录失败")
 			return
