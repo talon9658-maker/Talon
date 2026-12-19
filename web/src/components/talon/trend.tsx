@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
 import { loadBars, periods, type Period } from "@/lib/bars"
 import { useWorkspace } from "@/hooks/use-workspace"
+import { gain, loss } from "./desk"
 import { Options } from "./filters"
 import type { QuoteProps } from "./quote"
 
@@ -21,6 +22,15 @@ interface CandlesticksProps extends QuoteProps {
   readonly ema?: boolean
   readonly bands?: boolean
   readonly events?: { observed_at: number, kind: string }[]
+}
+
+function candleChange(open: number, close: number) {
+  if (open <= 0 || !Number.isFinite(close)) return null
+  const change = (close - open) / open * 100
+  const sign = change > 0 ? "+" : change < 0 ? "-" : ""
+  const magnitude = Math.abs(change)
+  const value = magnitude > 0 && magnitude < .01 ? magnitude.toPrecision(2) : magnitude.toFixed(2)
+  return { text: sign + value + "%", color: change > 0 ? gain : change < 0 ? loss : "text-muted-foreground" }
 }
 
 function Candlesticks({ asset, period, compact, average, ema, bands, events }: CandlesticksProps) {
@@ -36,8 +46,12 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
   const result = history.data
   if (!result) return <p className="text-xs text-muted-foreground">{history.error ?? "正在读取 K 线…"}</p>
   const data = (compact ? result.rows.slice(-18) : result.rows).map(row => ({
-    ...row, signals: events?.filter(event => event.observed_at > row.time && event.observed_at <= row.time + result.step).map(event => anomalyName(event.kind)),
+    ...row,
+    change: row.openClose && candleChange(row.openClose[0], row.openClose[1]),
+    signals: events?.filter(event => event.observed_at > row.time && event.observed_at <= row.time + result.step).map(event => anomalyName(event.kind)),
   }))
+  const latest = data.findLast(row => row.openClose)
+  const closedAt = latest && new Date(latest.time + result.step).toISOString().slice(0, 16).replace("T", " ")
   const price = new Intl.NumberFormat("en-US", { maximumFractionDigits: 12 })
   const axisPrice = new Intl.NumberFormat("en-US", {
     maximumFractionDigits: asset.tick.split(".")[1]?.replace(/0+$/, "").length ?? 0,
@@ -48,7 +62,12 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
   }
   return (
     <>
-    {data.some((row) => row.openClose) ? <><ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " " + period + " K 线"}
+    {data.some((row) => row.openClose) ? <>
+    {latest?.change && <div className="flex flex-wrap items-center justify-between gap-1 text-xs tabular-nums">
+      <span className="text-muted-foreground" title={closedAt + " UTC 收盘"}>{period} {compact ? "涨跌" : "最近收盘 · " + closedAt + " UTC"}</span>
+      <strong className={latest.change.color}>{!compact && "单根涨跌 "}{latest.change.text}</strong>
+    </div>}
+    <ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " " + period + " K 线"}
       className={compact ? "h-12 w-full aspect-auto" : "h-60 w-full aspect-auto sm:h-72"}>
       <ComposedChart data={data} accessibilityLayer={!compact} barCategoryGap="15%" barGap="-100%"
         margin={{ top: 5, right: 1, bottom: 3, left: compact ? 1 : 9 }}>
@@ -65,12 +84,13 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
               const [open, close] = bar.openClose
               return (
                 <div className="rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-md">
-                  <p className="mb-2 font-medium">{bar.label} UTC</p>
+                  <p className="mb-2 font-medium">{bar.label} UTC 开盘</p>
                   <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-right [&_dt]:text-left [&_dt]:text-muted-foreground">
                     <dt>开盘</dt><dd>{price.format(open)}</dd>
                     <dt>最高</dt><dd>{price.format(bar.high)}</dd>
                     <dt>最低</dt><dd>{price.format(bar.low)}</dd>
                     <dt>收盘</dt><dd>{price.format(close)}</dd>
+                    <dt>单根涨跌</dt><dd className={bar.change?.color}>{bar.change?.text ?? "暂无"}</dd>
                     <dt>成交量</dt><dd>{bar.volume ?? "—"}</dd>
                     {average && <><dt>MA20</dt><dd>{bar.mean == null ? "预热中" : price.format(bar.mean)}</dd></>}
                     {ema && bar.ema != null && <><dt>EMA20</dt><dd>{price.format(bar.ema)}</dd></>}
