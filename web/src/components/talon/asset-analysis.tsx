@@ -11,7 +11,7 @@ import { useApi, useAction } from "@/hooks/use-api"
 import { useMarket, useWorkspace, watchLimit } from "@/hooks/use-workspace"
 import { stamp, request, type Page } from "@/lib/talon"
 import { Evidence, Heading, Panel, split } from "./desk"
-import { Change, Coin } from "./quote"
+import { Change, Coin, formatPrice, formatVolume } from "./quote"
 import { CandleChart } from "./trend"
 import { MarketInsights, qualityText } from "./market-insights"
 import type { Anomaly } from "./anomalies"
@@ -50,6 +50,10 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
     <Link href="/markets" className="underline">查看市场监控</Link>
   </Panel>
   const quote = quotes.get(asset.id)
+  const last = fresh && quote?.quality === "OK" ? Number(quote.last) : null
+  const bounds = range.data
+  const position = bounds && bounds.high > bounds.low && last != null
+    ? (last - bounds.low) / (bounds.high - bounds.low) * 100 : null
   const limited = asset.watched ? watched.length === 1 : watched.length >= watchLimit
   return (
     <>
@@ -61,12 +65,20 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
           <Coin asset={asset} />
           <div>
             <h2 className="font-medium">{asset.symbol}</h2>
-            <strong className="mr-2 text-xl">{quote?.last ?? "—"}</strong><Change quote={quote} />
+            <strong className="mr-2 inline-block min-w-28 text-xl tabular-nums" title={quote?.last}>{formatPrice(quote?.last, asset.tick)}</strong><Change quote={quote} />
           </div>
         </div>
         <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted-foreground tabular-nums">
-          <div>24h 成交额 · USDT<strong className="mt-1 block text-sm text-foreground">{quote ? Number(quote.quote_volume).toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : "—"}</strong></div>
-          <div>近 24 根小时线高 / 低<strong className="mt-1 block text-sm text-foreground">{range.data ? range.data.high + " / " + range.data.low : range.error ?? "等待完整小时线"}</strong></div>
+          <div title={quote?.quote_volume}>24h 成交额 · USDT<strong className="mt-1 block text-sm text-foreground">{formatVolume(quote?.quote_volume)}</strong></div>
+          <div className="w-60 max-w-full space-y-1">
+            <div className="flex justify-between">近 24 根小时线
+              {position != null && <strong className="text-foreground">{position > 100 ? "突破区间高点" : position < 0 ? "跌破区间低点" : "位置 " + position.toFixed(1) + "%"}</strong>}
+            </div>
+            <div className="relative h-1 rounded bg-muted">
+              {position != null && <span className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary" style={{left: Math.min(100, Math.max(0, position)) + "%"}} />}
+            </div>
+            {bounds ? <div className="flex justify-between tabular-nums"><span>{bounds.low}</span><span>{bounds.high}</span></div> : range.error ?? "等待完整小时线"}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {limited && <Link href="/" className="text-xs text-muted-foreground underline">{asset.watched ? "至少保留一个资产" : "关注已满"} · 管理关注</Link>}

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from "recharts"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { Change, assetHref } from "./quote"
+import { Change, assetHref, formatPrice } from "./quote"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { displayScore, useRadar, type RadarRow } from "@/hooks/use-radar"
 import { stamp } from "@/lib/talon"
@@ -106,7 +106,7 @@ export function Radar() {
                 <Tooltip content={({payload}) => {
                   const item: typeof entries[number] | undefined = payload?.[0]?.payload
                   return item && <div className="rounded-md border bg-popover p-3 text-popover-foreground">
-                    <strong>{item.asset.symbol} · {item.quote?.last ?? "—"}</strong>
+                    <strong>{item.asset.symbol} · {formatPrice(item.quote?.last, item.asset.tick)}</strong>
                     <p>机会 {item.opportunity?.toFixed(1)} · 风险 {item.risk?.toFixed(1)}</p>
                     <p>{item.reason} · 成交额 {compact.format(item.volume)}</p>
                   </div>
@@ -132,10 +132,17 @@ export function Radar() {
         <TableBody>{ranked.map(item => <TableRow key={item.asset.id}>
           <TableCell><Checkbox aria-label={"对比 " + item.asset.symbol} checked={comparison.includes(item.asset.id)} disabled={comparison.length === 3 && !comparison.includes(item.asset.id)} onCheckedChange={() => toggle(item.asset.id)} /></TableCell>
           <TableCell className="truncate"><Link className="font-medium hover:underline" href={assetHref(item.asset)}>{item.asset.symbol}</Link></TableCell>
-          <TableCell className="truncate text-right" title={item.quote?.last}>{item.quote?.last ?? "—"}</TableCell>
+          <TableCell className="truncate text-right" title={item.quote?.last}>{formatPrice(item.quote?.last, item.asset.tick)}</TableCell>
           <TableCell className="text-right"><Change quote={item.quote} /></TableCell>
-          <TableCell className="text-right">{item.opportunity?.toFixed(1) ?? "—"}</TableCell>
-          <TableCell className="text-right">{item.risk?.toFixed(1) ?? "—"}</TableCell>
+          {(["opportunity", "risk"] as const).map(key => {
+            const value = item[key]
+            return <TableCell key={key} className="text-right" title={value?.toString()}>
+              {value?.toFixed(1) ?? "—"}
+              <div className="mt-1 h-1 overflow-hidden rounded bg-muted">
+                {value != null && <div className={key === "risk" ? "h-full bg-rose-500" : "h-full bg-emerald-500"} style={{width: value + "%"}} />}
+              </div>
+            </TableCell>
+          })}
           <TableCell className="text-right">{item.flow == null ? "—" : compact.format(item.flow)}</TableCell>
           {extra && <TableCell className="text-right">{order === "持仓变化" ? (100 * Number(item.metrics[order])).toFixed(2) + "%" : item.metrics[order]?.toFixed(2) + (order === "成交额放大" ? " 倍" : "")}</TableCell>}
           <TableCell className="text-right text-muted-foreground">{item.reason}</TableCell>
@@ -194,7 +201,10 @@ export function RadarEvidence({ row }: Readonly<{ row: RadarRow }>) {
     <div className="mt-2 grid grid-cols-3 gap-2 text-xs tabular-nums">
       {score.factors.map(factor => <div key={factor.key}>
         <div className="text-muted-foreground">{factorLabels[factor.key] ?? factor.key} · {factor.weight}%</div>
-        <strong>{factor.score?.toFixed(1) ?? "待采样"}</strong>
+        <strong title={factor.score?.toString()}>{factor.score?.toFixed(1) ?? "待采样"}</strong>
+        <div className="mt-1 h-1 rounded bg-muted">
+          {factor.score != null && <div className="h-full rounded bg-primary" style={{width: factor.score + "%"}} />}
+        </div>
       </div>)}
     </div>
     {spot && <div className="min-w-0 text-xs">

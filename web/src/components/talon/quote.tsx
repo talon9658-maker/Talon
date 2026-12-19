@@ -5,6 +5,21 @@ import Image from "next/image"
 import type { Instrument, Quote } from "@/hooks/use-market"
 import { Status } from "./desk"
 
+const volumeFormat = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 })
+
+export function formatVolume(raw?: string) {
+  if (!raw) return "—"
+  const amount = Number(raw)
+  return amount > 0 && amount < 0.01 ? "<0.01" : volumeFormat.format(amount)
+}
+
+export function formatPrice(raw: string | undefined, tick: string) {
+  if (!raw) return "—"
+  const precision = tick.split(".")[1]?.replace(/0+$/, "").length ?? 0
+  const [integer, fraction = ""] = raw.split(".")
+  return precision ? integer + "." + fraction.slice(0, precision).padEnd(precision, "0") : integer
+}
+
 const logos: Record<string, string> = { BTC: "bitcoin-com", ETH: "ethereum-org", SOL: "solana-com", BNB: "bnbchain-org" }
 export interface QuoteProps { readonly asset: Instrument }
 
@@ -21,7 +36,7 @@ export function Coin({ asset }: QuoteProps) {
 export function Change({ quote }: Readonly<{ quote?: Quote }>) {
   if (!quote?.change_24h) return <Status>—</Status>
   const value = Number(quote.change_24h) * 100
-  return <Status tone={value >= 0 ? "positive" : "negative"}>{value > 0 ? "+" : ""}{value.toFixed(2)}%</Status>
+  return <Status tone={value > 0 ? "positive" : value < 0 ? "negative" : "neutral"}>{value > 0 ? "+" : ""}{value.toFixed(2)}%</Status>
 }
 
 export function assetHref(asset: Instrument) {

@@ -8,23 +8,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { stamp } from "@/lib/talon"
 import { useMarket, useWorkspace } from "@/hooks/use-workspace"
 import { gain, Heading, Metrics, Panel, Status } from "./desk"
-import { assetHref, Change, Coin } from "./quote"
+import { assetHref, Change, Coin, formatPrice, formatVolume } from "./quote"
 import { MarketOverview } from "./market-insights"
-
-const volumeFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-
-function formatVolume(raw?: string) {
-  if (!raw) return "—"
-  const amount = Number(raw)
-  return amount > 0 && amount < 0.01 ? "<0.01" : volumeFormat.format(amount)
-}
-
-function formatPrice(raw: string | undefined, tick: string) {
-  if (!raw) return "—"
-  const precision = tick.split(".")[1]?.replace(/0+$/, "").length ?? 0
-  const [integer, fraction = ""] = raw.split(".")
-  return precision ? integer + "." + fraction.padEnd(precision, "0") : raw
-}
 
 export function Markets() {
   const { query, setQuery } = useWorkspace()

@@ -61,7 +61,7 @@ export function Metrics({ items }: MetricsProps) {
       {items.map(([label, value, unit]) => (
         <Card key={label} className="min-w-0 gap-1.5 rounded-lg px-4 ring-border">
           <span className="text-xs text-muted-foreground">{label}</span>
-          <strong className="text-lg font-semibold">
+          <strong className="text-lg font-semibold tabular-nums">
             {value} <small className="text-xs font-normal text-muted-foreground">{unit}</small>
           </strong>
         </Card>
@@ -72,7 +72,7 @@ export function Metrics({ items }: MetricsProps) {
 
 export function Evidence({ items }: MetricsProps) {
   return (
-    <dl className="divide-y text-[13px]">
+    <dl className="divide-y text-[13px] tabular-nums">
       {items.map(([label, value]) => (
         <div key={label} className="flex justify-between gap-4 py-3">
           <dt className="shrink-0 text-muted-foreground">{label}</dt>
@@ -90,7 +90,7 @@ interface StatusProps {
 
 export function Status({ children, tone = "neutral" }: StatusProps) {
   return (
-    <Badge variant="secondary" className={cn("rounded-md font-medium",
+    <Badge variant="secondary" className={cn("rounded-md font-medium tabular-nums",
       tone === "positive" && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
       tone === "negative" && "bg-rose-500/10 text-rose-600 dark:text-rose-400",
       tone === "warning" && "bg-amber-500/10 text-amber-700 dark:text-amber-400",
