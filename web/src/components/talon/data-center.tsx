@@ -6,6 +6,7 @@ import { useState } from "react"
 import { Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useApi, useAction } from "@/hooks/use-api"
+import { useRadar } from "@/hooks/use-radar"
 import { useMarket } from "@/hooks/use-workspace"
 import { stamp, write, type Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Metrics, Panel, split, Status } from "./desk"
@@ -38,6 +39,11 @@ const planStates: Record<string, string> = {
   level1: "基础行情", pool_capacity: "监控池已满",
 }
 
+const sourceState: Record<string, string> = {
+  online: "在线", ready: "已就绪", initializing: "连接中", restricted: "访问受限", offline: "离线",
+  disabled: "已停用", stale: "已过期", error: "更新失败", pending: "等待刷新", ok: "正常",
+}
+
 function MonitorPool({ reload }: Readonly<{ reload: () => void }>) {
   const { instruments, current } = useMarket()
   const [symbol, setSymbol] = useState("")
@@ -45,6 +51,23 @@ function MonitorPool({ reload }: Readonly<{ reload: () => void }>) {
   const path = asset ? "monitor-pool/" + asset.asset_id : null
   const plan = useApi<{ data: Plan }>(path, 30000)
   const item = plan.data?.data
+  const monitored = item && item.assigned >= 3
+  const radar = useRadar()
+  const score = radar.data?.data.find(row => row.instrument_id === asset?.id)?.spot
+  const trend = useApi<{data: Record<string, string[]>}>(asset ? "bars/trends?ids=" + asset.id : null, 60000)
+  const flow = useApi<{data: {complete: number, expected: number}}>(monitored ? "trade-flow?window=1h&instrument_id=" + asset.id : null, 60000)
+  const book = useApi<{data: {status: string, bids?: unknown[], asks?: unknown[]}}>(monitored ? "depth?instrument_id=" + asset.id : null, 15000)
+  const depth = book.data?.data
+  const progress = [
+    {label: "已收盘小时线", count: trend.data?.data[asset?.id]?.filter(Boolean).length, total: 24},
+    {label: "主动成交 · 分钟", count: flow.data?.data.complete, total: 60},
+    {label: "双边盘口 · 档", count: depth?.status === "OK" ? Math.min(depth.bids?.length ?? 0, depth.asks?.length ?? 0) : 0, total: 20},
+    {label: "参考分 · 历史小时", count: score?.preview_samples, total: score?.preview_minimum},
+    {label: "正式分 · 大单小时", count: score?.flow_hours, total: score?.minimum_hours},
+    {label: "正式分 · 分布小时", count: score?.profile_hours, total: score?.minimum_hours},
+    {label: "正式分 · 盘口小时", count: score?.depth_hours, total: score?.minimum_hours},
+    {label: "正式分 · 日线", count: score?.days, total: 30},
+  ]
   return <Panel title="监控池" note="自选自动申请 L3 · 深度监控上限 20 个">
     {asset && <FilterSelect label="监控标的" options={instruments.map((entry) => entry.symbol)} value={asset.symbol} onChange={setSymbol} />}
     <LoadState source={plan} empty={!asset && "暂无可选标的"} />
@@ -54,6 +77,17 @@ function MonitorPool({ reload }: Readonly<{ reload: () => void }>) {
         ["深度监控", item.assigned >= 3 ? "已开启" : item.requested >= 3 ? "名额已满，正在候补" : "未开启"],
         ...Object.entries(item.markets).map(([key, market]) => [key === "SPOT" ? "现货" : "永续合约", planStates[market.state] ?? "待确认"] as const),
       ]} />
+      <div className="space-y-3 border-t pt-3 text-xs tabular-nums">
+        {progress.slice(0, monitored ? progress.length : 1).map(({label, count, total}) => <div key={label}>
+          <div className="mb-1 flex justify-between"><span>{label}</span>
+            <span>{count == null || !total ? "等待数据" : count + " / " + total + (count >= total ? " · 已达标" : " · 覆盖不足")}</span>
+          </div>
+          <div className="h-1 rounded bg-muted">{count != null && !!total && <div className="h-full rounded bg-primary" style={{width: Math.min(100, 100 * count / total) + "%"}} />}</div>
+        </div>)}
+        {!monitored && <p>主动成交、盘口和评分需要 L3 深度监控。</p>}
+        {flow.data && flow.data.data.complete < 60 && <p>近一小时成交有缺口，完整窗口形成后可计算筹码分布。</p>}
+        {[trend.error, flow.error, book.error, radar.error].filter(Boolean).map((message, index) => <p key={index}>{message}</p>)}
+      </div>
       <LevelForm key={item.asset_id} item={item} reload={() => { plan.refresh(); reload() }} />
       <Link className="text-sm underline" href={"/assets?instrument=" + asset.id}>查看 K 线与历史缺口</Link>
     </>}
@@ -82,7 +116,11 @@ export function DataCenter() {
   const markets = Object.entries(snapshot?.markets ?? {})
   const feeds = snapshot?.feeds ?? []
   const rows = [
-    ...markets.map(([name, item]) => ({ name, type: "行情", status: item.stream, detail: "目录 " + item.catalog + " · 报价 " + stamp(item.quote_at) })),
+    ...markets.map(([name, item]) => ({
+      name: name === "SPOT" ? "现货" : "永续合约", type: "行情",
+      status: item.catalog === "restricted" ? item.catalog : item.stream,
+      detail: item.catalog === "restricted" ? "来源限制访问，持仓和费率暂停更新" : "目录 " + (sourceState[item.catalog] ?? item.catalog) + " · 报价 " + stamp(item.quote_at),
+    })),
     ...feeds.map((item) => ({ ...item, type: "新闻", detail: "最近成功 " + stamp(item.success_at) })),
   ]
   return <>
@@ -101,7 +139,7 @@ export function DataCenter() {
           {rows.filter((row) => filter === "全部" || row.type === filter).map((row) => (
             <article key={row.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div><h3 className="font-medium">{row.name}</h3><p className="text-xs text-muted-foreground">{row.detail}</p></div>
-              <Status tone={["ready", "online"].includes(row.status) ? "positive" : "warning"}>{row.status}</Status>
+              <Status tone={["ready", "online"].includes(row.status) ? "positive" : "warning"}>{sourceState[row.status] ?? row.status}</Status>
             </article>
           ))}
         </div>

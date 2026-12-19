@@ -9,11 +9,23 @@ import { ChevronLeft, ChevronRight, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { stamp } from "@/lib/talon"
+import { request, stamp } from "@/lib/talon"
 import { useMarket, useWorkspace } from "@/hooks/use-workspace"
 import { Heading, LoadState, Panel, Status } from "./desk"
 import { assetHref, Change, Coin, formatPrice, formatVolume } from "./quote"
 import { MarketOverview } from "./market-insights"
+
+interface TrendPage { data: Record<string, string[]>, from: number, to: number }
+const trendPages = new Map<string, {page: TrendPage, expires: number}>()
+
+async function loadTrends(path: string, signal: AbortSignal) {
+  const cached = trendPages.get(path)
+  if (cached && cached.expires > Date.now()) return cached.page
+  const page = await request<TrendPage>(path, {signal})
+  if (trendPages.size >= 8) trendPages.delete(trendPages.keys().next().value!)
+  trendPages.set(path, {page, expires: Math.min(Date.now() + 55000, page.to + 3600000)})
+  return page
+}
 
 export function Markets() {
   const { query, setQuery } = useWorkspace()
@@ -25,8 +37,8 @@ export function Markets() {
   const index = Math.min(page, pages - 1)
   const visible = rows.slice(index * 24, index * 24 + 24)
   const ids = visible.map(asset => asset.id).join(",")
-  const trends = useApi<{data: Record<string, string[]>, from: number}>(
-    view === "列表" && ids ? "bars/trends?ids=" + ids : null, 60000)
+  const trends = useApi(
+    view === "列表" && ids ? "bars/trends?ids=" + ids : null, 60000, loadTrends)
   const valid = rows.flatMap(asset => {
     const quote = quotes.get(asset.id)
     if (!fresh || quote?.quality !== "OK" || !quote.change_24h) return []
@@ -60,9 +72,9 @@ export function Markets() {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <Options label="行情视图" options={["列表", "热力图"]} value={view} onChange={setView} />
           {view === "列表" ? <div className="flex items-center gap-3 tabular-nums">
-            <Button size="xs" variant="outline" disabled={!index} onClick={() => setPage(index - 1)} aria-label="上一页"><ChevronLeft /></Button>
+            <Button size="xs" variant="outline" disabled={!index} onClick={() => setPage(index - 1)} title="上一页" aria-label="上一页"><ChevronLeft /></Button>
             {index + 1} / {pages}
-            <Button size="xs" variant="outline" disabled={index >= pages - 1} onClick={() => setPage(index + 1)} aria-label="下一页"><ChevronRight /></Button>
+            <Button size="xs" variant="outline" disabled={index >= pages - 1} onClick={() => setPage(index + 1)} title="下一页" aria-label="下一页"><ChevronRight /></Button>
           </div> : <span>面积 · 24h 成交额　颜色 · 涨跌幅　{heat.length} 个交易对</span>}
         </div>
         {view === "热力图" ? (heat.length ? <ResponsiveContainer width="100%" height={460}>
@@ -90,8 +102,8 @@ export function Markets() {
             <col className="w-[14%]" />
             <col className="w-[14%]" />
             <col className="w-[14%]" />
-            <col className="w-[17%]" />
-            <col className="w-[16%]" />
+            <col className="w-[15%]" />
+            <col className="w-[18%]" />
             <col className="w-[10%]" />
           </colgroup>
           <TableHeader>

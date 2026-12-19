@@ -219,6 +219,11 @@ export function RadarEvidence({ row }: Readonly<{ row: RadarRow }>) {
     return previous && item.hour - previous.hour > 3600000 ? [{hour: previous.hour + 3600000, value:null}, point] : [point]
   }) ?? []
   const count = series.filter(item => item.value != null).length
+  const currentHour = Math.floor((history.data?.as_of ?? 0) / 3600000) * 3600000
+  const prior = series.flatMap(point => point.hour < currentHour && point.value != null ? [point.value] : [])
+  const current = score.value
+  const percentile = current != null && prior.length >= 24
+    ? prior.reduce((sum, value) => sum + (value < current ? 1 : value === current ? .5 : 0), 0) / prior.length * 100 : null
   const progress: Record<string, string> = {}
   if (spot) {
     const hours = (count: number) => count + " / " + spot.minimum_hours + " 小时"
@@ -246,6 +251,8 @@ export function RadarEvidence({ row }: Readonly<{ row: RadarRow }>) {
     </div>
     {spot && <div className="min-w-0 text-xs">
       <div className="flex justify-between text-muted-foreground"><span>{mode}{provisional ? "参考分" : "正式分"}趋势 · 近 30 天</span><span>{count} 个小时样本</span></div>
+      {current != null && <p className="my-2 tabular-nums">{percentile == null
+        ? "历史分位采样 " + prior.length + " / 24 小时" : "近 30 天第 " + percentile.toFixed(1) + " 百分位 · " + prior.length + " 个历史小时"}</p>}
       <LoadState source={history} empty={count < 2 && "等待累积两个小时样本"} />
       {count >= 2 && <ResponsiveContainer width="100%" height={100}>
         <LineChart data={series} margin={{top: 6, right: 8, left: 6}}>
