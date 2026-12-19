@@ -1,6 +1,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useApi } from "@/hooks/use-api"
+import { anomalyName } from "@/lib/anomaly"
 import { stamp, type Page } from "@/lib/talon"
 import { Panel, LoadState } from "./desk"
 import { FilterSelect } from "./filters"
@@ -35,7 +36,7 @@ export function Episodes() {
       <LoadState source={list} empty={!current && "暂无聚合事件"} />
       <LoadState source={detail} />
       {detail.data && <div className="flex flex-wrap gap-3 text-sm">{stamp(detail.data.data.start_at)}
-        {detail.data.data.members.filter(m => m.phase === "triggered").map(m => <Link key={m.id} className="underline" href={"/radar?anomaly=" + m.id + "#anomalies"}>{m.kind}</Link>)}
+        {detail.data.data.members.filter(m => m.phase === "triggered").map(m => <Link key={m.id} className="underline" href={"/radar?anomaly=" + m.id + "#anomalies"}>{anomalyName(m.kind)}</Link>)}
       </div>}
       <LoadState source={news} />
       {news.data?.data.map(item => <details key={item.minutes} className="text-sm">

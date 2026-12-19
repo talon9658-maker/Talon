@@ -8,6 +8,7 @@ import { useApi } from "@/hooks/use-api"
 import { stamp, type Page } from "@/lib/talon"
 import { useWorkspace, useMarket } from "@/hooks/use-workspace"
 import { cn } from "@/lib/utils"
+import { anomalyName, anomalyState } from "@/lib/anomaly"
 import { Heading, Panel, split } from "./desk"
 import { assetHref, Change, Coin } from "./quote"
 import { CandleChart, CandlePreview } from "./trend"
@@ -76,10 +77,10 @@ export function WatchDashboard() {
               <article key={signal.id} className="space-y-2 py-4 first:pt-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={cn("size-2 rounded-full", signal.phase === "triggered" ? "bg-amber-500" : "bg-emerald-500")} />
-                  <strong className="text-[13px] font-semibold">{signal.symbol} · {signal.kind}</strong>
+                  <strong className="text-[13px] font-semibold">{signal.symbol} · {anomalyName(signal.kind)}</strong>
                   <time className="ml-auto text-xs text-muted-foreground">{stamp(signal.observed_at)}</time>
                 </div>
-                <p className="pl-4 text-xs leading-5 text-muted-foreground">{signal.phase}</p>
+                <p className="pl-4 text-xs leading-5 text-muted-foreground">{anomalyState(signal.phase)}</p>
                 {signal.phase === "triggered" && <Link className="inline-flex items-center gap-1 pl-4 text-xs font-medium hover:underline" href={"/radar?anomaly=" + signal.id + "#anomalies"}>
                   查看历史证据 <ArrowRight className="size-3.5" />
                 </Link>}

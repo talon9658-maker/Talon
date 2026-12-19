@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { Suspense } from "react"
 import { useApi } from "@/hooks/use-api"
+import { anomalyBasis, anomalyName, anomalyReading, anomalyState } from "@/lib/anomaly"
 import { stamp, type Page } from "@/lib/talon"
 import { Evidence, LoadState, Panel, split } from "./desk"
 
@@ -51,17 +52,20 @@ function History() {
       <div className="max-h-96 divide-y overflow-auto">
         {triggers.map((event) => <Link key={event.id} href={"/radar?anomaly=" + event.id + "#anomalies"}
           aria-current={event.id === id} className="flex flex-wrap justify-between gap-2 p-3 hover:bg-muted aria-current:bg-muted">
-          <strong>{event.symbol} · {event.kind}</strong><time>{stamp(event.observed_at)}</time>
+          <strong>{event.symbol} · {anomalyName(event.kind)}</strong><time className="tabular-nums">{stamp(event.observed_at)}</time>
         </Link>)}
       </div>
     </Panel>
-    <Panel title="历史证据" note={selected?.symbol ?? id}>
-      {selected && <Evidence items={[["触发值 / 阈值", selected.value + " / " + selected.threshold]]} />}
+    <Panel title="历史证据" note={selected ? selected.symbol + " · " + anomalyName(selected.kind) : id}>
+      {selected && <div>
+        <Evidence items={[["触发值 / 阈值", anomalyReading(selected)]]} />
+        <p className="text-xs leading-5 text-muted-foreground">{anomalyBasis(selected.kind)}</p>
+      </div>}
       <LoadState source={frozen} empty={!path && "暂无冻结样本"} />
       {sample && <Evidence items={[["净成交额", sample.trade_net ?? "—"], ["持仓量", sample.oi_quantity ?? "—"],
-        ["成交覆盖", sample.trade_coverage + " / 5"], ["盘口状态", sample.depth_status]]} />}
+        ["成交覆盖", sample.trade_coverage + " / 5 分钟"], ["盘口状态", anomalyState(sample.depth_status)]]} />}
       <LoadState source={follow} />
-      {later && <Evidence items={[["追踪状态", later.status], ["采样时间", stamp(later.captured_at)],
+      {later && <Evidence items={[["追踪状态", anomalyState(later.status)], ["采样时间", stamp(later.captured_at)],
         ["K 线覆盖", later.bar_coverage], ["区间变化", later.return_ratio ? (Number(later.return_ratio) * 100).toFixed(2) + "%" : "—"]]} />}
     </Panel>
   </div>

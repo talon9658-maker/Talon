@@ -8,6 +8,7 @@ import { useWorkspace } from "@/hooks/use-workspace"
 import { useAction } from "@/hooks/use-api"
 import { alertStatus, alertTime, type AlertItem, type AlertAction } from "@/hooks/use-alerts"
 import { stamp } from "@/lib/talon"
+import { anomalyName, anomalyReading, anomalyState } from "@/lib/anomaly"
 import { AlertHistory, NotificationChannels } from "./alert-tools"
 import { Heading, LoadState, Metrics, Panel, Status } from "./desk"
 
@@ -22,9 +23,9 @@ function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
     <Status tone={item.severity === "P1" ? "negative" : "warning"}>{item.severity}</Status>
     <div className="min-w-40 flex-1 space-y-1 wrap-anywhere">
       <Link className="font-medium hover:underline" href={strategy ? "/research?signal=" + item.signal_id : "/radar?anomaly=" + item.trigger_event_id + "#anomalies"}>
-        {item.symbol} · {strategy ? item.name + " v" + item.version : item.kind + " · " + item.value + " / " + item.threshold}
+        {item.symbol} · {strategy ? item.name + " v" + item.version : anomalyName(item.kind) + " · " + anomalyReading(item)}
       </Link>
-      <p className="text-xs text-muted-foreground">{stamp(alertTime(item))} · {item.condition_state} · {status}</p>
+      <p className="text-xs text-muted-foreground">{stamp(alertTime(item))} · {anomalyState(item.condition_state)} · {status}</p>
       {strategy && item.muted_until && <p className="text-xs">静默截止 {stamp(item.muted_until)}</p>}
       <span role="status">{action.notice}</span>
     </div>
