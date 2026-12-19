@@ -14,8 +14,14 @@ export function message(error: unknown) {
   return error instanceof ApiError ? error.message : "本地服务连接失败，请检查工作台服务"
 }
 
+export const displayZone = "Asia/Shanghai"
+const dateTime = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: displayZone, year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+})
+
 export function stamp(value?: number | null) {
-  return value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—"
+  return value ? dateTime.format(value) : "—"
 }
 
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {

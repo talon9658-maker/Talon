@@ -6,10 +6,9 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useAction, useApi } from "@/hooks/use-api"
 import { Input } from "@/components/ui/input"
-import { write } from "@/lib/talon"
 import { Category } from "./news-tools"
 import { useMarket } from "@/hooks/use-workspace"
-import { stamp, type Page } from "@/lib/talon"
+import { displayZone, stamp, write, type Page } from "@/lib/talon"
 import { Options, useListPage } from "./filters"
 import { Heading, LoadState, Panel, split, Status } from "./desk"
 
@@ -79,7 +78,7 @@ function EntryEditor({ path, close }: Readonly<{path: string, close: () => void}
   const row = detail.data?.data
   const [newKey] = useState(() => crypto.randomUUID())
   if (path && !row) return <LoadState source={detail} />
-  const zone = row?.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  const zone = row?.time_zone ?? displayZone
   const time = row?.scheduled_at ? new Date(row.scheduled_at).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" }) : ""
   const locked = row?.source === "fomc"
   return <form onSubmit={event => {
@@ -95,7 +94,7 @@ function EntryEditor({ path, close }: Readonly<{path: string, close: () => void}
     <fieldset disabled={locked || action.busy} className="grid gap-3 text-sm sm:grid-cols-2">
       <Input aria-label="事件标题" placeholder="事件标题" required name="title" defaultValue={row?.title} />
       <Category value={row?.category} />
-      <label>日期 · {zone}<Input required type="date" name="local_date" defaultValue={row?.local_date} /></label>
+      <label>日期 · {zone === displayZone ? "北京时间" : zone}<Input required type="date" name="local_date" defaultValue={row?.local_date} /></label>
       <label>时间（可选）<Input type="time" name="local_time" defaultValue={time} /></label>
       <label>重要度<Input type="number" min={1} max={3} required name="importance" defaultValue={row?.importance ?? 2} /></label>
       {row && <label><input type="checkbox" name="cancelled" defaultChecked={row.cancelled} /> 取消事件</label>}
@@ -124,7 +123,7 @@ export function Calendar() {
   const remindersPage = useListPage("站内提醒记录", history.data?.data)
   return (
     <>
-      <Heading title="事件日历" note={"宏观与市场事件 · " + stamp(now)} action={<Button onClick={() => edit("")}>新建事件</Button>} />
+      <Heading title="事件日历" note={"宏观与市场事件 · 北京时间 " + stamp(now)} action={<Button onClick={() => edit("")}>新建事件</Button>} />
       {path != null && <Panel title={path ? "事件详情" : "新建事件"} action={<Button variant="ghost" onClick={() => edit(null)}>关闭</Button>}>
         <EntryEditor key={path} path={path} close={() => { edit(null); calendar.refresh(); history.refresh() }} />
       </Panel>}

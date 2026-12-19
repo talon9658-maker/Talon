@@ -114,7 +114,7 @@ function profileSeries(trade?: Flow["data"]) {
 const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 10 })
 const compact = new Intl.NumberFormat("zh-CN", { notation: "compact" })
 const tooltipStyle = { background: "var(--popover)", borderColor: "var(--border)", fontSize: 12 }
-const clock = (ms: number) => new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
+const clock = (ms: number) => stamp(ms).slice(11, 16)
 const fmt = (value?: number | string | null) => value == null ? "—" : number.format(Number(value))
 const percent = (value?: number | null) => value == null ? "—" : (100 * value).toFixed(2) + "%"
 
@@ -207,7 +207,7 @@ export function MarketInsights({ last, id, asset, perpetual, inactive, events }:
         </>}
         {delta != null ? <p>净额较上一窗口 {delta > 0 ? "+" : ""}{fmt(delta)} USDT</p> : previous && <p>上期成交覆盖 {previous.complete} / {previous.expected} 分钟</p>}
         <Evidence items={[["主动买入", fmt(trade?.buy)], ["主动卖出", fmt(trade?.sell)], ["净流入", fmt(trade?.net)],
-        ["大单净流入", fmt(trade?.large_net)], ["当日累计净额 · UTC", fmt(flow.data?.session_cvd)], ["成交覆盖", coverage]]} />
+        ["大单净流入", fmt(trade?.large_net)], ["累计净额 · 北京时间 08:00 起", fmt(flow.data?.session_cvd)], ["成交覆盖", coverage]]} />
       </div>
     </TabsContent>
     <TabsContent value="筹码分布" className={columns}>

@@ -98,7 +98,7 @@ export function NewsTools({ refresh }: Readonly<{refresh: () => void}>) {
           const form = event.currentTarget
           const fields = Object.fromEntries(new FormData(form))
           void action.run(async () => {
-            const published_at = fields.published_at ? Date.parse(String(fields.published_at)) : 0
+            const published_at = fields.published_at ? Date.parse(String(fields.published_at) + "+08:00") : 0
             await write("news-events/manual", { ...fields, published_at })
             form.reset()
             refresh()
@@ -106,7 +106,7 @@ export function NewsTools({ refresh }: Readonly<{refresh: () => void}>) {
         }}>
           <Input required name="title" placeholder="新闻标题" aria-label="新闻标题" />
           <Input required type="url" name="url" placeholder="https://" aria-label="原文链接" />
-          <Category /><label>发布时间（本地）<Input name="published_at" type="datetime-local" /></label>
+          <Category /><label>发布时间（北京时间）<Input name="published_at" type="datetime-local" /></label>
           <Button type="submit" disabled={action.busy}><Save />录入</Button><span role="status">{action.notice}</span>
         </form>
       </details>
