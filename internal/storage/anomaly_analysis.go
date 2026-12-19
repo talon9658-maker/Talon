@@ -10,6 +10,7 @@ import (
 )
 
 type AnomalyAnalysis struct {
+	Event         AnomalyEvent      `json:"event"`
 	TradeCoverage int               `json:"trade_coverage"`
 	TradeNet      string            `json:"trade_net,omitempty"`
 	LargeNet      string            `json:"large_net,omitempty"`
@@ -74,7 +75,12 @@ func freezeAnomalyAnalysis(ctx context.Context, tx *sql.Tx, instrument, event, a
 func (store *Store) AnomalyAnalysis(ctx context.Context, id int64) (AnomalyAnalysis, error) {
 	var row AnomalyAnalysis
 	var payload string
-	err := store.db.QueryRowContext(ctx, `SELECT trade_coverage,trade_net,large_net,oi_quantity,funding_rate,depth_status,depth_json FROM anomaly_analysis WHERE event_id=?`, id).Scan(&row.TradeCoverage, &row.TradeNet, &row.LargeNet, &row.OIQuantity, &row.FundingRate, &row.DepthStatus, &payload)
+	event := &row.Event
+	err := store.db.QueryRowContext(ctx, `SELECT a.trade_coverage,a.trade_net,a.large_net,a.oi_quantity,a.funding_rate,a.depth_status,a.depth_json,
+		e.id,i.id,i.asset_id,i.kind,i.symbol,e.kind,e.phase,e.observed_at,e.available_at,e.value,e.baseline,e.threshold,e.rule_version
+		FROM anomaly_analysis a JOIN anomaly_event e ON e.id=a.event_id JOIN instrument i ON i.id=e.instrument_id WHERE a.event_id=?`, id).
+		Scan(&row.TradeCoverage, &row.TradeNet, &row.LargeNet, &row.OIQuantity, &row.FundingRate, &row.DepthStatus, &payload,
+			&event.ID, &event.InstrumentID, &event.AssetID, &event.Market, &event.Symbol, &event.Kind, &event.Phase, &event.ObservedAt, &event.AvailableAt, &event.Value, &event.Baseline, &event.Threshold, &event.RuleVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, ErrNotFound
 	}

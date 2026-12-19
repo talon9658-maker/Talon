@@ -24,6 +24,7 @@ export interface Anomaly {
 }
 
 interface Analysis {
+  event: Anomaly
   trade_net?: string
   oi_quantity?: string
   depth_status: string
@@ -52,11 +53,11 @@ function History({events, error}: Readonly<HistoryProps>) {
     filter === "全部" || kinds[filter] ? "episodes?limit=100&kind=" + (kinds[filter] ?? "") : null, 60000)
   const triggers = events.filter(event => event.phase === "triggered")
   const id = useSearchParams().get("anomaly")
-  const selected = triggers.find((item) => item.id === id)
   const path = id && /^\d+$/.test(id) ? "anomalies/" + id : null
   const frozen = useApi<{ data: Analysis }>(path && path + "/analysis")
   const follow = useApi<{ data: Followup }>(path && path + "/followup", 60000)
   const sample = frozen.data?.data
+  const selected = sample?.event ?? triggers.find(item => item.id === id)
   const later = follow.data?.data
   const items = triggers.map(event => ({
     id: event.id, time: event.observed_at, label: event.symbol + " · " + anomalyName(event.kind),
@@ -91,6 +92,7 @@ function History({events, error}: Readonly<HistoryProps>) {
       <SheetContent className="w-full gap-3 overflow-y-auto p-5 sm:max-w-md">
       <SheetTitle className="pr-8">{selected ? selected.symbol + " · " + anomalyName(selected.kind) : "历史证据"}</SheetTitle>
       {selected && <div>
+        <time className="text-xs text-muted-foreground">{stamp(selected.observed_at)}</time>
         <Evidence items={[["触发值 / 阈值", anomalyReading(selected)]]} />
         <p className="text-xs leading-5 text-muted-foreground">{anomalyBasis(selected.kind)}</p>
       </div>}

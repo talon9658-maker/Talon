@@ -97,10 +97,10 @@ export function Radar() {
           <p>{preview ? "短期量价 · 低置信度" : "现货正式分 · 成交与盘口"}</p>
           {!points.length ? <p className="m-auto">{preview ? "等待小时线样本" : "正式分仍在积累成交和盘口样本"}</p> :
             <ResponsiveContainer width="100%" height={270}>
-              <ScatterChart margin={{top:18, right:24, bottom:18, left:0}}>
+              <ScatterChart margin={{top:32, right:24, bottom:18, left:0}}>
                 <CartesianGrid strokeDasharray="3 4" stroke="var(--border)" />
                 <XAxis type="number" dataKey="risk" domain={[0,100]} name="风险" label={{value:"风险分", position:"insideBottom", offset:-10}} />
-                <YAxis type="number" dataKey="opportunity" domain={[0,100]} width={42} name="机会" label={{value:"机会分", position:"top"}} />
+                <YAxis type="number" dataKey="opportunity" domain={[0,100]} width={46} name="机会" label={{value:"机会分", position:"top", offset:14}} />
                 <ZAxis dataKey="volume" range={[60,530]} name="成交额" />
                 <ReferenceLine x={50} stroke="var(--muted-foreground)" /><ReferenceLine y={50} stroke="var(--muted-foreground)" />
                 <Tooltip content={({payload}) => {
@@ -214,7 +214,7 @@ export function RadarEvidence({ row }: Readonly<{ row: RadarRow }>) {
       <Evidence items={spot[kind].factors.map(factor => [factorLabels[factor.key], progress[factor.key] + (factor.score != null ? " · 已就绪" : " · 采样中")] as const)} />
     </details>}
     <Evidence items={[
-      ["5 分钟净流入", row.funding_flow ?? "成交覆盖 " + row.flow_minutes + " / 5 分钟"],
+      ["5 分钟净流入", row.funding_flow == null ? "成交覆盖 " + row.flow_minutes + " / 5 分钟" : Number(row.funding_flow).toLocaleString("zh-CN", { maximumFractionDigits: 2 }) + " USDT"],
       ...(!spot ? [["持仓变化", row.oi_change == null ? "合约数据暂不可用" : (row.oi_change * 100).toFixed(2) + "%"] as const] : []),
     ]} />
   </>

@@ -143,7 +143,8 @@ export function MarketInsights({ id, asset, perpetual, inactive, events }: Reado
   const tags = useApi<{revision: number, tags: string[]}>(tab === "技术指标" ? "sector-tags/" + asset : null)
   const action = useAction()
   const book = depth.data?.data
-  const band = book?.bands?.find(item => item.basis_points === 100)
+  const band = book?.bands?.filter(item => item.basis_points <= 100 && item.imbalance != null).at(-1)
+  const bandLabel = band ? band.basis_points / 100 + "% " : ""
   const trade = flow.data?.data
   const series = flowSeries(flow.data)
   const bins = profileSeries(trade)
@@ -209,8 +210,8 @@ export function MarketInsights({ id, asset, perpetual, inactive, events }: Reado
           </ComposedChart>
         </ResponsiveContainer> : qualityText(book?.status)}
       </div>
-      <Evidence items={[["买一 / 卖一", fmt(book?.bid) + " / " + fmt(book?.ask)], ["相对价差", percent(book?.spread)],
-        ["1% 深度买卖失衡", percent(band?.imbalance)], ["买盘 5 分钟变化", percent(band?.bid_drop_5m)]]} />
+      <Evidence items={[["买一 / 卖一", fmt(book?.bid) + " / " + fmt(book?.ask)], ["相对价差", book?.spread == null ? "—" : fmt(book.spread * 100) + "%"],
+        [bandLabel + "深度买卖失衡", band ? percent(band.imbalance) : "等待深度覆盖"], [bandLabel + "买盘 5 分钟变化", band?.bid_drop_5m == null ? "等待连续采样" : percent(band.bid_drop_5m)]]} />
     </TabsContent>
     <TabsContent value="技术指标" className={columns}>
       <div className="min-w-0">
