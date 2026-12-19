@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { message, openSession, pages } from "@/lib/talon"
+import type { Bar, Period } from "@/lib/bars"
 import { useApi } from "./use-api"
 
 export type Kind = "SPOT" | "USDT_PERP"
@@ -34,6 +35,61 @@ interface Feed {
 }
 
 const empty = new Map<string, Quote>()
+
+function socketURL() {
+  const url = new URL("/ws/v1", window.location.href)
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+  return url
+}
+
+export function useChartStream(id: string | null, period: Period) {
+  const [snapshot, setSnapshot] = useState<{ id: string, period: Period, bar: Bar }>()
+  useEffect(() => {
+    if (!id) return
+    const instrument = id
+    let disposed = false
+    let socket: WebSocket | undefined
+    let retry: ReturnType<typeof setTimeout>
+    let delay = 2000
+    function reconnect() {
+      if (disposed) return
+      retry = setTimeout(connect, delay)
+      delay = Math.min(30000, delay * 2)
+    }
+    async function connect() {
+      try {
+        await openSession()
+        if (disposed) return
+        const url = socketURL()
+        url.search = new URLSearchParams({ topic: "bars", instrument_id: instrument, interval: period.toLowerCase() }).toString()
+        const ws = new WebSocket(url)
+        socket = ws
+        ws.onmessage = event => {
+          if (disposed || ws !== socket) return
+          const bar: Bar = JSON.parse(event.data)
+          delay = 2000
+          setSnapshot({ id: instrument, period, bar })
+        }
+        ws.onclose = event => {
+          if (disposed) return
+          setSnapshot(undefined)
+          if (event.code !== 1008) reconnect()
+        }
+      } catch {
+        reconnect()
+      }
+    }
+    // Coalesce rapid interval changes before opening a new exchange stream.
+    retry = setTimeout(connect, 250)
+    return () => {
+      disposed = true
+      clearTimeout(retry)
+      socket?.close()
+    }
+  }, [id, period])
+  return snapshot?.id === id && snapshot.period === period ? snapshot.bar : undefined
+}
+
 export function useMarketData(kind: Kind) {
   const catalog = useApi("instruments?kind=" + kind + "&limit=500", 60000, pages<Instrument>)
   const [feed, setFeed] = useState<Feed>()
@@ -50,9 +106,7 @@ export function useMarketData(kind: Kind) {
       try {
         await openSession()
         if (disposed) return
-        const url = new URL("/ws/v1", window.location.href)
-        url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-        const ws = new WebSocket(url)
+        const ws = new WebSocket(socketURL())
         socket = ws
         let epoch = ""
         let sequence = 0

@@ -1,15 +1,16 @@
 "use client"
 
-import { RefreshCw } from "lucide-react"
+import { ChevronLeft, ChevronRight, ChevronsRight, RefreshCw, ZoomIn, ZoomOut } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { anomalyName } from "@/lib/anomaly"
 import { useApi } from "@/hooks/use-api"
+import { useChartStream } from "@/hooks/use-market"
 import { stamp } from "@/lib/talon"
 import { Bar, CartesianGrid, ComposedChart, Line, ReferenceDot, XAxis, YAxis } from "recharts"
 import { CandleShape, candleRange } from "@/components/crypto/candle-shape"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
-import { formingCandle, liveWindows, loadBars, periods, type BarResponse, type Period } from "@/lib/bars"
+import { formingCandle, liveWindows, loadBars, periods, steps, streamCandle, type BarResponse, type Period } from "@/lib/bars"
 import { useWorkspace } from "@/hooks/use-workspace"
 import { gain, loss } from "./desk"
 import { Options } from "./filters"
@@ -45,9 +46,9 @@ function countdown(milliseconds: number) {
   return (days ? days + " 天 " : "") + clock
 }
 
-function useBarHistory(key: string, boundary: number) {
+function useBarHistory(key: string, boundary: number, count: number) {
   // Keep the previous closed candles visible while the next period loads.
-  const loadHistory = useCallback((path: string, signal: AbortSignal) => loadBars(path, signal, boundary), [boundary])
+  const loadHistory = useCallback((path: string, signal: AbortSignal) => loadBars(path, signal, boundary, count), [boundary, count])
   const history = useApi(key, 60000, loadHistory)
   const { refresh } = history
   useEffect(() => {
@@ -62,6 +63,9 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
   const { volume } = useWorkspace()
   const key = asset.id + ":" + period
   const [now, setNow] = useState(Date.now)
+  const [count, setCount] = useState(compact ? 18 : 120)
+  const [historyEnd, setHistoryEnd] = useState<number | null>(null)
+  const snapshot = useChartStream(compact || asset.kind !== "SPOT" ? null : asset.id, period)
   useEffect(() => {
     const tick = () => setNow(Date.now())
     const timer = window.setInterval(tick, compact ? 5000 : 1000)
@@ -72,21 +76,26 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
     }
   }, [compact])
   const windowTimes = liveWindows(asset.id, period, now)
-  const history = useBarHistory(key, windowTimes.from)
-  const hours = useApi<BarResponse>(windowTimes.hours, 60000)
-  const minutes = useApi<BarResponse>(windowTimes.minutes, 5000)
+  const end = historyEnd ?? windowTimes.from
+  const step = steps[period]
+  const stride = count / 2 * step
+  const history = useBarHistory(key, end, count)
+  const pushed = streamCandle(snapshot, windowTimes.from, now)
+  const fallback = !pushed && !historyEnd
+  const hours = useApi<BarResponse>(fallback ? windowTimes.hours : null, 60000)
+  const minutes = useApi<BarResponse>(fallback ? windowTimes.minutes : null, 5000)
+  const live = historyEnd ? null : pushed ?? formingCandle(windowTimes, now, hours.data, minutes.data)
   const result = history.data
-  if (!result) return <p className="text-xs text-muted-foreground">{history.error ?? "正在读取 K 线…"}</p>
-  const live = result.to === windowTimes.from ? formingCandle(windowTimes, now, hours.data, minutes.data) : null
-  const rows = live ? [...result.rows, live] : result.rows
-  const data = rows.slice(compact ? -18 : -40).map(row => ({
+  const pending = result && (result.to !== end || result.rows.length !== count)
+  const rows = result && (result.to === end || (!historyEnd && result.to === end - step)) ? result.rows : []
+  const data = (live ? [...rows, live] : rows).slice(-count).map(row => ({
     ...row,
     forming: row === live,
     change: row.openClose && candleChange(row.openClose[0], row.openClose[1]),
-    signals: events?.filter(event => event.observed_at > row.time && event.observed_at <= row.time + result.step).map(event => anomalyName(event.kind)),
+    signals: events?.filter(event => event.observed_at > row.time && event.observed_at <= row.time + step).map(event => anomalyName(event.kind)),
   }))
   const latest = data.findLast(row => row.openClose)
-  const closedAt = latest && stamp(latest.time + result.step).slice(0, 16)
+  const closedAt = latest && stamp(latest.time + step).slice(0, 16)
   const quantity = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12 })
   const axisPrice = new Intl.NumberFormat("en-US", {
     maximumFractionDigits: asset.tick.split(".")[1]?.replace(/0+$/, "").length ?? 0,
@@ -96,14 +105,15 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
   const volumeLabel = (value: number) => quantity.format(value) + " " + asset.ticker
   const duration = durations[period]
   function tick(label: string) {
-    if (period.endsWith("m")) return label.slice(11, 16)
-    return period.endsWith("H") ? label.slice(5, 16) : label.slice(5, 10)
+    if (period.endsWith("m") && count * step < 86_400_000) return label.slice(11, 16)
+    if (period === "1W") return label.slice(0, 10)
+    return period === "1D" ? label.slice(5, 10) : label.slice(5, 16)
   }
   return (
     <>
     {!compact && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs tabular-nums">
       <span>北京时间 {stamp(now).slice(11)}</span>
-      <span>本周期距收盘 {countdown(windowTimes.end - now)}</span>
+      {historyEnd ? <span>历史区间 · 截至 {stamp(end).slice(0, 16)}</span> : <span>本周期距收盘 {countdown(windowTimes.end - now)}</span>}
     </div>}
     {latest ? <>
     {latest?.change && latest.openClose && <div className="flex flex-wrap items-center justify-between gap-1 text-xs tabular-nums">
@@ -114,13 +124,13 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
         {!compact && "单根涨跌 " + signedPrice(latest.change.amount) + " / "}{latest.change.text}
       </strong>
       {!compact && <span className="flex w-full flex-wrap justify-between gap-1 text-muted-foreground">
-        <span>{live ? "形成中 · 预计收盘" : "最近收盘"} {closedAt}</span>
+        <span>{live ? "形成中 · 预计收盘" : historyEnd ? "区间末根收盘" : "最近收盘"} {closedAt}</span>
         <span>{live ? "最新价" : "收盘价"} {price(latest.openClose[1])}</span>
       </span>}
     </div>}
     <ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " 每根 " + duration + " K 线，价格单位 USDT"}
       className={compact ? "h-12 w-full aspect-auto" : "h-60 w-full aspect-auto sm:h-72"}>
-      <ComposedChart data={data} accessibilityLayer={!compact} barCategoryGap="15%" barGap="-100%"
+      <ComposedChart data={data} accessibilityLayer={!compact} barCategoryGap={count > 120 ? "8%" : "15%"} barGap="-100%"
         margin={{ top: 5, right: 1, bottom: 3, left: compact ? 1 : 9 }}>
         {!compact && <CartesianGrid vertical={false} strokeDasharray="4 4" />}
         <XAxis hide={compact} dataKey="label" axisLine={false} tickLine={false} tickFormatter={tick}
@@ -137,7 +147,7 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
                 <div className="max-w-[min(18rem,75vw)] rounded-lg border bg-popover p-3 text-xs text-popover-foreground tabular-nums shadow-md">
                   <p className="mb-1 font-medium">{duration} · {bar.forming ? "形成中" : "已收盘"} · 北京时间</p>
                   <p>开盘 {bar.label}</p>
-                  <p className="mb-2">{bar.forming ? "预计收盘" : "收盘"} {stamp(bar.time + result.step).slice(0, 16)}</p>
+                  <p className="mb-2">{bar.forming ? "预计收盘" : "收盘"} {stamp(bar.time + step).slice(0, 16)}</p>
                   <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-right [&_dt]:text-left [&_dt]:text-muted-foreground">
                     <dt>开盘</dt><dd>{price(open)}</dd>
                     <dt>最高</dt><dd>{price(bar.high)}</dd>
@@ -155,7 +165,7 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
               )
             }} />
         )}
-        <Bar dataKey={candleRange} name="K 线" isAnimationActive={false} shape={(props) => <CandleShape {...props} />} />
+        <Bar dataKey={candleRange} name="K 线" minPointSize={1} isAnimationActive={false} shape={(props) => <CandleShape {...props} />} />
         {average && <Line dataKey="mean" name="MA20" dot={false} activeDot={false}
           stroke="var(--muted-foreground)" strokeWidth={1.5} isAnimationActive={false} />}
         {ema && <Line dataKey="ema" stroke="var(--foreground)" strokeDasharray="5 3" dot={false} isAnimationActive={false} />}
@@ -178,11 +188,23 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
           formatter={value => [volumeLabel(Number(value)), "成交量"]} />
       </ComposedChart>
     </ChartContainer></>}
-    </> : <p className="my-auto text-xs text-muted-foreground">暂无完整 K 线</p>}
+    </> : <p className={compact ? "my-auto text-xs text-muted-foreground" : "grid h-60 place-items-center text-xs text-muted-foreground sm:h-72"}>
+      {history.error ?? (history.loading || pending ? "正在读取 K 线…" : "暂无完整 K 线")}
+    </p>}
     {!compact && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-      <span>{live ? "实时快照 · " + stamp(live.observed) : "等待实时数据 · 历史查询于 " + stamp(result.asOf)}</span>
-      {result.gaps > 0 && <span role="status">{result.warning || "历史数据仍有 " + result.gaps + " 段缺口"}</span>}
-      {result.warning && <Button variant="outline" size="xs"
+      <span className="tabular-nums">{historyEnd ? "历史数据" : live ? (pushed ? "实时推送 · " : "实时快照 · ") + stamp(live.observed).slice(11) : "等待实时数据"}</span>
+      <div role="group" aria-label="K 线显示范围" className="flex items-center gap-1 text-foreground">
+        <Button size="icon-xs" variant="ghost" title="查看更早行情" aria-label="查看更早行情" disabled={pending || end <= (count + 19) * step + stride} onClick={() => setHistoryEnd(end - stride)}><ChevronLeft /></Button>
+        <Button size="icon-xs" variant="ghost" title="缩小" aria-label="缩小" disabled={count >= 240} onClick={() => setCount(count * 2)}><ZoomOut /></Button>
+        <span className="w-14 text-center tabular-nums">{pending ? "加载中" : count + " 根"}</span>
+        <Button size="icon-xs" variant="ghost" title="放大" aria-label="放大" disabled={count <= 30} onClick={() => setCount(count / 2)}><ZoomIn /></Button>
+        <Button size="icon-xs" variant="ghost" title="查看较新行情" aria-label="查看较新行情" disabled={!historyEnd || pending} onClick={() => setHistoryEnd(end + stride >= windowTimes.from ? null : end + stride)}><ChevronRight /></Button>
+        <Button size="xs" variant="ghost" disabled={!historyEnd} onClick={() => setHistoryEnd(null)}><ChevronsRight />最新</Button>
+      </div>
+      {(history.loading || pending) && live && <span role="status">正在读取历史 K 线…</span>}
+      {history.error && live && <span role="status">{history.error}</span>}
+      {result && result.gaps > 0 && <span role="status">{result.warning || "历史数据仍有 " + result.gaps + " 段缺口"}</span>}
+      {(result?.warning || history.error) && <Button variant="outline" size="xs"
         onClick={() => window.dispatchEvent(new Event("talon:bars:" + key))}><RefreshCw />重试</Button>}
     </div>}
     </>
