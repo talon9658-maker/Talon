@@ -10,7 +10,7 @@ import { useWorkspace, useMarket } from "@/hooks/use-workspace"
 import { cn } from "@/lib/utils"
 import { anomalyName, anomalyState } from "@/lib/anomaly"
 import { Heading, Panel, split } from "./desk"
-import { assetHref, Change, Coin } from "./quote"
+import { assetHref, Change, Coin, formatPrice } from "./quote"
 import { CandleChart, CandlePreview } from "./trend"
 import { WatchDialog } from "./watch-dialog"
 
@@ -20,8 +20,12 @@ export function WatchDashboard() {
   const events = useApi<Page<{ id: string, symbol: string, asset_id: string, kind: string, observed_at: number, phase: string }>>("anomalies", 30000)
   const recent = events.data?.data.filter((event) => watched.some((item) => item.asset_id === event.asset_id)) ?? []
   const quote = current && quotes.get(current.id)
+  const live = watched.filter(asset => fresh && quotes.get(asset.id)?.quality === "OK")
+  const directions = live.map(asset => Number(quotes.get(asset.id)?.change_24h))
+  const rising = directions.filter(value => value > 0).length
+  const falling = directions.filter(value => value < 0).length
   const overview = [
-    ["关注币种", watched.length + " 个"], ["当前选择", current?.symbol ?? "—"],
+    ["24h 涨 / 跌", live.length ? rising + " / " + falling : "等待报价"], ["当前选择", current?.symbol ?? "—"],
     ["近期异动", events.data ? recent.length + " 条" : "—"], ["报价质量", !quote ? "暂无报价" : fresh && quote.quality === "OK" ? "正常" : "已过期"],
   ]
   return (
@@ -31,7 +35,7 @@ export function WatchDashboard() {
         <section aria-label="关注币种行情卡片" className={cn("grid gap-2 sm:gap-3",
           watched.length === 1 && "grid-cols-1",
           watched.length === 2 && "grid-cols-2",
-          watched.length === 3 && "grid-cols-3",
+          watched.length === 3 && "grid-cols-2 sm:grid-cols-3",
           watched.length === 4 && "grid-cols-2 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-4",
         )}>
           {!watched.length && <Panel title="关注资产"><p>{error ?? (loading ? "正在读取目录…" : "尚未关注现货资产")}</p><Link href="/markets" className="underline">查看市场监控</Link></Panel>}
@@ -47,11 +51,14 @@ export function WatchDashboard() {
                   </span>
                 </span>
                 <span className="flex flex-wrap items-center justify-between gap-1.5">
-                  <strong className="text-xs font-semibold min-[390px]:text-sm sm:text-lg">{quotes.get(asset.id)?.last ?? "—"}</strong>
+                  <strong className="truncate text-sm font-semibold tabular-nums xl:text-base" title={quotes.get(asset.id)?.last}>{formatPrice(quotes.get(asset.id)?.last, asset.tick)}</strong>
                   <Change quote={quotes.get(asset.id)} />
                   {(!fresh || quotes.get(asset.id)?.quality !== "OK") && <span className="text-xs text-muted-foreground">{quotes.has(asset.id) ? "已过期" : "等待报价"}</span>}
                 </span>
                 <CandlePreview asset={asset} />
+                <span className="truncate text-xs text-muted-foreground">{recent.filter(event => event.asset_id === asset.asset_id && event.phase === "triggered").slice(0, 1).map(event =>
+                  <span key={event.id} title={stamp(event.observed_at)}>{anomalyName(event.kind)} · {stamp(event.observed_at).slice(-8)}</span>
+                ).at(0) ?? "近期异动记录中无触发"}</span>
               </Card>
             </button>
           ))}
@@ -65,6 +72,10 @@ export function WatchDashboard() {
               </div>
             ))}
           </dl>
+          {!!live.length && <div className="flex h-1.5 overflow-hidden rounded bg-muted" title={"平盘 " + (live.length - rising - falling)}>
+            <span className="bg-emerald-500" style={{width: rising / live.length * 100 + "%"}} />
+            <span className="ml-auto bg-rose-500" style={{width: falling / live.length * 100 + "%"}} />
+          </div>}
           <div className="mt-auto flex justify-between border-t pt-2 text-xs text-muted-foreground">
             <span>数据更新</span><span>{stamp(quote?.observed_at)}</span>
           </div>
@@ -109,7 +120,7 @@ function PriceChart() {
           </div>
         </div>
         <div className="text-right">
-          <strong className="block text-lg font-semibold">{quote?.last ?? "—"}</strong>
+          <strong className="block text-lg font-semibold tabular-nums">{formatPrice(quote?.last, current.tick)}</strong>
           <span className="text-xs text-muted-foreground">24h </span><Change quote={quote} />
         </div>
       </div>

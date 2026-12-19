@@ -140,6 +140,39 @@ func registerBars(mux *http.ServeMux, store *storage.Store, marketEnabled bool, 
 			AsOf int64        `json:"as_of"`
 		}{bars, market.MissingBars(bars, from, to, step, asOf), asOf})
 	}
+	mux.HandleFunc("GET /api/v1/bars/trends", func(w http.ResponseWriter, r *http.Request) {
+		ids := strings.Split(r.URL.Query().Get("ids"), ",")
+		if len(ids) > 24 {
+			apiError(w, 400, "invalid_instruments", "每页最多 24 个交易对")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		const step = market.RadarHour
+		to := time.Now().Truncate(time.Hour).UnixMilli()
+		from := to - 24*step
+		result := make(map[string][24]string, len(ids))
+		for _, raw := range ids {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id <= 0 {
+				apiError(w, 400, "invalid_instrument", "交易对无效")
+				return
+			}
+			bars, err := store.Bars(ctx, id, step, from, to)
+			if err != nil {
+				apiError(w, 500, "bar_read_failed", "读取小时趋势失败")
+				return
+			}
+			var closes [24]string
+			for _, bar := range bars {
+				if bar.Closed && bar.OpenAt >= from && bar.OpenAt < to {
+					closes[(bar.OpenAt-from)/step] = bar.Close
+				}
+			}
+			result[raw] = closes
+		}
+		writeJSON(w, 200, map[string]any{"data": result, "from": from, "to": to})
+	})
 	mux.HandleFunc("GET /api/v1/bars", handler)
 	mux.HandleFunc("GET /api/v1/features", handler)
 	mux.HandleFunc("POST /api/v1/bars/backfill", handler)
