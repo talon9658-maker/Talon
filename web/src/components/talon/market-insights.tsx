@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input"
 import { useAction, useApi } from "@/hooks/use-api"
 import { request, stamp, write, type Page } from "@/lib/talon"
 import { Evidence, LoadState } from "./desk"
-import { Options } from "./filters"
+import { Options, useCursorPage, useListPage } from "./filters"
 
 interface Breadth {
   state: string
@@ -21,14 +21,14 @@ export function MarketOverview({ query }: Readonly<{query: string}>) {
   const breadth = useApi<Breadth>("market-breadth", 60000)
   const latest = breadth.data?.latest
   const [open, setOpen] = useState(false)
-  const catalog = useApi<Page<{id: string, ticker: string, watched: boolean}>>(open ? "assets?limit=50&q=" + encodeURIComponent(query.trim()) : null)
+  const catalog = useCursorPage<{id: string, ticker: string, watched: boolean}>("跨市场资产目录", open ? "assets?q=" + encodeURIComponent(query.trim()) : null)
   return <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
     <LoadState source={breadth} />
     {latest && <span>广度扫描 {latest.eligible} / {latest.universe} · {breadth.data?.state === "sources_unavailable" ? "数据源不足" : "上涨 " + latest.up + " · 下跌 " + latest.down}</span>}
     <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>跨市场资产目录</Button>
     {open && <div className="w-full"><LoadState source={catalog} empty={!catalog.data?.data.length && "未找到资产"} />
       {catalog.data?.data.map(item => <span key={item.id} className="mr-3 inline-block py-1">{item.ticker}{item.watched && " ★"}</span>)}
-      {catalog.data?.next_cursor && <span>仅显示前 50 项</span>}
+      {catalog.controls}
     </div>}
   </div>
 }
@@ -144,6 +144,8 @@ export function MarketInsights({ last, id, asset, perpetual, inactive, events }:
   const feature = useApi(tab === "技术指标" ? id : null, 60000, latestFeatures)
   const news = useApi<Page<{id:string, articles: {url:string, title:string, published_at:number}[]}>>(
     tab === "异动与情报" ? "news-events?asset_id=" + asset : null, 60000)
+  const triggerPage = useListPage("近期触发", events, id)
+  const newsPage = useListPage("相关新闻", news.data?.data.filter(item => item.articles.length), id)
   const contracts = useApi<Page<{open_interest: string, funding_rate: string}> & {quality: string}>(
     perpetual && tab === "技术指标" ? "derivatives?limit=1&instrument_id=" + perpetual : null, 60000)
   const tags = useApi<{revision: number, tags: string[]}>(tab === "技术指标" ? "sector-tags/" + asset : null)
@@ -288,18 +290,20 @@ export function MarketInsights({ last, id, asset, perpetual, inactive, events }:
       </div>
     </TabsContent>
     <TabsContent value="异动与情报" className="grid gap-6 lg:grid-cols-2">
-      <div className="max-h-80 divide-y overflow-y-auto">
+      <div className="min-w-0 divide-y">
         <h3 className="pb-2 font-medium">近期触发 · {events.length} 条</h3>
-        {events.map(event => <Link key={event.id} className="flex flex-wrap justify-between gap-2 py-3 hover:underline" href={"/radar?anomaly=" + event.id + "#anomalies"}>
+        {triggerPage.rows.map(event => <Link key={event.id} className="flex flex-wrap justify-between gap-2 py-3 hover:underline" href={"/radar?anomaly=" + event.id + "#anomalies"}>
           <span>{anomalyName(event.kind)} · {anomalyReading(event)}</span><time>{stamp(event.observed_at)}</time>
         </Link>)}
+        {triggerPage.controls}
       </div>
-      <div className="max-h-80 divide-y overflow-y-auto">
+      <div className="min-w-0 divide-y">
         <h3 className="pb-2 font-medium">相关新闻</h3>
         <LoadState source={news} empty={!news.data?.data.length && "暂无关联新闻"} />
-        {news.data?.data.map(item => item.articles[0] && <a key={item.id} className="block py-3 hover:underline" href={item.articles[0].url} target="_blank" rel="noreferrer">
+        {newsPage.rows.map(item => <a key={item.id} className="block py-3 hover:underline" href={item.articles[0].url} target="_blank" rel="noreferrer">
           <time className="block text-xs text-muted-foreground">{stamp(item.articles[0].published_at)}</time>{item.articles[0].title}
         </a>)}
+        {newsPage.controls}
       </div>
     </TabsContent>
   </Tabs>

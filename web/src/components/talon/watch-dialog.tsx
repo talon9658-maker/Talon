@@ -1,5 +1,6 @@
 "use client"
 
+import { useListPage } from "./filters"
 import { useState } from "react"
 import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,6 +20,7 @@ export function WatchDialog() {
   const [draft, setDraft] = useState<string[]>([])
   const action = useAction()
   const rows = snapshot.filter((asset) => asset.symbol.includes(query.trim().toUpperCase()))
+  const page = useListPage("关注资产", rows, open ? query : "关闭")
   const changes = snapshot.filter((asset) => asset.watched !== draft.includes(asset.asset_id))
   function toggle(next: boolean) {
     if (action.busy) return
@@ -39,8 +41,8 @@ export function WatchDialog() {
           <DialogDescription>已选 {draft.length} / {watchLimit} · 跨市场同步</DialogDescription>
         </DialogHeader>
         <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索交易对" aria-label="搜索交易对" />
-        <div className="max-h-[42dvh] divide-y overflow-auto">
-          {rows.map((asset) => {
+        <div key={page.index} className="max-h-[42dvh] divide-y overflow-auto">
+          {page.rows.map((asset) => {
             const checked = draft.includes(asset.asset_id)
             return (
               <label key={asset.id} className="flex cursor-pointer items-center gap-3 py-3 has-disabled:opacity-50">
@@ -52,6 +54,7 @@ export function WatchDialog() {
           })}
           {!rows.length && <p>{error ?? "没有匹配的交易对"}</p>}
         </div>
+        {page.controls}
         {action.notice && <p role="alert">{action.notice}，请重新打开核对已保存的关注项。</p>}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>取消</DialogClose>

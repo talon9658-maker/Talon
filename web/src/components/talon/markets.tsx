@@ -4,8 +4,8 @@ import Link from "next/link"
 import { useState } from "react"
 import { Line, LineChart, ResponsiveContainer, Treemap, YAxis } from "recharts"
 import { useApi } from "@/hooks/use-api"
-import { Options } from "./filters"
-import { ChevronLeft, ChevronRight, Search } from "lucide-react"
+import { Options, useListPage } from "./filters"
+import { Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -32,11 +32,8 @@ export function Markets() {
   const { instruments: pool, quotes, fresh, watched, error, loading, refresh } = useMarket()
   const rows = pool.filter(({ ticker, symbol }) => (ticker + " " + symbol).toLowerCase().includes(query.toLowerCase().trim()))
   const [view, setView] = useState("列表")
-  const [page, setPage] = useState(0)
-  const pages = Math.max(1, Math.ceil(rows.length / 24))
-  const index = Math.min(page, pages - 1)
-  const visible = rows.slice(index * 24, index * 24 + 24)
-  const ids = visible.map(asset => asset.id).join(",")
+  const page = useListPage("现货市场", rows, query)
+  const ids = page.rows.map(asset => asset.id).join(",")
   const trends = useApi(
     view === "列表" && ids ? "bars/trends?ids=" + ids : null, 60000, loadTrends)
   const valid = rows.flatMap(asset => {
@@ -65,17 +62,13 @@ export function Markets() {
       <Panel title="现货市场" note={"已关注 " + watched.length + " 个资产"} action={
         <div className="relative w-full sm:w-56">
           <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground" />
-          <Input type="search" value={query} onChange={event => { setPage(0); setQuery(event.target.value) }}
+          <Input type="search" value={query} onChange={event => setQuery(event.target.value)}
             className="pl-8" placeholder="搜索币种或交易对" aria-label="搜索币种或交易对" />
         </div>
       }>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <Options label="行情视图" options={["列表", "热力图"]} value={view} onChange={setView} />
-          {view === "列表" ? <div className="flex items-center gap-3 tabular-nums">
-            <Button size="xs" variant="outline" disabled={!index} onClick={() => setPage(index - 1)} title="上一页" aria-label="上一页"><ChevronLeft /></Button>
-            {index + 1} / {pages}
-            <Button size="xs" variant="outline" disabled={index >= pages - 1} onClick={() => setPage(index + 1)} title="下一页" aria-label="下一页"><ChevronRight /></Button>
-          </div> : <span>面积 · 24h 成交额　颜色 · 涨跌幅　{heat.length} 个交易对</span>}
+          {view === "列表" ? page.controls : <span>面积 · 24h 成交额　颜色 · 涨跌幅　{heat.length} 个交易对</span>}
         </div>
         {view === "热力图" ? (heat.length ? <ResponsiveContainer width="100%" height={460}>
           <Treemap data={heat} dataKey="volume" isAnimationActive={false} content={({depth, index, x, y, width, height}) => {
@@ -114,7 +107,7 @@ export function Markets() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {visible.map((asset) => {
+            {page.rows.map((asset) => {
               const quote = quotes.get(asset.id)
               const closes = trends.data?.data[asset.id] ?? []
               const count = closes.filter(Boolean).length

@@ -10,7 +10,7 @@ import { useRadar } from "@/hooks/use-radar"
 import { useMarket } from "@/hooks/use-workspace"
 import { stamp, write, type Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Metrics, Panel, split, Status } from "./desk"
-import { FilterSelect, Options } from "./filters"
+import { FilterSelect, Options, useListPage } from "./filters"
 
 interface Sources {
   as_of: number
@@ -123,6 +123,8 @@ export function DataCenter() {
     })),
     ...feeds.map((item) => ({ ...item, type: "新闻", detail: "最近成功 " + stamp(item.success_at) })),
   ]
+  const sourcesPage = useListPage("来源健康", rows.filter(row => filter === "全部" || row.type === filter), filter)
+  const incidentsPage = useListPage("报价质量记录", incidents.data?.data)
   return <>
     <Heading title="数据中心" note="数据来源、监控池与报价中断" tag={stamp(snapshot?.as_of)} />
     <Metrics items={[
@@ -136,23 +138,25 @@ export function DataCenter() {
       <Panel title="来源健康" action={<Options label="来源筛选" options={["全部", "行情", "新闻"]} value={filter} onChange={setFilter} />}>
         <LoadState source={feed} />
         <div className="divide-y">
-          {rows.filter((row) => filter === "全部" || row.type === filter).map((row) => (
+          {sourcesPage.rows.map((row) => (
             <article key={row.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div><h3 className="font-medium">{row.name}</h3><p className="text-xs text-muted-foreground">{row.detail}</p></div>
               <Status tone={["ready", "online"].includes(row.status) ? "positive" : "warning"}>{sourceState[row.status] ?? row.status}</Status>
             </article>
           ))}
         </div>
+        {sourcesPage.controls}
       </Panel>
       <MonitorPool reload={pool.refresh} />
     </div>
     <HistoryJobs />
     <Panel title="报价质量记录">
       <LoadState source={incidents} empty={!incidents.data?.data.length && "暂无中断记录"} />
-      {incidents.data?.data.map((row) => <div className="flex flex-wrap justify-between gap-2" key={row.id}>
+      {incidentsPage.rows.map((row) => <div className="flex flex-wrap justify-between gap-2" key={row.id}>
         <strong>{row.market} · {row.component} · {row.state}</strong>
         <span>{stamp(row.started_at)} 至 {row.ended_at ? stamp(row.ended_at) : "当前"}</span>
       </div>)}
+      {incidentsPage.controls}
     </Panel>
   </>
 }

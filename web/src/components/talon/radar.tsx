@@ -16,7 +16,7 @@ import { factorLabels, MarketRadar, median } from "./market-radar"
 import { useApi } from "@/hooks/use-api"
 import type { Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Metrics, Panel } from "./desk"
-import { FilterSelect, Options } from "./filters"
+import { FilterSelect, Options, useListPage } from "./filters"
 
 const rankings = ["默认排序", "机会优先", "风险优先", "资金流", "异动强度", "成交额放大", "持仓变化"]
 const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 2 })
@@ -93,6 +93,7 @@ export function Radar() {
   }))
   const showRank = ["默认排序", "机会优先", "风险优先"].includes(order)
   const ranked = ordered.filter(item => item.asset.symbol.includes(query.trim().toUpperCase()) && (quadrant === "全部" || region(item) === quadrant))
+  const page = useListPage("现货排行", ranked, JSON.stringify([scope, model, order, quadrant, query]))
   const profiles = Array.from(rows.values()).flatMap(row => row.spot?.profile?.every(value => value != null) ? [row.spot.profile as number[]] : [])
   const live = entries.filter(item => fresh && item.quote?.quality === "OK")
   const up = live.filter(item => Number(item.quote?.change_24h) > 0).length
@@ -152,14 +153,14 @@ export function Radar() {
       <FilterSelect label="排序方式" options={rankings} value={order} onChange={setOrder} />
     </div>}>
       {showRank && <p className="text-xs text-muted-foreground">{field === "risk" ? "风险" : "机会"}排名 · 较上小时 · {comparable.length} 个共同样本</p>}
-      <div className="max-h-96 overflow-auto"><Table className="min-w-[960px] table-fixed tabular-nums">
+      <div key={page.index} className="overflow-auto"><Table className="min-w-[960px] table-fixed tabular-nums">
         <TableHeader><TableRow>
           <TableHead className="w-14">对比</TableHead><TableHead className="w-36">交易对</TableHead>
           {showRank && <TableHead className="w-24">名次 / 升降</TableHead>}
           {["最新价", "24h 涨跌", "机会", "风险", "5m 净流入", ...(extra ? [order] : [])].map(label => <TableHead key={label} className="text-right">{label}</TableHead>)}
           <TableHead className="w-40 text-right">突出因子</TableHead>
         </TableRow></TableHeader>
-        <TableBody>{ranked.map(item => <TableRow key={item.asset.id}>
+        <TableBody>{page.rows.map(item => <TableRow key={item.asset.id}>
           <TableCell><Checkbox aria-label={"对比 " + item.asset.symbol} checked={comparison.includes(item.asset.id)} disabled={comparison.length === 3 && !comparison.includes(item.asset.id)} onCheckedChange={() => toggle(item.asset.id)} /></TableCell>
           <TableCell className="truncate"><Link className="font-medium hover:underline" href={assetHref(item.asset)}>{item.asset.symbol}</Link></TableCell>
           {showRank && <TableCell>{rankText(ranks.get(item.asset.id))}</TableCell>}
@@ -179,6 +180,7 @@ export function Radar() {
           <TableCell className="text-right text-muted-foreground">{item.reason}</TableCell>
         </TableRow>)}</TableBody>
       </Table></div>
+      {page.controls}
       {!ranked.length && <p className="text-sm text-muted-foreground">{order === "持仓变化" ? "合约持仓数据暂不可用" : "当前范围暂无符合条件的标的"}</p>}
     </Panel>
     <Anomalies events={events.data?.data ?? []} error={events.error} />

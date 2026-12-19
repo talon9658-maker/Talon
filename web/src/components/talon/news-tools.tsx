@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { useAction, useApi } from "@/hooks/use-api"
 import { stamp, write, type Page } from "@/lib/talon"
 import { LoadState, Panel, split } from "./desk"
-import { Options } from "./filters"
+import { Options, useListPage } from "./filters"
 
 export function Category({ value }: Readonly<{ value?: string }>) {
   return <select name="category" aria-label="分类" className="rounded-md border bg-background p-2" defaultValue={value}>
@@ -71,6 +71,8 @@ export function NewsTools({ refresh }: Readonly<{refresh: () => void}>) {
   const ranking = useApi<Page<Heat>>("news-heat/ranking", 60000)
   const [selected, select] = useState("")
   const rows = ranking.data?.data ?? []
+  const alertsPage = useListPage("新闻提醒", alerts.data?.data)
+  const sourcePage = useListPage("新闻来源", sources.data?.data)
   const active = rows.find(row => row.asset_id === selected) ?? rows[0]
   const heat = useApi<{status: string, baseline_samples: number, minimum_samples: number}>(active ? "news-heat?asset_id=" + active.asset_id : null, 60000)
   const action = useAction()
@@ -83,11 +85,13 @@ export function NewsTools({ refresh }: Readonly<{refresh: () => void}>) {
       <LoadState source={heat} />
       {heat.data && <p>{active?.ticker} · 基线样本 {heat.data.baseline_samples} / {heat.data.minimum_samples} · {heat.data.status}</p>}
       <h3>新闻提醒</h3><LoadState source={alerts} empty={!alerts.data?.data.length && "暂无新闻提醒"} />
-      {alerts.data?.data.map(a => <p key={a.event_id} className="wrap-anywhere">{stamp(a.emitted_at)} · {a.title}</p>)}
+      {alertsPage.rows.map(a => <p key={a.event_id} className="wrap-anywhere">{stamp(a.emitted_at)} · {a.title}</p>)}
+      {alertsPage.controls}
     </Panel>
     <Panel title="新闻来源">
       <LoadState source={sources} />
-      {sources.data?.data.map(source => <p className="text-sm" key={source.name}>{source.name} · {source.status}<br />{stamp(source.success_at)}</p>)}
+      {sourcePage.rows.map(source => <p className="text-sm" key={source.name}>{source.name} · {source.status}<br />{stamp(source.success_at)}</p>)}
+      {sourcePage.controls}
       <details><summary className="cursor-pointer">手动录入</summary>
         <form className="mt-3 grid gap-2" onSubmit={event => {
           event.preventDefault()

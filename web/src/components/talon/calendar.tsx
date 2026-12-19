@@ -10,7 +10,7 @@ import { write } from "@/lib/talon"
 import { Category } from "./news-tools"
 import { useMarket } from "@/hooks/use-workspace"
 import { stamp, type Page } from "@/lib/talon"
-import { Options } from "./filters"
+import { Options, useListPage } from "./filters"
 import { Heading, LoadState, Panel, split, Status } from "./desk"
 
 const reminders = [
@@ -120,6 +120,8 @@ export function Calendar() {
       (preferences.watch && watched.some((asset) => asset.asset_id === event.asset_id)) ||
       (preferences.low && !event.scheduled_at)
   })
+  const page = useListPage("事件安排", events, range === "偏好" ? JSON.stringify(preferences) : range)
+  const remindersPage = useListPage("站内提醒记录", history.data?.data)
   return (
     <>
       <Heading title="事件日历" note={"宏观与市场事件 · " + stamp(now)} action={<Button onClick={() => edit("")}>新建事件</Button>} />
@@ -130,7 +132,7 @@ export function Calendar() {
         <Panel title="事件安排" action={<Options label="事件范围" options={["全部", "未来 48 小时", "偏好"]} value={range} onChange={setRange} />}>
           <LoadState source={calendar} empty={!events.length && "当前范围暂无事件"} />
           <div className="divide-y">
-            {events.map((event) => (
+            {page.rows.map((event) => (
               <article key={event.source + event.key} className="flex flex-wrap items-center gap-3 py-4">
                 <div className="flex-1">
                   <button className="text-left font-medium hover:underline" onClick={() => edit("calendar/" + event.source + "/" + event.key)}>{event.title}</button>
@@ -142,6 +144,7 @@ export function Calendar() {
               </article>
             ))}
           </div>
+          {page.controls}
         </Panel>
         <Panel title="提醒偏好" note="当前浏览器的日历筛选">
 
@@ -154,7 +157,8 @@ export function Calendar() {
           <p className="text-xs text-muted-foreground" role="status">{message}</p>
           <h3 className="border-t pt-4 font-medium">站内提醒记录</h3>
           <LoadState source={history} empty={!history.data?.data.length && "暂无提醒"} />
-          {history.data?.data.map((item) => <p key={item.id}>{item.title} · {item.superseded ? "已变更" : stamp(item.due_at)}</p>)}
+          {remindersPage.rows.map((item) => <p key={item.id}>{item.title} · {item.superseded ? "已变更" : stamp(item.due_at)}</p>)}
+          {remindersPage.controls}
         </Panel>
       </div>
     </>
