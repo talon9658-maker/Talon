@@ -31,8 +31,9 @@ func TestSpotBookSnapshotBridgeCoverageAndDeletion(t *testing.T) {
 	if ok, err := book.Apply(DepthUpdate{First: 102, Last: 102, At: 3, Bids: []DepthLevel{{"99", "0"}, {"96", "1"}}}); !ok || err != nil {
 		t.Fatalf("delete: %v %v", ok, err)
 	}
-	if book.View(3).Bid != 98 {
-		t.Fatal("zero depth level still present")
+	updated := book.View(3)
+	if updated.Bid != 98 || len(updated.Bids) != 2 || updated.Bids[0].Price != 98 || updated.Asks[0].Price != 101 || view.Bids[0].Quantity != 3 || view.Bids[0].Price != 99 {
+		t.Fatalf("incorrect snapshot before or after cancellation: %+v %+v", view, updated)
 	}
 	if _, err := book.Apply(DepthUpdate{First: 104, Last: 104, At: 4}); !errors.Is(err, ErrDepthGap) {
 		t.Fatalf("gap: %v", err)

@@ -1,11 +1,15 @@
 import { useState } from "react"
 import type { Anomaly } from "./anomalies"
+import Link from "next/link"
+import { Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { anomalyName, anomalyReading } from "@/lib/anomaly"
 import { Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAction, useApi } from "@/hooks/use-api"
 import { request, stamp, write, type Page } from "@/lib/talon"
-import { Evidence, LoadState, Panel } from "./desk"
+import { Evidence, LoadState } from "./desk"
 import { Options } from "./filters"
 
 interface Breadth {
@@ -29,11 +33,85 @@ export function MarketOverview({ query }: Readonly<{query: string}>) {
   </div>
 }
 
+interface Feature {
+  open_at: number
+  return: number | null
+  ma20: number | null
+  ema20: number | null
+  macd_hist: number | null
+  rsi14: number | null
+  atr14: number | null
+  volume_ratio20: number | null
+}
+
 async function latestFeatures(id: string, signal: AbortSignal) {
   const to = Math.floor(Date.now() / 300000) * 300000
-  const result = await request<Page<{ open_at: number, return?: number }>>("features?interval=5m&ids=I01&instrument_id=" + id + "&from=" + (to - 300000) + "&to=" + to, { signal })
-  return result.data[0] ?? null
+  return request<Page<Feature>>("features?interval=5m&instrument_id=" + id + "&from=" + (to - 48 * 300000) + "&to=" + to, { signal })
 }
+
+interface Level { price: number, quantity: number }
+interface Book {
+  status: string
+  bid?: number
+  ask?: number
+  spread?: number
+  bids?: Level[]
+  asks?: Level[]
+  bands?: { basis_points: number, imbalance?: number, bid_drop_5m?: number }[]
+}
+interface Flow {
+  data: {
+    complete: number, expected: number, net?: string, large_net?: string, buy?: string, sell?: string,
+    profile_status: string, poc?: number, w70?: number, va70?: { low: number, high: number },
+    bin_width?: string, bins?: { index: number, amount: string }[]
+  }
+  minutes: { open_at: number, net: string, status: string }[] | null
+  from: number
+  to: number
+  session_cvd?: string
+}
+
+function flowSeries(flow?: Flow) {
+  if (!flow) return []
+  const minutes = new Map(flow.minutes?.map(row => [row.open_at, row]))
+  let cumulative = 0
+  const result = []
+  for (let time = flow.from; time < flow.to; time += 60000) {
+    const row = minutes.get(time)
+    const net = row?.status === "OK" ? Number(row.net) : null
+    cumulative = net == null ? 0 : cumulative + net
+    result.push({time, inflow: net != null && net >= 0 ? net : null, outflow: net != null && net < 0 ? net : null, cvd: net == null ? null : cumulative})
+  }
+  return result
+}
+
+function levels(side: Level[] | undefined, bid: boolean) {
+  let total = 0
+  return (side ?? []).map(level => {
+    total += level.quantity * level.price
+    return { price: Number(level.price.toPrecision(12)), bid: bid ? total : null, ask: bid ? null : total }
+  })
+}
+
+function profileSeries(trade?: Flow["data"]) {
+  if (!trade?.bins?.length || !trade.bin_width || trade.profile_status !== "OK") return []
+  const width = Number(trade.bin_width)
+  const first = trade.bins[0].index
+  const group = Math.ceil((trade.bins[trade.bins.length - 1].index - first + 1) / 32)
+  const totals = new Map<number, number>()
+  for (const bin of trade.bins) {
+    const index = Math.floor((bin.index - first) / group) * group + first
+    totals.set(index, (totals.get(index) ?? 0) + Number(bin.amount))
+  }
+  return Array.from(totals, ([index, amount]) => ({price: Number(((index + group / 2) * width).toPrecision(12)), amount})).reverse()
+}
+
+const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 10 })
+const compact = new Intl.NumberFormat("zh-CN", { notation: "compact" })
+const tooltipStyle = { background: "var(--popover)", borderColor: "var(--border)", fontSize: 12 }
+const clock = (ms: number) => new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
+const fmt = (value?: number | string | null) => value == null ? "—" : number.format(Number(value))
+const percent = (value?: number | null) => value == null ? "—" : (100 * value).toFixed(2) + "%"
 
 interface InsightsProps {
   events: Anomaly[]
@@ -51,39 +129,108 @@ export function qualityText(status?: string) {
   return status ? qualityLabels[status] ?? "数据暂不可用" : "读取中"
 }
 
-export function MarketInsights({ id, asset, perpetual, inactive }: Readonly<InsightsProps>) {
+export function MarketInsights({ id, asset, perpetual, inactive, events }: Readonly<InsightsProps>) {
   const [window, setWindow] = useState("1h")
-  const depth = useApi<{data: {bid?: number, ask?: number, status: string}}>("depth?instrument_id=" + id, 10000)
-  const flow = useApi<{data: {net?: string, buy?: string, sell?: string, complete: number, expected: number, status: string}}>(
-    "trade-flow?instrument_id=" + id + "&window=" + window, 60000)
-  const feature = useApi(id, 60000, latestFeatures)
+  const [tab, setTab] = useState("资金分析")
+  const depth = useApi<{data: Book}>(tab === "盘口深度" ? "depth?instrument_id=" + id : null, 5000)
+  const trading = tab === "资金分析" || tab === "筹码分布"
+  const flow = useApi<Flow>(trading ? "trade-flow?instrument_id=" + id + "&window=" + window : null, 60000)
+  const feature = useApi(tab === "技术指标" ? id : null, 60000, latestFeatures)
+  const news = useApi<Page<{id:string, articles: {url:string, title:string, published_at:number}[]}>>(
+    tab === "异动与情报" ? "news-events?asset_id=" + asset : null, 60000)
   const contracts = useApi<Page<{open_interest: string, funding_rate: string}> & {quality: string}>(
-    perpetual ? "derivatives?limit=1&instrument_id=" + perpetual : null, 60000)
-  const tags = useApi<{revision: number, tags: string[]}>("sector-tags/" + asset)
+    perpetual && tab === "技术指标" ? "derivatives?limit=1&instrument_id=" + perpetual : null, 60000)
+  const tags = useApi<{revision: number, tags: string[]}>(tab === "技术指标" ? "sector-tags/" + asset : null)
   const action = useAction()
   const book = depth.data?.data
+  const band = book?.bands?.find(item => item.basis_points === 100)
   const trade = flow.data?.data
+  const series = flowSeries(flow.data)
+  const bins = profileSeries(trade)
   const sample = contracts.data?.data[0]
-  const pending = !trade ? "读取中" : trade.complete === 0 ? "等待完整成交分钟" : "窗口内成交不完整"
-  return <div className="grid gap-4 lg:grid-cols-2">
-    <Panel title="盘口与资金流" action={<Options label="成交窗口" options={["1h", "4h", "24h"]} value={window} onChange={setWindow} />}>
-      <LoadState source={depth} /><LoadState source={flow} />
-      <Evidence items={[
-        ["买一 / 卖一", inactive ?? (book?.status === "OK" ? [book.bid, book.ask].join(" / ") : qualityText(book?.status))],
-        ["主动买入 / 卖出", trade?.buy != null && trade.sell != null ? [trade.buy, trade.sell].join(" / ") : inactive ?? pending],
-        ["净流入", trade?.net ?? inactive ?? pending],
-        ["成交覆盖", trade && trade.complete + " / " + trade.expected + " 分钟 · " + (inactive ? "已暂停" : qualityText(trade.status))],
-      ]} />
-    </Panel>
-    <Panel title="行情指标与板块" note={feature.data && "5m 开盘时间 · " + stamp(feature.data.open_at)}>
-      <LoadState source={feature} /><LoadState source={contracts} />
-      <Evidence items={[
-        ["5m 收益率", feature.data?.return == null ? "—" : (feature.data.return * 100).toFixed(3) + "%"],
-        ...(perpetual && sample ? [
-          ["永续持仓量", sample.open_interest] as const,
-          ["资金费率", (Number(sample.funding_rate) * 100).toFixed(4) + "% · " + qualityText(contracts.data?.quality)] as const,
-        ] : []),
-      ]} />
+  const latest = feature.data?.data.at(-1)
+  const coverage = trade && trade.complete + " / " + trade.expected + " 分钟"
+  const columns = "grid min-w-0 gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)]"
+  return <Tabs value={tab} onValueChange={value => setTab(String(value))} className="min-w-0 gap-4 border-t pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="max-w-full overflow-x-auto"><TabsList variant="line">
+        {["资金分析", "筹码分布", "盘口深度", "技术指标", "异动与情报"].map(label => <TabsTrigger key={label} value={label}>{label}</TabsTrigger>)}
+      </TabsList></div>
+      {trading && <Options label="成交窗口" options={["1h", "4h", "24h"]} value={window} onChange={setWindow} />}
+    </div>
+    {(trading || tab === "盘口深度") && inactive && <Link href="/data" className="text-sm underline">{inactive} · 查看监控池</Link>}
+    {trading && <LoadState source={flow} />}
+    <TabsContent value="资金分析" className={columns}>
+      <div className="min-w-0">
+        <p className="mb-3 text-xs text-muted-foreground">分钟净流入 · 左轴 / 连续区间累计净额 · 右轴 · USDT</p>
+        {!!trade?.complete && <ResponsiveContainer width="100%" height={245}>
+          <ComposedChart data={series} barGap="-100%">
+            <CartesianGrid vertical={false} stroke="var(--border)" />
+            <XAxis dataKey="time" tickFormatter={clock} minTickGap={38} fontSize={11} />
+            <YAxis tickFormatter={compact.format} fontSize={11} /><YAxis yAxisId="cvd" orientation="right" tickFormatter={compact.format} fontSize={11} />
+            <Tooltip contentStyle={tooltipStyle} labelFormatter={value => stamp(Number(value))} />
+            <Bar dataKey="inflow" name="净流入" fill="var(--color-emerald-500)" isAnimationActive={false} />
+            <Bar dataKey="outflow" name="净流出" fill="var(--color-rose-500)" isAnimationActive={false} />
+            <Line dataKey="cvd" yAxisId="cvd" name="累计净额" stroke="var(--foreground)" dot={false} isAnimationActive={false} />
+          </ComposedChart>
+        </ResponsiveContainer>}
+        {trade && trade.complete < trade.expected && <p className="text-xs text-muted-foreground">成交覆盖 {coverage}，缺口后重新累计</p>}
+      </div>
+      <Evidence items={[["主动买入", fmt(trade?.buy)], ["主动卖出", fmt(trade?.sell)], ["净流入", fmt(trade?.net)],
+        ["大单净流入", fmt(trade?.large_net)], ["当日累计净额 · UTC", fmt(flow.data?.session_cvd)], ["成交覆盖", coverage]]} />
+    </TabsContent>
+    <TabsContent value="筹码分布" className={columns}>
+      <div className="min-w-0">
+        <p className="mb-3 text-xs text-muted-foreground">按成交量估算 · 价格区间中点 / 成交数量</p>
+        {!!bins.length && <ResponsiveContainer width="100%" height={320}>
+          <BarChart data={bins} layout="vertical">
+            <XAxis type="number" fontSize={11} tickFormatter={compact.format} />
+            <YAxis dataKey="price" type="category" width={90} fontSize={11} />
+            <Tooltip contentStyle={tooltipStyle} cursor={{fill:"var(--muted)"}} />
+            <Bar dataKey="amount" name="成交量" fill="var(--primary)" opacity={0.75} isAnimationActive={false} />
+          </BarChart>
+        </ResponsiveContainer>}
+        {trade && !bins.length && <p>{trade.complete < trade.expected ? "成交覆盖不足 · " + coverage : "当前窗口的成交分箱无法合并"}</p>}
+      </div>
+      <Evidence items={[["最大成交价位 POC", fmt(trade?.poc)], ["70% 价值区间", trade?.va70 ? fmt(trade.va70.low) + " 至 " + fmt(trade.va70.high) : "—"],
+        ["价值区间相对宽度", percent(trade?.w70)], ["成交覆盖", coverage]]} />
+    </TabsContent>
+    <TabsContent value="盘口深度" className={columns}>
+      <div className="min-w-0">
+        <LoadState source={depth} />
+        <p className="mb-3 text-xs text-muted-foreground">买卖各 20 档 · 累计挂单额 · USDT</p>
+        {book?.status === "OK" ? <ResponsiveContainer width="100%" height={250}>
+          <ComposedChart data={[...levels(book.bids,true).reverse(), ...levels(book.asks,false)]}>
+            <XAxis type="number" dataKey="price" domain={["dataMin", "dataMax"]} fontSize={11} minTickGap={25} />
+            <YAxis tickFormatter={compact.format} fontSize={11} />
+            <Tooltip contentStyle={tooltipStyle} />
+            <Area dataKey="bid" type="stepBefore" name="累计买盘" stroke="var(--color-emerald-500)" fill="var(--color-emerald-500)" isAnimationActive={false} />
+            <Area dataKey="ask" type="stepAfter" name="累计卖盘" stroke="var(--color-rose-500)" fill="var(--color-rose-500)" isAnimationActive={false} />
+          </ComposedChart>
+        </ResponsiveContainer> : qualityText(book?.status)}
+      </div>
+      <Evidence items={[["买一 / 卖一", fmt(book?.bid) + " / " + fmt(book?.ask)], ["相对价差", percent(book?.spread)],
+        ["1% 深度买卖失衡", percent(band?.imbalance)], ["买盘 5 分钟变化", percent(band?.bid_drop_5m)]]} />
+    </TabsContent>
+    <TabsContent value="技术指标" className={columns}>
+      <div className="min-w-0">
+        <LoadState source={feature} empty={!latest && "等待已收盘的 5 分钟 K 线"} />
+        <p className="mb-3 text-xs text-muted-foreground">5 分钟 · RSI14 · {stamp(latest?.open_at)}</p>
+        {latest && <ResponsiveContainer width="100%" height={230}>
+          <ComposedChart data={feature.data?.data}>
+            <XAxis dataKey="open_at" tickFormatter={clock} minTickGap={28} fontSize={11} />
+            <YAxis domain={[0,100]} width={36} fontSize={11} />
+            <Tooltip contentStyle={tooltipStyle} labelFormatter={value => stamp(Number(value))} />
+            <Line dataKey="rsi14" name="RSI14" stroke="var(--foreground)" dot={false} isAnimationActive={false} />
+          </ComposedChart>
+        </ResponsiveContainer>}
+      </div>
+      <div>
+        <LoadState source={contracts} />
+        <Evidence items={[["5m 收益率", percent(latest?.return)], ["MA20 / EMA20", fmt(latest?.ma20) + " / " + fmt(latest?.ema20)],
+          ["MACD 柱值", fmt(latest?.macd_hist)], ["ATR14", fmt(latest?.atr14)], ["20 期量比", fmt(latest?.volume_ratio20)],
+          ...(sample ? [["永续持仓量", sample.open_interest] as const, ["资金费率", percent(Number(sample.funding_rate)) + " · " + qualityText(contracts.data?.quality)] as const] : []),
+        ]} />
       <LoadState source={tags} />
       {tags.data && <form className="flex gap-2" key={tags.data.revision} onSubmit={event => {
         event.preventDefault()
@@ -95,7 +242,23 @@ export function MarketInsights({ id, asset, perpetual, inactive }: Readonly<Insi
         <Input name="tags" aria-label="板块标签" placeholder="板块标签，逗号分隔" defaultValue={tags.data.tags.join(", ")} />
         <Button type="submit" variant="outline" disabled={action.busy}><Save />保存</Button>
       </form>}
-      <span role="status">{action.notice}</span>
-    </Panel>
-  </div>
+        <span role="status">{action.notice}</span>
+      </div>
+    </TabsContent>
+    <TabsContent value="异动与情报" className="grid gap-6 lg:grid-cols-2">
+      <div className="max-h-80 divide-y overflow-y-auto">
+        <h3 className="pb-2 font-medium">近期触发 · {events.length} 条</h3>
+        {events.map(event => <Link key={event.id} className="flex flex-wrap justify-between gap-2 py-3 hover:underline" href={"/radar?anomaly=" + event.id + "#anomalies"}>
+          <span>{anomalyName(event.kind)} · {anomalyReading(event)}</span><time>{stamp(event.observed_at)}</time>
+        </Link>)}
+      </div>
+      <div className="max-h-80 divide-y overflow-y-auto">
+        <h3 className="pb-2 font-medium">相关新闻</h3>
+        <LoadState source={news} empty={!news.data?.data.length && "暂无关联新闻"} />
+        {news.data?.data.map(item => item.articles[0] && <a key={item.id} className="block py-3 hover:underline" href={item.articles[0].url} target="_blank" rel="noreferrer">
+          <time className="block text-xs text-muted-foreground">{stamp(item.articles[0].published_at)}</time>{item.articles[0].title}
+        </a>)}
+      </div>
+    </TabsContent>
+  </Tabs>
 }

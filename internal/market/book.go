@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,7 +188,30 @@ type DepthBand struct {
 	BidDrop5m   *float64 `json:"bid_drop_5m,omitempty"`
 }
 
+type BookLevel struct {
+	Price    float64 `json:"price"`
+	Quantity float64 `json:"quantity"`
+}
+
+func (book *DepthBook) nearest(levels map[int64]float64, bid bool) []BookLevel {
+	prices := make([]int64, 0, len(levels))
+	for price := range levels {
+		prices = append(prices, price)
+	}
+	slices.Sort(prices)
+	if bid {
+		slices.Reverse(prices)
+	}
+	result := make([]BookLevel, min(20, len(prices)))
+	for i := range result {
+		result[i] = BookLevel{Price: float64(prices[i]) * book.scale, Quantity: levels[prices[i]]}
+	}
+	return result
+}
+
 type DepthView struct {
+	Bids            []BookLevel `json:"bids,omitempty"`
+	Asks            []BookLevel `json:"asks,omitempty"`
 	Status          string      `json:"status"`
 	ObservedAt      int64       `json:"observed_at,omitempty"`
 	AvailableAt     int64       `json:"available_at,omitempty"`
@@ -212,6 +236,8 @@ func (book *DepthBook) View(received int64) DepthView {
 	}
 	mid := (float64(bid) + float64(ask)) / 2
 	view := DepthView{Status: "OK", ObservedAt: book.lastAt, AvailableAt: received, Last: book.last, Bid: float64(bid) * book.scale, Ask: float64(ask) * book.scale, Mid: mid * book.scale, Spread: float64(ask-bid) / mid, LowestBid: float64(book.lowestBid) * book.scale, HighestAsk: float64(book.highestAsk) * book.scale}
+	view.Bids = book.nearest(book.bids, true)
+	view.Asks = book.nearest(book.asks, false)
 	for _, points := range []int{10, 50, 100, 200, 500, 1000} {
 		fraction := float64(points) / 10000
 		left, right := math.Ceil(mid*(1-fraction)), math.Floor(mid*(1+fraction))
