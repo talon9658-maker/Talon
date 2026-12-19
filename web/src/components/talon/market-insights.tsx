@@ -1,7 +1,7 @@
 import { useState } from "react"
 import type { Anomaly } from "./anomalies"
 import Link from "next/link"
-import { Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { anomalyName, anomalyReading } from "@/lib/anomaly"
 import { Save } from "lucide-react"
@@ -46,7 +46,7 @@ interface Feature {
 
 async function latestFeatures(id: string, signal: AbortSignal) {
   const to = Math.floor(Date.now() / 300000) * 300000
-  return request<Page<Feature>>("features?interval=5m&instrument_id=" + id + "&from=" + (to - 48 * 300000) + "&to=" + to, { signal })
+  return request<Page<Feature>>("features?ids=I01,I03,I04,I05,I06,I08,I09&interval=5m&instrument_id=" + id + "&from=" + (to - 48 * 300000) + "&to=" + to, { signal })
 }
 
 interface Level { price: number, quantity: number }
@@ -60,7 +60,9 @@ interface Book {
   bands?: { basis_points: number, imbalance?: number, bid_drop_5m?: number }[]
 }
 interface Flow {
+  previous?: {complete: number, expected: number, net: string}
   data: {
+    buy_share?: number
     complete: number, expected: number, net?: string, large_net?: string, buy?: string, sell?: string,
     profile_status: string, poc?: number, w70?: number, va70?: { low: number, high: number },
     bin_width?: string, bins?: { index: number, amount: string }[]
@@ -103,7 +105,10 @@ function profileSeries(trade?: Flow["data"]) {
     const index = Math.floor((bin.index - first) / group) * group + first
     totals.set(index, (totals.get(index) ?? 0) + Number(bin.amount))
   }
-  return Array.from(totals, ([index, amount]) => ({price: Number(((index + group / 2) * width).toPrecision(12)), amount})).reverse()
+  return Array.from(totals, ([index, amount]) => ({
+    low: index * width, high: (index + group) * width,
+    price: Number(((index + group / 2) * width).toPrecision(12)), amount,
+  })).reverse()
 }
 
 const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 10 })
@@ -114,6 +119,7 @@ const fmt = (value?: number | string | null) => value == null ? "—" : number.f
 const percent = (value?: number | null) => value == null ? "—" : (100 * value).toFixed(2) + "%"
 
 interface InsightsProps {
+  last: number | null
   events: Anomaly[]
   inactive?: string
   id: string
@@ -129,12 +135,12 @@ export function qualityText(status?: string) {
   return status ? qualityLabels[status] ?? "数据暂不可用" : "读取中"
 }
 
-export function MarketInsights({ id, asset, perpetual, inactive, events }: Readonly<InsightsProps>) {
+export function MarketInsights({ last, id, asset, perpetual, inactive, events }: Readonly<InsightsProps>) {
   const [window, setWindow] = useState("1h")
   const [tab, setTab] = useState("资金分析")
   const depth = useApi<{data: Book}>(tab === "盘口深度" ? "depth?instrument_id=" + id : null, 5000)
   const trading = tab === "资金分析" || tab === "筹码分布"
-  const flow = useApi<Flow>(trading ? "trade-flow?instrument_id=" + id + "&window=" + window : null, 60000)
+  const flow = useApi<Flow>(trading ? "trade-flow?instrument_id=" + id + "&compare=previous&window=" + window : null, 60000)
   const feature = useApi(tab === "技术指标" ? id : null, 60000, latestFeatures)
   const news = useApi<Page<{id:string, articles: {url:string, title:string, published_at:number}[]}>>(
     tab === "异动与情报" ? "news-events?asset_id=" + asset : null, 60000)
@@ -150,7 +156,22 @@ export function MarketInsights({ id, asset, perpetual, inactive, events }: Reado
   const bins = profileSeries(trade)
   const sample = contracts.data?.data[0]
   const latest = feature.data?.data.at(-1)
+  const previous = flow.data?.previous
+  const delta = trade?.net && previous?.net && previous.complete === previous.expected && trade.complete === trade.expected
+    ? Number(trade.net) - Number(previous.net) : null
+  const buy = trade?.buy_share
+  const bids = levels(book?.bids, true)
+  const asks = levels(book?.asks, false)
+  const bidTotal = bids.at(-1)?.bid ?? 0
+  const askTotal = asks.at(-1)?.ask ?? 0
+  const bidShare = book?.status === "OK" && bidTotal + askTotal > 0 ? bidTotal / (bidTotal + askTotal) : null
+  const currentBin = bins.find(bin => last != null && last >= bin.low && last < bin.high)
+  const peak = bins.find(bin => trade?.poc != null && trade.poc >= bin.low && trade.poc < bin.high)
+  const valueArea = bins.filter(bin => trade?.va70 && bin.low < trade.va70.high && bin.high > trade.va70.low)
   const coverage = trade && trade.complete + " / " + trade.expected + " 分钟"
+  const prior = feature.data?.data.at(-2)
+  const momentum = latest?.macd_hist != null && prior?.macd_hist != null && latest.open_at - prior.open_at === 300000
+    ? latest.macd_hist - prior.macd_hist : null
   const columns = "grid min-w-0 gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)]"
   return <Tabs value={tab} onValueChange={value => setTab(String(value))} className="min-w-0 gap-4 border-t pt-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -177,8 +198,15 @@ export function MarketInsights({ id, asset, perpetual, inactive, events }: Reado
         </ResponsiveContainer>}
         {trade && trade.complete < trade.expected && <p className="text-xs text-muted-foreground">成交覆盖 {coverage}，缺口后重新累计</p>}
       </div>
-      <Evidence items={[["主动买入", fmt(trade?.buy)], ["主动卖出", fmt(trade?.sell)], ["净流入", fmt(trade?.net)],
+      <div className="space-y-2 text-xs tabular-nums">
+        {buy != null && <>
+          <div className="flex justify-between"><span>主动买入 {percent(buy)}</span><span>主动卖出 {percent(1 - buy)}</span></div>
+          <div className="h-2 overflow-hidden rounded bg-rose-500"><div className="h-full bg-emerald-500" style={{width: buy * 100 + "%"}} /></div>
+        </>}
+        {delta != null ? <p>净额较上一窗口 {delta > 0 ? "+" : ""}{fmt(delta)} USDT</p> : previous && <p>上期成交覆盖 {previous.complete} / {previous.expected} 分钟</p>}
+        <Evidence items={[["主动买入", fmt(trade?.buy)], ["主动卖出", fmt(trade?.sell)], ["净流入", fmt(trade?.net)],
         ["大单净流入", fmt(trade?.large_net)], ["当日累计净额 · UTC", fmt(flow.data?.session_cvd)], ["成交覆盖", coverage]]} />
+      </div>
     </TabsContent>
     <TabsContent value="筹码分布" className={columns}>
       <div className="min-w-0">
@@ -188,9 +216,13 @@ export function MarketInsights({ id, asset, perpetual, inactive, events }: Reado
             <XAxis type="number" fontSize={11} tickFormatter={compact.format} />
             <YAxis dataKey="price" type="category" width={90} fontSize={11} />
             <Tooltip contentStyle={tooltipStyle} cursor={{fill:"var(--muted)"}} />
+            {!!valueArea.length && <ReferenceArea y1={valueArea[0].price} y2={valueArea.at(-1)?.price} fill="var(--primary)" fillOpacity={.12} />}
+            {peak && <ReferenceLine y={peak.price} stroke="var(--color-amber-500)" strokeWidth={2} />}
+            {currentBin && <ReferenceLine y={currentBin.price} stroke="var(--foreground)" strokeDasharray="4 3" />}
             <Bar dataKey="amount" name="成交量" fill="var(--primary)" opacity={0.75} isAnimationActive={false} />
           </BarChart>
         </ResponsiveContainer>}
+        {!!bins.length && <p className="text-xs text-muted-foreground">橙线 · 最大成交价位　底色 · 70% 价值区间　{last == null ? "等待实时报价" : (currentBin ? "虚线 · 现价 " : "现价未落入成交分箱 · ") + fmt(last)}</p>}
         {trade && !bins.length && <p>{trade.complete < trade.expected ? "成交覆盖不足 · " + coverage : "当前窗口的成交分箱无法合并"}</p>}
       </div>
       <Evidence items={[["最大成交价位 POC", fmt(trade?.poc)], ["70% 价值区间", trade?.va70 ? fmt(trade.va70.low) + " 至 " + fmt(trade.va70.high) : "—"],
@@ -201,7 +233,7 @@ export function MarketInsights({ id, asset, perpetual, inactive, events }: Reado
         <LoadState source={depth} />
         <p className="mb-3 text-xs text-muted-foreground">买卖各 20 档 · 累计挂单额 · USDT</p>
         {book?.status === "OK" ? <ResponsiveContainer width="100%" height={250}>
-          <ComposedChart data={[...levels(book.bids,true).reverse(), ...levels(book.asks,false)]}>
+          <ComposedChart data={[...bids.reverse(), ...asks]}>
             <XAxis type="number" dataKey="price" domain={["dataMin", "dataMax"]} fontSize={11} minTickGap={25} />
             <YAxis tickFormatter={compact.format} fontSize={11} />
             <Tooltip contentStyle={tooltipStyle} />
@@ -210,13 +242,19 @@ export function MarketInsights({ id, asset, perpetual, inactive, events }: Reado
           </ComposedChart>
         </ResponsiveContainer> : qualityText(book?.status)}
       </div>
-      <Evidence items={[["买一 / 卖一", fmt(book?.bid) + " / " + fmt(book?.ask)], ["相对价差", book?.spread == null ? "—" : fmt(book.spread * 100) + "%"],
+      <div className="text-xs tabular-nums">
+        {bidShare != null && <>
+          <div className="mb-2 flex justify-between"><span>买盘 {percent(bidShare)}</span><span>卖盘 {percent(1 - bidShare)}</span></div>
+          <div className="h-2 overflow-hidden rounded bg-rose-500"><div className="h-full bg-emerald-500" style={{width: bidShare * 100 + "%"}} /></div>
+        </>}
+        <Evidence items={[["买一 / 卖一", fmt(book?.bid) + " / " + fmt(book?.ask)], ["相对价差", book?.spread == null ? "—" : fmt(book.spread * 100) + "%"],
         [bandLabel + "深度买卖失衡", band ? percent(band.imbalance) : "等待深度覆盖"], [bandLabel + "买盘 5 分钟变化", band?.bid_drop_5m == null ? "等待连续采样" : percent(band.bid_drop_5m)]]} />
+      </div>
     </TabsContent>
     <TabsContent value="技术指标" className={columns}>
       <div className="min-w-0">
         <LoadState source={feature} empty={!latest && "等待已收盘的 5 分钟 K 线"} />
-        <p className="mb-3 text-xs text-muted-foreground">5 分钟 · RSI14 · {stamp(latest?.open_at)}</p>
+        <p className="mb-3 text-xs text-muted-foreground">5 分钟 · 相对强弱指数 RSI14 · {stamp(latest?.open_at)}</p>
         {latest && <ResponsiveContainer width="100%" height={230}>
           <ComposedChart data={feature.data?.data}>
             <XAxis dataKey="open_at" tickFormatter={clock} minTickGap={28} fontSize={11} />
@@ -228,8 +266,11 @@ export function MarketInsights({ id, asset, perpetual, inactive, events }: Reado
       </div>
       <div>
         <LoadState source={contracts} />
-        <Evidence items={[["5m 收益率", percent(latest?.return)], ["MA20 / EMA20", fmt(latest?.ma20) + " / " + fmt(latest?.ema20)],
-          ["MACD 柱值", fmt(latest?.macd_hist)], ["ATR14", fmt(latest?.atr14)], ["20 期量比", fmt(latest?.volume_ratio20)],
+        <Evidence items={[["5m 收益率", percent(latest?.return)], ["均线 / 指数均线 (20)", fmt(latest?.ma20) + " / " + fmt(latest?.ema20)],
+          ["现价偏离指数均线", last != null && latest?.ema20 ? percent(last / latest.ema20 - 1) : "等待报价和均线"],
+          ["MACD 动量柱", fmt(latest?.macd_hist) + (momentum == null ? "" : momentum > 0 ? " · 较前值上升" : momentum < 0 ? " · 较前值下降" : " · 持平")],
+          ["平均真实波幅 ATR14", fmt(latest?.atr14)],
+          ["相对 20 期均量", latest?.volume_ratio20 != null ? latest.volume_ratio20.toFixed(2) + " 倍" : "待采样"],
           ...(sample ? [["永续持仓量", sample.open_interest] as const, ["资金费率", percent(Number(sample.funding_rate)) + " · " + qualityText(contracts.data?.quality)] as const] : []),
         ]} />
       <LoadState source={tags} />

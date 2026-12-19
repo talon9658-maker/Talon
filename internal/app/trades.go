@@ -81,13 +81,14 @@ func registerTrades(mux *http.ServeMux, store *storage.Store) {
 		if compare == "previous" {
 			previousFrom := from - length.Milliseconds()
 			var previous market.TradeWindow
-			if profile.ProfileStatus == "OK" {
+			if profile.Complete == profile.Expected {
 				previousRows, err := store.TradeMinutes(ctx, id, previousFrom, from, asOf)
 				if err != nil {
 					apiError(writer, 500, "trade_flow_read_failed", "读取上一成交窗口失败")
 					return
 				}
 				previous = market.SummarizeTrades(previousRows, previousFrom, from)
+				result["previous"] = map[string]any{"complete": previous.Complete, "expected": previous.Expected, "net": previous.Net}
 			}
 			result["profile_migration"] = market.CompareTradeProfiles(profile, previous, previousFrom, from)
 		}

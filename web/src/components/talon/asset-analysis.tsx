@@ -6,7 +6,7 @@ import { BellPlus, Check, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { RadarEvidence } from "./radar"
-import { useRadar } from "@/hooks/use-radar"
+import { displayScore, useRadar } from "@/hooks/use-radar"
 import { useApi, useAction } from "@/hooks/use-api"
 import { useMarket, useWorkspace, watchLimit } from "@/hooks/use-workspace"
 import { stamp, request, type Page } from "@/lib/talon"
@@ -54,6 +54,25 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const bounds = range.data
   const position = bounds && bounds.high > bounds.low && last != null
     ? (last - bounds.low) / (bounds.high - bounds.low) * 100 : null
+  const summary: string[] = []
+  if (position != null && bounds && last != null) {
+    if (position > 100) summary.push("现价突破近 24 根小时线高点")
+    else if (position < 0) summary.push("现价跌破近 24 根小时线低点")
+    else summary.push("现价处于近 24 根小时线区间的 " + position.toFixed(1) + "% 位置，距高点 " + ((bounds.high / last - 1) * 100).toFixed(2) + "%")
+  }
+  if (score && !inactive) {
+    if (score.flow_minutes === 5 && score.funding_flow) {
+      const net = Number(score.funding_flow)
+      summary.push("近 5 分钟主动" + (net >= 0 ? "净买入 " : "净卖出 ") + formatVolume(String(Math.abs(net))) + " USDT")
+    }
+    const risk = displayScore(score, "risk")
+    const previous = score.previous?.[risk.provisional ? "preview_risk" : "risk"]
+    if (risk.score.value != null && previous != null) {
+      const delta = risk.score.value - previous
+      const change = Math.abs(delta) < .05 ? "持平" : (delta > 0 ? "上升 " : "下降 ") + Math.abs(delta).toFixed(1) + " 分"
+      summary.push((risk.provisional ? "风险参考分" : "风险正式分") + "较上小时" + change)
+    }
+  }
   const limited = asset.watched ? watched.length === 1 : watched.length >= watchLimit
   return (
     <>
@@ -91,6 +110,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
       <div className={split}>
         <Panel title="价格 K 线" note={triggers.length ? "橙点 · 历史异动" : undefined}><CandleChart key={asset.id} asset={asset} events={triggers} /></Panel>
         <Panel title="综合分析" className="gap-3" action={<Link className="text-xs underline" href="/data">数据质量</Link>}>
+          {summary.length > 0 && <p className="border-l-2 border-primary pl-3 text-sm leading-6 tabular-nums">{summary.join("。") + "。"}</p>}
           {score && !inactive && <RadarEvidence row={score} />}
           {radar.error && <p role="alert">{radar.error}</p>}
           <details className="text-xs" open={!!inactive}>
@@ -111,7 +131,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
         </Panel>
       </div>
       {events.error && <p role="alert">{events.error}</p>}
-      <MarketInsights key={asset.id} id={asset.id} asset={asset.asset_id} inactive={inactive} perpetual={quality?.perpetual_instrument_id} events={triggers} />
+      <MarketInsights last={last} key={asset.id} id={asset.id} asset={asset.asset_id} inactive={inactive} perpetual={quality?.perpetual_instrument_id} events={triggers} />
     </>
   )
 }
