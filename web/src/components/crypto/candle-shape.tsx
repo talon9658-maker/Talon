@@ -2,6 +2,7 @@ import type { BarShapeProps } from "recharts"
 
 export interface Candle {
   label: string
+  forming?: boolean
   openClose: [number, number]
   high: number
   low: number
@@ -25,7 +26,8 @@ export function CandleShape({ payload, x, y, width, height }: BarShapeProps) {
   return (
     <g className={close >= open ? "text-emerald-500" : "text-rose-500"}>
       <line x1={center} x2={center} y1={y} y2={y + height} stroke="currentColor" />
-      <rect x={x} y={top} width={width} height={bodyHeight} fill="currentColor" />
+      <rect x={x} y={top} width={width} height={bodyHeight} fill="currentColor"
+        fillOpacity={candle.forming ? 0.3 : 1} stroke={candle.forming ? "currentColor" : "none"} strokeDasharray="3 2" />
     </g>
   )
 }

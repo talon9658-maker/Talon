@@ -1,4 +1,4 @@
-import { message, request, write } from "./talon"
+import { message, request, stamp, write } from "./talon"
 
 export const periods = ["5m", "15m", "1H", "4H", "1D", "1W"] as const
 export type Period = typeof periods[number]
@@ -15,6 +15,23 @@ interface Bar {
   close: string
   base_volume: string
   closed: boolean
+  available_at: number
+}
+
+function periodStart(period: Period, time: number) {
+  // Binance weekly buckets start on Monday at 00:00 UTC.
+  const offset = period === "1W" ? 4 * day : 0
+  return Math.floor((time - offset) / steps[period]) * steps[period] + offset
+}
+
+function candle(group: Bar[], time: number) {
+  return {
+    time, label: stamp(time).slice(0, 16),
+    openClose: [Number(group[0].open), Number(group[group.length - 1].close)],
+    high: Math.max(...group.map(bar => Number(bar.high))),
+    low: Math.min(...group.map(bar => Number(bar.low))),
+    volume: group.every(bar => bar.base_volume) ? group.reduce((sum, bar) => sum + Number(bar.base_volume), 0) : null,
+  }
 }
 
 export function aggregateBars(bars: Bar[], period: Period, from: number, to: number) {
@@ -24,7 +41,6 @@ export function aggregateBars(bars: Bar[], period: Period, from: number, to: num
   const closes: number[] = []
   let ema: number | null = null
   for (let time = from; time < to; time += step) {
-    const label = new Date(time).toISOString().slice(0, 16).replace("T", " ")
     const count = period === "1W" ? 7 : 1
     const group: Bar[] = []
     for (let i = 0; i < count; i++) {
@@ -34,7 +50,7 @@ export function aggregateBars(bars: Bar[], period: Period, from: number, to: num
     if (group.length !== count) {
       closes.length = 0
       ema = null
-      rows.push({ label, time, openClose: null, mean: null, volume: null })
+      rows.push({ label: stamp(time).slice(0, 16), time, openClose: null, mean: null, volume: null })
       continue
     }
     const close = Number(group[count - 1].close)
@@ -44,21 +60,41 @@ export function aggregateBars(bars: Bar[], period: Period, from: number, to: num
     ema = ema == null ? mean : ema + 2 / 21 * (close - ema)
     const spread = mean == null ? 0 : 2 * Math.sqrt(closes.reduce((sum, n) => sum + (n - mean) ** 2, 0) / 20)
     rows.push({
-      label, time, mean, ema, upper: mean == null ? null : mean + spread, lower: mean == null ? null : mean - spread,
-      openClose: [Number(group[0].open), close],
-      high: Math.max(...group.map((bar) => Number(bar.high))),
-      low: Math.min(...group.map((bar) => Number(bar.low))),
-      volume: group.every((bar) => bar.base_volume) ? group.reduce((sum, bar) => sum + Number(bar.base_volume), 0) : null,
+      ...candle(group, time), mean, ema, upper: mean == null ? null : mean + spread, lower: mean == null ? null : mean - spread,
     })
   }
   const visible = rows.slice(-40)
   return visible.some((row) => row.openClose) ? visible : []
 }
 
-interface BarResponse {
+export interface BarResponse {
   data: Bar[]
   gaps: unknown[]
   as_of: number
+}
+
+export function liveWindows(id: string, period: Period, now: number) {
+  const from = periodStart(period, now)
+  const split = Math.max(from, Math.floor(now / hour) * hour)
+  const to = Math.floor(now / minute) * minute + minute
+  const path = "bars?instrument_id=" + id
+  return {
+    from, split, to, end: from + steps[period],
+    hours: split > from ? path + "&interval=1h&from=" + from + "&to=" + split : null,
+    minutes: path + "&interval=1m&from=" + split + "&to=" + to,
+  }
+}
+
+// A snapshot is usable only when every interval from the open is present.
+export function formingCandle(window: ReturnType<typeof liveWindows>, now: number, hours?: BarResponse, minutes?: BarResponse) {
+  const prefix = hours?.data ?? []
+  const tail = minutes?.data ?? []
+  if (prefix.length !== (window.split - window.from) / hour || tail.length !== (window.to - window.split) / minute) return null
+  if (prefix.some((bar, i) => !bar.closed || bar.open_at !== window.from + i * hour)) return null
+  if (tail.some((bar, i) => bar.open_at !== window.split + i * minute || bar.closed !== (i < tail.length - 1))) return null
+  const observed = tail[tail.length - 1].available_at
+  if (!minutes || !observed || Math.max(now, minutes.as_of) - observed > 20_000) return null
+  return { ...candle([...prefix, ...tail], window.from), observed, mean: null, ema: null, upper: null, lower: null }
 }
 
 // Go accepts one history repair at a time. A card and the main chart can request the same window.
@@ -82,13 +118,10 @@ function fillHistory(query: string, signal: AbortSignal) {
   return task
 }
 
-export async function loadBars(key: string, signal: AbortSignal) {
+export async function loadBars(key: string, signal: AbortSignal, to: number) {
   const [id, interval] = key.split(":")
   const period = interval as Period
   const step = steps[period]
-  // Unix epoch starts on Thursday. Binance weekly buckets start on Monday.
-  const offset = period === "1W" ? 4 * day : 0
-  const to = Math.floor((Date.now() - offset) / step) * step + offset
   const from = to - step * 59
   const query = new URLSearchParams({ instrument_id: id, interval: period === "1W" ? "1d" : period.toLowerCase(), from: String(from), to: String(to) }).toString()
   let result = await request<BarResponse>("bars?" + query, { signal })
@@ -100,5 +133,5 @@ export async function loadBars(key: string, signal: AbortSignal) {
       warning = message(error)
     }
   }
-  return { rows: aggregateBars(result.data ?? [], period, from, to), step, asOf: result.as_of, gaps: result.gaps?.length ?? 0, warning }
+  return { rows: aggregateBars(result.data ?? [], period, from, to), step, to, asOf: result.as_of, gaps: result.gaps?.length ?? 0, warning }
 }
