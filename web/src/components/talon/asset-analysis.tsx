@@ -39,7 +39,9 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const limited = asset.watched ? watched.length === 1 : watched.length >= watchLimit
   return (
     <>
-      <Heading title="币种分析" note={"报价时间 · " + stamp(quote?.observed_at)} tag={"现货 · " + period} />
+      <Heading title="币种分析" note={"现货 · " + period + " · " + stamp(quote?.observed_at)} action={
+        <Link className="text-sm underline" href={"/radar?instrument=" + asset.id}>返回市场雷达对比</Link>
+      } />
       <Card className="flex-row flex-wrap items-center justify-between rounded-lg px-4 ring-border">
         <div className="flex items-center gap-3">
           <Coin asset={asset} />

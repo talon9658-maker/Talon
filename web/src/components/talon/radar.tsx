@@ -95,10 +95,7 @@ export function Radar() {
             </TableBody>
           </Table></div>
           <LoadState source={remote ? ranked : radar} empty={!rows.length && <Link className="underline" href="/data">{kind === "oi" ? "合约持仓数据暂不可用" : "暂无入榜数据，查看监控池"}</Link>} />
-          {current && <div className="border-t pt-3 text-sm">
-            <h3 className="mb-2 font-medium">信号依据 · {current.symbol}</h3>
-            <RadarEvidence row={current} />
-          </div>}
+          {current?.market === "SPOT" && <Link className="border-t pt-3 text-sm underline" href={"/assets?instrument=" + current.instrument_id}>查看 {current.symbol} 的评分依据与资金结构</Link>}
         </Panel>
       </div>
       <Episodes />
