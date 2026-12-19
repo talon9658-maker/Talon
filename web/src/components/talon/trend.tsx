@@ -24,13 +24,17 @@ interface CandlesticksProps extends QuoteProps {
   readonly events?: { observed_at: number, kind: string }[]
 }
 
+const durations: Record<Period, string> = {
+  "5m": "5 分钟", "15m": "15 分钟", "1H": "1 小时", "4H": "4 小时", "1D": "1 天", "1W": "1 周",
+}
+
 function candleChange(open: number, close: number) {
   if (open <= 0 || !Number.isFinite(close)) return null
   const change = (close - open) / open * 100
   const sign = change > 0 ? "+" : change < 0 ? "-" : ""
   const magnitude = Math.abs(change)
   const value = magnitude > 0 && magnitude < .01 ? magnitude.toPrecision(2) : magnitude.toFixed(2)
-  return { text: sign + value + "%", color: change > 0 ? gain : change < 0 ? loss : "text-muted-foreground" }
+  return { amount: close - open, text: sign + value + "%", color: change > 0 ? gain : change < 0 ? loss : "text-muted-foreground" }
 }
 
 function Candlesticks({ asset, period, compact, average, ema, bands, events }: CandlesticksProps) {
@@ -52,10 +56,14 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
   }))
   const latest = data.findLast(row => row.openClose)
   const closedAt = latest && new Date(latest.time + result.step).toISOString().slice(0, 16).replace("T", " ")
-  const price = new Intl.NumberFormat("en-US", { maximumFractionDigits: 12 })
+  const quantity = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12 })
   const axisPrice = new Intl.NumberFormat("en-US", {
     maximumFractionDigits: asset.tick.split(".")[1]?.replace(/0+$/, "").length ?? 0,
   })
+  const price = (value: number) => axisPrice.format(value) + " USDT"
+  const signedPrice = (value: number) => (value > 0 ? "+" : "") + price(value)
+  const volumeLabel = (value: number) => quantity.format(value) + " " + asset.ticker
+  const duration = durations[period]
   function tick(label: string) {
     if (period.endsWith("m")) return label.slice(11, 16)
     return period.endsWith("H") ? label.slice(5, 16) : label.slice(5, 10)
@@ -63,11 +71,16 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
   return (
     <>
     {data.some((row) => row.openClose) ? <>
-    {latest?.change && <div className="flex flex-wrap items-center justify-between gap-1 text-xs tabular-nums">
-      <span className="text-muted-foreground" title={closedAt + " UTC 收盘"}>{period} {compact ? "涨跌" : "最近收盘 · " + closedAt + " UTC"}</span>
-      <strong className={latest.change.color}>{!compact && "单根涨跌 "}{latest.change.text}</strong>
+    {latest?.change && latest.openClose && <div className="flex flex-wrap items-center justify-between gap-1 text-xs tabular-nums">
+      <span className="text-muted-foreground" title={closedAt + " UTC 收盘"}>
+        {compact ? duration + "涨跌" : "每根 " + duration + " · 价格（USDT）"}
+      </span>
+      <strong className={latest.change.color}>
+        {!compact && "单根涨跌 " + signedPrice(latest.change.amount) + " / "}{latest.change.text}
+      </strong>
+      {!compact && <span className="w-full text-muted-foreground">最近收盘 · {closedAt} UTC · {price(latest.openClose[1])}</span>}
     </div>}
-    <ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " " + period + " K 线"}
+    <ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " 每根 " + duration + " K 线，价格单位 USDT"}
       className={compact ? "h-12 w-full aspect-auto" : "h-60 w-full aspect-auto sm:h-72"}>
       <ComposedChart data={data} accessibilityLayer={!compact} barCategoryGap="15%" barGap="-100%"
         margin={{ top: 5, right: 1, bottom: 3, left: compact ? 1 : 9 }}>
@@ -83,18 +96,19 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
               if (!active || !bar?.openClose) return null
               const [open, close] = bar.openClose
               return (
-                <div className="rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-md">
-                  <p className="mb-2 font-medium">{bar.label} UTC 开盘</p>
-                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-right [&_dt]:text-left [&_dt]:text-muted-foreground">
-                    <dt>开盘</dt><dd>{price.format(open)}</dd>
-                    <dt>最高</dt><dd>{price.format(bar.high)}</dd>
-                    <dt>最低</dt><dd>{price.format(bar.low)}</dd>
-                    <dt>收盘</dt><dd>{price.format(close)}</dd>
-                    <dt>单根涨跌</dt><dd className={bar.change?.color}>{bar.change?.text ?? "暂无"}</dd>
-                    <dt>成交量</dt><dd>{bar.volume ?? "—"}</dd>
-                    {average && <><dt>MA20</dt><dd>{bar.mean == null ? "预热中" : price.format(bar.mean)}</dd></>}
-                    {ema && bar.ema != null && <><dt>EMA20</dt><dd>{price.format(bar.ema)}</dd></>}
-                    {bands && bar.upper != null && bar.lower != null && <><dt>布林带</dt><dd>{price.format(bar.lower)} 至 {price.format(bar.upper)}</dd></>}
+                <div className="max-w-[min(18rem,75vw)] rounded-lg border bg-popover p-3 text-xs text-popover-foreground tabular-nums shadow-md">
+                  <p className="mb-2 font-medium">{bar.label} UTC 开盘 · {duration}</p>
+                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-right [&_dt]:text-left [&_dt]:text-muted-foreground">
+                    <dt>开盘</dt><dd>{price(open)}</dd>
+                    <dt>最高</dt><dd>{price(bar.high)}</dd>
+                    <dt>最低</dt><dd>{price(bar.low)}</dd>
+                    <dt>收盘</dt><dd>{price(close)}</dd>
+                    <dt>涨跌额</dt><dd className={bar.change?.color}>{bar.change && signedPrice(bar.change.amount)}</dd>
+                    <dt>涨跌幅</dt><dd className={bar.change?.color}>{bar.change?.text ?? "暂无"}</dd>
+                    <dt>成交量</dt><dd>{bar.volume == null ? "—" : volumeLabel(bar.volume)}</dd>
+                    {average && <><dt>均线 MA20</dt><dd>{bar.mean == null ? "预热中" : price(bar.mean)}</dd></>}
+                    {ema && bar.ema != null && <><dt>指数均线 EMA20</dt><dd>{price(bar.ema)}</dd></>}
+                    {bands && bar.upper != null && bar.lower != null && <><dt>布林带上轨</dt><dd>{price(bar.upper)}</dd><dt>布林带下轨</dt><dd>{price(bar.lower)}</dd></>}
                   </dl>
                   {!!bar.signals?.length && <p className="mt-2">{bar.signals.join(" · ")}</p>}
                 </div>
@@ -109,15 +123,21 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events }: C
         {data.map(row => row.high != null && !!row.signals?.length && <ReferenceDot key={row.label} x={row.label} y={row.high} r={4} fill="var(--color-amber-500)" stroke="var(--background)" />)}
       </ComposedChart>
     </ChartContainer>
-    {!compact && volume && <ChartContainer config={{}} aria-label={asset.ticker + " 成交量"} className="h-20 w-full aspect-auto border-t">
+    {!compact && volume && <>
+    <div className="flex flex-wrap justify-between gap-1 text-xs text-muted-foreground tabular-nums">
+      <span>每根成交量（{asset.ticker}）</span>
+      {latest?.volume != null && <span>最近一根 {volumeLabel(latest.volume)}</span>}
+    </div>
+    <ChartContainer config={{}} aria-label={asset.ticker + " 成交量"} className="h-20 w-full aspect-auto border-t">
       <ComposedChart data={data} barCategoryGap="15%" margin={{ top: 4, right: 1, bottom: 3, left: 9 }}>
         <XAxis hide dataKey="label" />
         <YAxis orientation="right" width={72} tickCount={3} tickLine={false} axisLine={false}
-          tickFormatter={new Intl.NumberFormat("en", { notation: "compact" }).format} />
+          tickFormatter={new Intl.NumberFormat("zh-CN", { notation: "compact" }).format} />
         <Bar dataKey="volume" name={asset.ticker} fill="var(--muted-foreground)" opacity={0.55} isAnimationActive={false} />
-        <ChartTooltip isAnimationActive={false} />
+        <ChartTooltip isAnimationActive={false} labelFormatter={label => label + " UTC 开盘"}
+          formatter={value => [volumeLabel(Number(value)), "成交量"]} />
       </ComposedChart>
-    </ChartContainer>}
+    </ChartContainer></>}
     </> : <p className="my-auto text-xs text-muted-foreground">暂无完整 K 线</p>}
     {!compact && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
       <span>UTC · 已收盘 · 更新于 {stamp(result.asOf)}</span>

@@ -1,5 +1,6 @@
 "use client"
 
+import { useListPage } from "./filters"
 import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,6 +20,7 @@ export function WatchDashboard() {
   const { watched, current, quotes, fresh, error, loading } = useMarket()
   const events = useApi<Page<{ id: string, symbol: string, asset_id: string, kind: string, observed_at: number, phase: string }>>("anomalies", 30000)
   const recent = events.data?.data.filter((event) => watched.some((item) => item.asset_id === event.asset_id)) ?? []
+  const page = useListPage("关注资产异动", recent)
   const quote = current && quotes.get(current.id)
   const live = watched.filter(asset => fresh && quotes.get(asset.id)?.quality === "OK")
   const directions = live.map(asset => Number(quotes.get(asset.id)?.change_24h))
@@ -51,7 +53,7 @@ export function WatchDashboard() {
                   </span>
                 </span>
                 <span className="flex flex-wrap items-center justify-between gap-1.5">
-                  <strong className="truncate text-sm font-semibold tabular-nums xl:text-base" title={quotes.get(asset.id)?.last}>{formatPrice(quotes.get(asset.id)?.last, asset.tick)}</strong>
+                  <strong className="truncate text-sm font-semibold tabular-nums xl:text-base" title={quotes.get(asset.id)?.last}>{formatPrice(quotes.get(asset.id)?.last, asset.tick)} <small className="text-xs font-normal text-muted-foreground">USDT</small></strong>
                   <Change quote={quotes.get(asset.id)} />
                   {(!fresh || quotes.get(asset.id)?.quality !== "OK") && <span className="text-xs text-muted-foreground">{quotes.has(asset.id) ? "已过期" : "等待报价"}</span>}
                 </span>
@@ -84,7 +86,7 @@ export function WatchDashboard() {
         <Panel title="关注资产异动" note="关注币种的近期信号"
           action={<Button nativeButton={false} variant="outline" size="xs" render={<Link href="/radar#anomalies" />}>全部</Button>}>
           <div className="divide-y">
-            {recent.slice(0, 6).map((signal) => (
+            {page.rows.map((signal) => (
               <article key={signal.id} className="space-y-2 py-4 first:pt-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={cn("size-2 rounded-full", signal.phase === "triggered" ? "bg-amber-500" : "bg-emerald-500")} />
@@ -97,6 +99,7 @@ export function WatchDashboard() {
                 </Link>}
               </article>
             ))}
+            {page.controls}
             {!recent.length && <p className="text-sm text-muted-foreground">{events.error ?? (events.loading ? "加载中…" : "关注币种暂无近期异动")}</p>}
           </div>
         </Panel>
@@ -120,7 +123,7 @@ function PriceChart() {
           </div>
         </div>
         <div className="text-right">
-          <strong className="block text-lg font-semibold tabular-nums">{formatPrice(quote?.last, current.tick)}</strong>
+          <strong className="block text-lg font-semibold tabular-nums">{formatPrice(quote?.last, current.tick)} <small className="text-xs font-normal text-muted-foreground">USDT</small></strong>
           <span className="text-xs text-muted-foreground">24h </span><Change quote={quote} />
         </div>
       </div>
