@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react"
 import Link from "next/link"
-import { useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAction, useApi } from "@/hooks/use-api"
 import { stamp, write, type Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Panel, split, Status } from "./desk"
-import { FilterSelect, Options } from "./filters"
+import { FilterSelect, Options, useCursorPage, useListPage } from "./filters"
 
 interface Review {
   rule_id: string
@@ -61,6 +61,7 @@ export function Research() {
   const [group, setGroup] = useState("全部信号")
   const groupQuery = group === "全部信号" ? "" : "&sample_group=" + (group === "机会信号" ? "opportunity" : "risk")
   const review = useApi<Page<Review>>("strategy-review?origin=" + (origin === "实时" ? "live" : "backfill") + groupQuery, 60000)
+  const page = useListPage("策略复盘", review.data?.data, origin + group)
   return <>
     <Heading title="研究中心" note="按策略版本、运行模式与观察期限复盘" action={
       <Options label="样本来源" options={["实时", "回补"]} value={origin} onChange={setOrigin} />
@@ -74,21 +75,25 @@ export function Research() {
           <TableHead>策略</TableHead><TableHead>期限</TableHead><TableHead>覆盖 / 总数</TableHead>
           <TableHead>未到期</TableHead><TableHead>缺失</TableHead><TableHead>平均变化</TableHead><TableHead>平均超额</TableHead>
         </TableRow></TableHeader>
-        <TableBody>{review.data?.data.map((row) => <TableRow key={[row.rule_id, row.version, row.mode, row.sample_group, row.horizon_ms].join(":")}>
+        <TableBody>{page.rows.map((row) => <TableRow key={[row.rule_id, row.version, row.mode, row.sample_group, row.horizon_ms].join(":")}>
           <TableCell>{row.name} v{row.version} · {row.mode}</TableCell><TableCell>{row.horizon_ms / 3600000}h</TableCell>
           <TableCell>{row.covered} / {row.total}</TableCell><TableCell>{row.pending}</TableCell><TableCell>{row.missing}</TableCell>
           <TableCell>{percent(row.average_return)}</TableCell><TableCell>{percent(row.average_excess)}</TableCell>
         </TableRow>)}</TableBody>
       </Table>
+      {page.controls}
     </Panel>
     {origin === "实时" && <Suspense><SignalHistory refresh={review.refresh} /></Suspense>}
   </>
 }
 
 function SignalHistory({ refresh }: Readonly<{ refresh: () => void }>) {
-  const [cursor, setCursor] = useState("")
-  const signals = useApi<Page<Signal>>("strategy-signals?limit=30&cursor=" + cursor, 30000)
-  const id = useSearchParams().get("signal") ?? signals.data?.data[0]?.id
+  const router = useRouter()
+  const selected = useSearchParams().get("signal")
+  const signals = useCursorPage<Signal>("实时信号追踪", "strategy-signals", 30000, () => {
+    if (selected) router.replace("/research", { scroll: false })
+  })
+  const id = selected ?? signals.data?.data[0]?.id
   const path = id && /^\d+$/.test(id) ? "strategy-signals/" + id : null
   const detail = useApi<{ data: Signal }>(path, 30000)
   const item = detail.data?.data
@@ -103,10 +108,7 @@ function SignalHistory({ refresh }: Readonly<{ refresh: () => void }>) {
           <strong>{row.symbol} · {row.name} v{row.version}</strong><time>{stamp(row.cutoff_at)}</time>
         </Link>)}
       </div>
-      <div className="flex gap-2">
-        {cursor && <Button variant="outline" size="xs" onClick={() => setCursor("")}>最新</Button>}
-        {signals.data?.next_cursor && <Button variant="outline" size="xs" onClick={() => setCursor(signals.data?.next_cursor ?? "")}>更早记录</Button>}
-      </div>
+      {signals.controls}
     </Panel>
     <Panel title="信号详情" note={item && item.name + " v" + item.version}>
       <LoadState source={detail} empty={!path && "暂无选中信号"} />
@@ -132,7 +134,7 @@ function SignalHistory({ refresh }: Readonly<{ refresh: () => void }>) {
 function SignalDetails({id, tracks, refresh}: Readonly<{id: string, tracks: Track[], refresh: () => void}>) {
   const path = "strategy-signals/" + id
   const deliveries = useApi<Page<{channel: string, severity: string, status: string, attempts: number}>>(path + "/deliveries", 30000)
-  const history = useApi<Page<{id: string, data_as_of: number, result: Track}>>(path + "/track-backfills")
+  const history = useCursorPage<{id: string, data_as_of: number, result: Track}>("历史补算", path + "/track-backfills")
   const action = useAction()
   return <>
     <h3>外部投递</h3>
@@ -150,6 +152,7 @@ function SignalDetails({id, tracks, refresh}: Readonly<{id: string, tracks: Trac
     <span role="status">{action.notice}</span>
     <LoadState source={history} empty={!history.data?.data.length && "暂无补算记录"} />
     {history.data?.data.map(row => <p key={row.id}>{stamp(row.data_as_of)} · {row.result.horizon_ms / 3600000}h · {row.result.status} · {percent(row.result.return_ratio)}</p>)}
+    {history.controls}
   </>
 }
 

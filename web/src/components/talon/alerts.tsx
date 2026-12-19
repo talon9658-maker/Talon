@@ -1,5 +1,6 @@
 "use client"
 
+import { useListPage } from "./filters"
 import Link from "next/link"
 import { useState } from "react"
 import { BellOff, Check, CircleCheck, EyeOff } from "lucide-react"
@@ -45,12 +46,12 @@ function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
 export function AlertList({ pendingOnly }: Readonly<{ pendingOnly?: boolean }>) {
   const { pending, rows, strategies, anomalies } = useWorkspace()
   const items = pendingOnly ? pending : rows
-  const [limit, setLimit] = useState(30)
+  const page = useListPage(pendingOnly ? "待确认提醒" : "提醒记录", items)
   return <div className="divide-y">
     <LoadState source={strategies} />
     <LoadState source={anomalies} />
-    {items.slice(0, limit).map((item) => <AlertRow key={("signal_id" in item ? "rule" : "event") + item.id} item={item} />)}
-    {items.length > limit && <Button variant="outline" onClick={() => setLimit(limit + 30)}>更早记录</Button>}
+    {page.rows.map((item) => <AlertRow key={("signal_id" in item ? "rule" : "event") + item.id} item={item} />)}
+    {page.controls}
     {strategies.data && anomalies.data && !items.length && <p className="text-muted-foreground">暂无{pendingOnly && "待确认"}提醒</p>}
   </div>
 }

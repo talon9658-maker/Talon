@@ -1,5 +1,6 @@
 "use client"
 
+import { useListPage } from "./filters"
 import { Suspense, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { Eye, History, Pause, Play, Plus, Save } from "lucide-react"
@@ -76,6 +77,8 @@ function StrategyDesk() {
   const [open, setOpen] = useState(Boolean(id))
   const [template, setTemplate] = useState("")
   const list = templates.data?.data ?? []
+  const rulePage = useListPage("监控规则", rules.data?.data)
+  const templatePage = useListPage("策略模板", list)
   const rule = rules.data?.data.find(item => item.id === selected)
   const source = selected ? rule : list.find(item => item.id === template) ?? list[0]
   function saved(next: Rule) {
@@ -95,21 +98,23 @@ function StrategyDesk() {
       <div className="grid min-w-0 content-start gap-4">
         <Panel title="监控规则" action={<StrategyTools refresh={rules.refresh} />}>
           <LoadState source={rules} empty={!rules.data?.data.length && "暂无规则"} />
-          {rules.data?.data.map(item => <button key={item.id} type="button" className="grid gap-1.5 border-b py-3 text-left last:border-0 hover:bg-muted" onClick={() => edit(item.id)}>
+          {rulePage.rows.map(item => <button key={item.id} type="button" className="grid gap-1.5 border-b py-3 text-left last:border-0 hover:bg-muted" onClick={() => edit(item.id)}>
             <span className="flex flex-wrap justify-between gap-2"><strong className="wrap-anywhere">{item.name} · v{item.version}</strong>
               <Status tone={item.state === "enabled" ? "positive" : "neutral"}>{states[item.state] ?? item.state}</Status>
             </span>
             <span className="text-xs">{scopes[item.tree.scope]} · 每 {periodName(item.tree.clock)} 收盘 · 连续 {item.tree.confirm_windows} 次</span>
             <span className="text-xs leading-5 text-muted-foreground">{describe(item.tree.root)}</span>
           </button>)}
+          {rulePage.controls}
         </Panel>
         <Panel title="从模板创建">
           <LoadState source={templates} />
-          <div className="divide-y">{list.map(item => <button key={item.id} className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-muted" onClick={() => edit("", item.id)}>
+          <div className="divide-y">{templatePage.rows.map(item => <button key={item.id} className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-muted" onClick={() => edit("", item.id)}>
             <span><strong className="text-sm">{item.name}</strong>
               <span className="mt-1 block text-xs text-muted-foreground">{scopes[item.tree.scope]} · {periodName(item.tree.clock)} · 连续 {item.tree.confirm_windows} 次</span>
             </span><Plus className="size-4 shrink-0" />
           </button>)}</div>
+          {templatePage.controls}
         </Panel>
       </div>
       <Panel title="待确认提醒" action={<Status tone="warning">{pending.length} 条</Status>}><AlertList pendingOnly /></Panel>
@@ -146,10 +151,12 @@ function Editor({ source, rule, instrument, saved, refresh }: EditorProps) {
   const versions = useApi<Page<Version>>(rule ? path + "/versions" : null)
   const [name, setName] = useState(source.name)
   const [tree, setTree] = useState(source.tree)
+  const versionPage = useListPage("历史版本", versions.data?.data)
   const [tested, setTested] = useState(source.tree)
   const catalog = useApi<{data: Catalog}>("strategy-indicators")
   const { instruments } = useMarket()
   const [preview, setPreview] = useState<Page<Preview>>()
+  const previewPage = useListPage("策略预览", preview?.data, String(preview?.as_of))
   const [conflict, setConflict] = useState(false)
   const action = useAction()
   const instrument_ids = instrument ? [instrument] : []
@@ -247,9 +254,9 @@ function Editor({ source, rule, instrument, saved, refresh }: EditorProps) {
     </div>
     {action.notice && <p role="status">{action.notice}</p>}
     {conflict && <Button variant="outline" onClick={refresh}><History />放弃本次编辑并加载最新版本</Button>}
-    {preview && <div className="max-h-52 divide-y overflow-auto">
+    {preview && <div key={previewPage.index} className="max-h-52 divide-y overflow-auto">
       <p>{stamp(preview.as_of)} · {preview.data.length} 个交易对</p>
-      {preview.data.map((row) => <details key={row.instrument_id} className="py-2">
+      {previewPage.rows.map((row) => <details key={row.instrument_id} className="py-2">
         <summary className="cursor-pointer">{row.symbol} · 触发条件{truth[row.evidence.truth]}</summary>
         {sectionsKeys.map(key => {
           const result = key === "root" ? row.evidence : row[key]
@@ -262,12 +269,14 @@ function Editor({ source, rule, instrument, saved, refresh }: EditorProps) {
         })}
       </details>)}
     </div>}
+    {previewPage.controls}
     {rule && !dirty && <StrategyTools id={rule.id} refresh={refresh} />}
     <LoadState source={versions} />
-    {rule && versions.data?.data.map((item) => <div key={item.version} className="flex flex-wrap items-center gap-2 text-xs">
+    {rule && versionPage.rows.map((item) => <div key={item.version} className="flex flex-wrap items-center gap-2 text-xs">
       <span className="mr-auto">v{item.version} · {stamp(item.created_at)}</span>
       <Button size="xs" variant="ghost" onClick={() => runPreview(item.version)}><Eye />预览版本</Button>
       {item.version !== rule.version && <Button size="xs" disabled={dirty} variant="outline" onClick={() => change(path, { revision: rule.revision, restore_version: item.version }, "PUT")}><History />恢复为新草稿</Button>}
     </div>)}
+    {versionPage.controls}
   </fieldset>
 }

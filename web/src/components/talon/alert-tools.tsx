@@ -1,7 +1,8 @@
+import { useCursorPage } from "./filters"
 import { Power } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useApi, useAction } from "@/hooks/use-api"
-import { write, stamp, type Page } from "@/lib/talon"
+import { write, stamp } from "@/lib/talon"
 import { LoadState, Panel, Status } from "./desk"
 
 interface Channels {
@@ -31,11 +32,12 @@ export function NotificationChannels() {
 export function AlertHistory({id}: Readonly<{id: string}>) {
   const path = "alerts/" + id
   const detail = useApi<{signal: {evidence: unknown}}>(path)
-  const history = useApi<Page<{id: string, action: string, occurred_at: number}>>(path + "/actions")
+  const history = useCursorPage<{id: string, action: string, occurred_at: number}>("告警操作", path + "/actions")
   return <div className="w-full space-y-2 text-sm">
     <LoadState source={detail} />
     {detail.data && <pre className="max-h-48 overflow-auto text-xs">{JSON.stringify(detail.data.signal?.evidence, null, 2)}</pre>}
     <LoadState source={history} empty={!history.data?.data.length && "暂无操作"} />
     {history.data?.data.map(item => <p key={item.id}>{stamp(item.occurred_at)} · {item.action}</p>)}
+    {history.controls}
   </div>
 }
