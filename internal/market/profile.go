@@ -125,6 +125,9 @@ func SummarizeTrades(rows []TradeMinute, from, to int64) TradeWindow {
 	result.Buy, result.Sell, result.Net = exactDecimal(&buy), exactDecimal(&sell), exactDecimal(new(big.Rat).Sub(&buy, &sell))
 	amount := new(big.Rat).Add(&buy, &sell)
 	if amount.Sign() <= 0 || quantity.Sign() <= 0 {
+		if graded && amount.Sign() == 0 && quantity.Sign() == 0 {
+			result.LargeNet, result.SmallNet = "0", "0"
+		}
 		return result
 	}
 	share, _ := new(big.Rat).Quo(&buy, amount).Float64()

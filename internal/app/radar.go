@@ -360,8 +360,14 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 				}
 			}
 		}
+		var spot market.SpotRadar
 		if pair.Spot != 0 {
-			for _, band := range depth.Get(pair.Spot, result.AsOf).Bands {
+			view := depth.Get(pair.Spot, result.AsOf)
+			spot.DepthStatus = view.Status
+			for _, band := range view.Bands {
+				if band.Covered {
+					spot.DepthBPS = max(spot.DepthBPS, band.BasisPoints)
+				}
 				if band.BasisPoints == 100 && band.BidDrop5m != nil {
 					value := -*band.BidDrop5m
 					currentDepth = &value
@@ -369,7 +375,6 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 			}
 		}
 		var location, flowRank, concentrationRank, riskSellRank *float64
-		var spot market.SpotRadar
 		if primary != 0 {
 			location, flowRank, concentrationRank, riskSellRank, row.Behavior, err = radarHistory(ctx, store, primary, now, hourly, &spot)
 			if err != nil {
@@ -383,6 +388,10 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 		oiRank := market.Rank(row.OIChange, stats["oi_change"], 648, false)
 		depthRank := market.Rank(currentDepth, stats["bid_drop"], 648, false)
 		if primary != 0 && primary == pair.Spot {
+			if err := store.SamplingProgress(ctx, primary, result.AsOf, &spot); err != nil {
+				return result, err
+			}
+			spot.DepthReady = currentDepth != nil
 			spot.DepthHours = len(stats["bid_drop"])
 			spot.Score(hourly, hourEnd, result.AsOf, location, flowRank, concentrationRank, riskSellRank, depthRank)
 			row.Spot = &spot

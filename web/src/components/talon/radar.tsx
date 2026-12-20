@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { Sampling } from "./sampling"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from "recharts"
@@ -25,11 +26,8 @@ export function Radar() {
   const router = useRouter()
   const { radarOrder: order, setRadarOrder: setOrder, selected } = useWorkspace()
   const { instruments, quotes, fresh, error } = useMarket()
-  const [quadrant, setQuadrant] = useState("全部")
-  const [scope, setScope] = useState("监控池")
-  const [model, setModel] = useState("参考分")
-  const [selectedIds, setSelectedIds] = useState<string[]>()
-  const [query, setQuery] = useState("")
+  const { quadrant, setQuadrant, scope, setScope, model, setModel, selectedIds, setSelectedIds,
+    query, setQuery, radarPage, setRadarPage } = useWorkspace().radarFilters
   const radar = useRadar()
   const events = useApi<Page<Anomaly>>("anomalies", 30000)
   const rows = new Map(radar.data?.data.filter(row => row.market === "SPOT").map(row => [row.instrument_id, row]))
@@ -47,9 +45,9 @@ export function Radar() {
   })
   const initial = [selected, ...assets.filter(asset => asset.watched).map(asset => asset.id), ...assets.map(asset => asset.id)]
   const choices = new Map(assets.map(asset => [asset.id, asset]))
-  const comparison = [...new Set(selectedIds ?? initial)].filter(id => choices.has(id)).slice(0, 3)
+  const comparison = selectedIds?.filter(id => choices.has(id)) ?? [...new Set(initial)].filter(id => choices.has(id)).slice(0, 6)
   function toggle(id: string) {
-    setSelectedIds(comparison.includes(id) ? comparison.filter(key => key !== id) : [...comparison, id].slice(0,3))
+    setSelectedIds(comparison.includes(id) ? comparison.filter(key => key !== id) : [...comparison, id])
   }
   const entries = assets.map(asset => {
     const row = rows.get(asset.id)
@@ -70,6 +68,9 @@ export function Radar() {
   })
 
   const points = entries.filter(item => item.opportunity != null && item.risk != null)
+  const risks = entries.flatMap(item => item.risk == null ? [] : [item.risk])
+  const flows = entries.flatMap(item => item.flow == null ? [] : [item.flow])
+  const monitored = entries.filter(item => rows.has(item.asset.id)).length
   const riskMid = median(points.map(item => Number(item.risk)))
   const opportunityMid = median(points.map(item => Number(item.opportunity)))
   const regions = ["高机会低风险", "高机会高风险", "低机会低风险", "低机会高风险"]
@@ -93,7 +94,7 @@ export function Radar() {
   }))
   const showRank = ["默认排序", "机会优先", "风险优先"].includes(order)
   const ranked = ordered.filter(item => item.asset.symbol.includes(query.trim().toUpperCase()) && (quadrant === "全部" || region(item) === quadrant))
-  const page = useListPage("现货排行", ranked, JSON.stringify([scope, model, order, quadrant, query]))
+  const page = useListPage("现货排行", ranked, JSON.stringify([scope, model, order, quadrant, query]), radarPage, setRadarPage)
   const profiles = Array.from(rows.values()).flatMap(row => row.spot?.profile?.every(value => value != null) ? [row.spot.profile as number[]] : [])
   const live = entries.filter(item => fresh && item.quote?.quality === "OK")
   const up = live.filter(item => Number(item.quote?.change_24h) > 0).length
@@ -112,11 +113,11 @@ export function Radar() {
     <Metrics items={[
       ["24h 上涨占比", live.length ? (up / live.length * 100).toFixed(1) + "%" : "待更新", up + " / " + live.length],
       ["近期异动标的", events.data ? entries.filter(item => recent.has(item.asset.id)).length : "—", "近 100 条 · 24h 内"],
-      ["5 分钟净流入标的", entries.filter(item => Number(item.flow) > 0).length, "覆盖 " + entries.filter(item => item.flow != null).length],
-      ["风险分 ≥ 70", points.filter(item => Number(item.risk) >= 70).length, model],
+      ["5 分钟净流入标的", flows.length ? flows.filter(value => value > 0).length : "—", "覆盖 " + flows.length + " / " + entries.length],
+      ["风险分 ≥ 70", risks.length ? risks.filter(value => value >= 70).length : "—", risks.length ? model + " · 覆盖 " + risks.length + " / " + entries.length : "暂无评分"],
     ]} />
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-      <Panel title="机会与风险" note={"已评分 " + points.length + " / " + entries.length + " · 气泡大小为 24h 成交额"} action={
+      <Panel title="机会与风险" note={"已监控 " + monitored + " · 未监控 " + (entries.length - monitored) + " · 双分齐全 " + points.length + " · 气泡大小为 24h 成交额"} action={
         <Options label="评分模型" options={["参考分", "正式分"]} value={model} onChange={value => { setModel(value); setQuadrant("全部") }} />
       }>
         <div className="flex min-h-72 flex-col justify-center gap-2 text-xs text-muted-foreground">
@@ -159,9 +160,10 @@ export function Radar() {
           {showRank && <TableHead className="w-24">名次 / 升降</TableHead>}
           {["最新价", "24h 涨跌", "机会", "风险", "5m 净流入", ...(extra ? [order] : [])].map(label => <TableHead key={label} className="text-right">{label}</TableHead>)}
           <TableHead className="w-40 text-right">突出因子</TableHead>
+          <TableHead className="w-28 text-right">采集状态</TableHead>
         </TableRow></TableHeader>
         <TableBody>{page.rows.map(item => <TableRow key={item.asset.id}>
-          <TableCell><Checkbox aria-label={"对比 " + item.asset.symbol} checked={comparison.includes(item.asset.id)} disabled={comparison.length === 3 && !comparison.includes(item.asset.id)} onCheckedChange={() => toggle(item.asset.id)} /></TableCell>
+          <TableCell><Checkbox aria-label={"对比 " + item.asset.symbol} checked={comparison.includes(item.asset.id)} onCheckedChange={() => toggle(item.asset.id)} /></TableCell>
           <TableCell className="truncate"><Link className="font-medium hover:underline" href={assetHref(item.asset)}>{item.asset.symbol}</Link></TableCell>
           {showRank && <TableCell>{rankText(ranks.get(item.asset.id))}</TableCell>}
           <TableCell className="truncate text-right" title={item.quote?.last}>{formatPrice(item.quote?.last, item.asset.tick)}</TableCell>
@@ -178,6 +180,9 @@ export function Radar() {
           <TableCell className="text-right">{item.flow == null ? "—" : compact.format(item.flow)}</TableCell>
           {extra && <TableCell className="text-right">{order === "持仓变化" ? (100 * Number(item.metrics[order])).toFixed(2) + "%" : item.metrics[order]?.toFixed(2) + (order === "成交额放大" ? " 倍" : "")}</TableCell>}
           <TableCell className="text-right text-muted-foreground">{item.reason}</TableCell>
+          <TableCell className="text-right"><Link className="underline underline-offset-4" href={"/data?symbol=" + encodeURIComponent(item.asset.symbol) + "#pool"}>
+            {!rows.has(item.asset.id) ? "申请监控" : item.risk == null || item.opportunity == null ? "查看缺项" : "查看采集"}
+          </Link></TableCell>
         </TableRow>)}</TableBody>
       </Table></div>
       {page.controls}
@@ -267,6 +272,7 @@ export function RadarEvidence({ row }: Readonly<{ row: RadarRow }>) {
     </div>}
     {spot && <details className="mt-2 text-xs" open={score.value == null}>
       <summary className="cursor-pointer">正式分采集进度</summary>
+      <Sampling spot={spot} />
       <Evidence items={spot[kind].factors.map(factor => [factorLabels[factor.key], progress[factor.key] + (factor.score != null ? " · 已就绪" : " · 采样中")] as const)} />
     </details>}
     <Evidence items={[

@@ -23,29 +23,33 @@ type PriceBin struct {
 }
 
 type TradeMinute struct {
-	OpenAt           int64      `json:"open_at"`
-	AvailableAt      int64      `json:"available_at"`
-	FirstID          int64      `json:"first_id"`
-	LastID           int64      `json:"last_id"`
-	Count            int64      `json:"count"`
-	Status           string     `json:"status"`
-	Buy              string     `json:"buy"`
-	Sell             string     `json:"sell"`
-	Net              string     `json:"net"`
-	BaseVolume       string     `json:"base_volume"`
-	LargeBuy         string     `json:"large_buy,omitempty"`
-	LargeSell        string     `json:"large_sell,omitempty"`
-	SmallBuy         string     `json:"small_buy,omitempty"`
-	SmallSell        string     `json:"small_sell,omitempty"`
-	Thresholds       []float64  `json:"thresholds,omitempty"`
-	ThresholdVersion int        `json:"threshold_version,omitempty"`
-	ThresholdHour    int64      `json:"threshold_hour,omitempty"`
-	BinWidth         string     `json:"bin_width"`
-	ProfileStatus    string     `json:"profile_status"`
-	Bins             []PriceBin `json:"bins"`
+	Recovered        int64            `json:"recovered,omitempty"`
+	Checkpoint       *TradeCheckpoint `json:"-"`
+	OpenAt           int64            `json:"open_at"`
+	AvailableAt      int64            `json:"available_at"`
+	FirstID          int64            `json:"first_id"`
+	LastID           int64            `json:"last_id"`
+	Count            int64            `json:"count"`
+	Status           string           `json:"status"`
+	Buy              string           `json:"buy"`
+	Sell             string           `json:"sell"`
+	Net              string           `json:"net"`
+	BaseVolume       string           `json:"base_volume"`
+	LargeBuy         string           `json:"large_buy,omitempty"`
+	LargeSell        string           `json:"large_sell,omitempty"`
+	SmallBuy         string           `json:"small_buy,omitempty"`
+	SmallSell        string           `json:"small_sell,omitempty"`
+	Thresholds       []float64        `json:"thresholds,omitempty"`
+	ThresholdVersion int              `json:"threshold_version,omitempty"`
+	ThresholdHour    int64            `json:"threshold_hour,omitempty"`
+	BinWidth         string           `json:"bin_width"`
+	ProfileStatus    string           `json:"profile_status"`
+	Bins             []PriceBin       `json:"bins"`
 }
 
 type minuteTrades struct {
+	recovered                                                     int64
+	amounts                                                       map[int]int64
 	openAt, firstID, lastID, count                                int64
 	complete                                                      bool
 	buy, sell, quantity, largeBuy, largeSell, smallBuy, smallSell big.Rat
@@ -85,6 +89,15 @@ func (accumulator *TradeAccumulator) RestoreSequence(lastID int64) {
 const minuteMS = int64(time.Minute / time.Millisecond)
 const hourMS = 60 * minuteMS
 const amountRatio = 1.02
+
+func (accumulator *TradeAccumulator) PushRecovered(trade Trade, received int64) (*TradeMinute, error) {
+	previous := accumulator.lastID
+	row, err := accumulator.Push(trade, received)
+	if err == nil && accumulator.lastID > previous {
+		accumulator.current.recovered++
+	}
+	return row, err
+}
 
 func (accumulator *TradeAccumulator) Push(trade Trade, received int64) (*TradeMinute, error) {
 	if trade.ID <= accumulator.lastID && accumulator.lastID != 0 {
@@ -133,10 +146,13 @@ func (accumulator *TradeAccumulator) Push(trade Trade, received int64) (*TradeMi
 		if accumulator.current != nil {
 			closed = accumulator.current.finish(accumulator.width, received)
 		}
-		accumulator.current = &minuteTrades{openAt: open, firstID: trade.ID, complete: minuteContinuous, bins: make(map[int64]*big.Rat), thresholds: accumulator.thresholds}
+		accumulator.current = accumulator.newMinute(open, minuteContinuous)
 	}
 	accumulator.lastID, accumulator.lastAt = trade.ID, trade.ObservedAt
 	active := accumulator.current
+	if active.count == 0 {
+		active.firstID = trade.ID
+	}
 	active.lastID = trade.ID
 	active.count++
 	active.quantity.Add(&active.quantity, quantity)
@@ -150,6 +166,7 @@ func (accumulator *TradeAccumulator) Push(trade Trade, received int64) (*TradeMi
 		} else {
 			hour.count++
 			hour.counts[bin]++
+			active.amounts[bin]++
 		}
 	}
 	if trade.BuyerMaker {
@@ -208,11 +225,13 @@ func exactDecimal(value *big.Rat) string {
 
 func (minute *minuteTrades) finish(width *big.Rat, at int64) *TradeMinute {
 	result := &TradeMinute{OpenAt: minute.openAt, AvailableAt: at, FirstID: minute.firstID, LastID: minute.lastID, Count: minute.count, Status: "OK", Buy: exactDecimal(&minute.buy), Sell: exactDecimal(&minute.sell), Net: exactDecimal(new(big.Rat).Sub(&minute.buy, &minute.sell)), BaseVolume: exactDecimal(&minute.quantity), BinWidth: exactDecimal(width), ProfileStatus: "OK", Bins: []PriceBin{}}
+	result.Recovered = minute.recovered
 	if !minute.complete {
 		result.Status = "GAP"
 		result.ProfileStatus = "GAP"
 		return result
 	}
+	result.Checkpoint = &TradeCheckpoint{Version: TradeAmountHistogramVersion, Bins: minute.amounts}
 	if len(minute.thresholds) > 0 {
 		result.Thresholds = minute.thresholds
 		result.ThresholdVersion = TradeAmountHistogramVersion

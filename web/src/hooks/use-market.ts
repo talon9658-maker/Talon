@@ -149,6 +149,7 @@ export function useMarketData(kind: Kind) {
   const snapshot = fallback.data && new Map(fallback.data.map(quote => [quote.instrument_id, quote]))
   return {
     instruments: catalog.data ?? [], quotes: snapshot ?? current?.quotes ?? empty,
+    usingSnapshot: snapshot != null,
     connected: current?.connected ?? false, fresh: current?.fresh ?? false,
     error: catalog.error ?? current?.error, loading: catalog.loading, refresh: catalog.refresh,
   }

@@ -14,6 +14,7 @@ import {
   SidebarProvider, SidebarTrigger, useSidebar,
 } from "@/components/ui/sidebar"
 import { useWorkspace, useMarket } from "@/hooks/use-workspace"
+import { useApi } from "@/hooks/use-api"
 
 const groups = [
   { title: "监控", items: [
@@ -54,10 +55,17 @@ function WorkbenchNavigation({ children }: WorkbenchShellProps) {
   const active = pathname.startsWith("/assets/") ? "/assets" : pathname
   const page = groups.flatMap((group) => group.items).find((item) => item.href === active)
   const { pending } = useWorkspace()
-  const { current, connected, fresh, error } = useMarket()
+  const { current, lastAnalysis, connected, fresh, error } = useMarket()
+  const sources = useApi<{ingestion_enabled: boolean, markets: Record<string, {stream: string, catalog: string}>, feeds: {status: string}[]}>("sources", 30000)
+  const snapshot = sources.data
+  const online = Object.values(snapshot?.markets ?? {}).filter(item => item.stream === "online" && item.catalog === "ready").length
+  const partial = snapshot && (online < Object.keys(snapshot.markets).length || snapshot.feeds?.some(item => !["ready", "ok", "disabled"].includes(item.status)))
+  const availability = error || sources.error ? "采集异常" : !snapshot ? "连接中" : !snapshot.ingestion_enabled ? "离线"
+    : !online || !connected ? "采集异常" : partial || !fresh ? "部分可用" : "全部正常"
   const { setOpenMobile, isMobile, open } = useSidebar()
   const closeMenu = () => setOpenMobile(false)
-  const assetHref = current ? "/assets?instrument=" + current.id : "/assets"
+  const analysis = lastAnalysis ?? current
+  const assetHref = analysis ? "/assets?instrument=" + analysis.id : "/assets"
 
   return (
     <>
@@ -118,7 +126,7 @@ function WorkbenchNavigation({ children }: WorkbenchShellProps) {
             <Link href="/system" className="hidden items-center gap-2 text-xs text-muted-foreground hover:text-foreground sm:flex">
               <Activity className="size-3.5" />系统状态
             </Link>
-            <Badge variant="secondary" className="text-[11px]">{error ? "连接异常" : fresh ? "行情在线" : connected ? "等待行情" : "连接中"}</Badge>
+            <Link href="/data" title="查看来源健康与采集缺口"><Badge variant="secondary" className="text-[11px]">{availability}</Badge></Link>
             <ThemeToggle />
           </div>
         </header>

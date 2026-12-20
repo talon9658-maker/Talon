@@ -15,7 +15,6 @@ import (
 type tradeCollectorState struct {
 	target            storage.BarTarget
 	accumulator       *market.TradeAccumulator
-	backfillFrom      int64
 	backfillAttemptAt time.Time
 }
 
@@ -111,51 +110,48 @@ func collectTrades(ctx context.Context, kind market.Kind, client binance.Client,
 				return fmt.Errorf("%w: %w", errMarketProcessing, err)
 			}
 			if state.accumulator == nil {
-				history, err := store.TradeAmountHistory(ctx, state.target.ID, trade.ObservedAt, received)
+				accumulator, err := store.ResumeTrades(ctx, state.target.ID, state.target.Tick, trade.ObservedAt, received)
 				if err != nil {
 					return processing(err)
 				}
-				lastTradeID, err := store.LatestTradeID(ctx, state.target.ID)
-				if err != nil {
-					return processing(err)
-				}
-				state.accumulator = market.NewTradeAccumulator(state.target.Tick)
-				state.accumulator.RestoreAmountHours(history)
-				state.accumulator.RestoreSequence(lastTradeID)
+				state.accumulator = accumulator
 			}
+			save := func(m *market.TradeMinute) error { return persist(state, m, received) }
 			lastID := state.accumulator.LastTradeID()
-			if lastID > 0 && trade.ID > lastID+1 && trade.ID-lastID <= 1001 {
-				fromID := lastID + 1
-				if state.backfillFrom != fromID {
-					state.backfillFrom = fromID
-					state.backfillAttemptAt = time.Time{}
-				}
-				if time.Now().After(state.backfillAttemptAt) {
-					state.backfillAttemptAt = time.Now().Add(10 * time.Second)
-					missing, err := client.AggregateTrades(ctx, trade.Symbol, fromID)
-					if err != nil {
-						logger.Warn("补采聚合成交断档失败", "symbol", trade.Symbol, "from_id", fromID, "error", err)
-					} else {
-						for _, historical := range missing {
-							if historical.ID >= trade.ID || historical.ObservedAt > trade.ObservedAt {
-								break
-							}
-							closed, err := state.accumulator.Push(historical, received)
-							if err != nil {
-								return processing(err)
-							}
-							if err := persist(state, closed, received); err != nil {
-								return processing(err)
-							}
+			if lastID > 0 && trade.ID > lastID+1 && trade.ID-lastID <= 10001 && time.Now().After(state.backfillAttemptAt) {
+				repair, cancel := context.WithTimeout(ctx, 8*time.Second)
+				defer cancel()
+				for page := 0; page < 10 && lastID < trade.ID-1; page++ {
+					missing, err := client.AggregateTrades(repair, trade.Symbol, lastID+1)
+					if err != nil || len(missing) == 0 {
+						state.backfillAttemptAt = time.Now().Add(retryDelay(err, 10*time.Second))
+						logger.Warn("补采聚合成交中断", "symbol", trade.Symbol, "from_id", lastID+1, "error", err)
+						break
+					}
+					for _, historical := range missing {
+						if historical.ID >= trade.ID || historical.ObservedAt > trade.ObservedAt {
+							break
 						}
-						if state.accumulator.LastTradeID() >= trade.ID-1 {
-							state.backfillFrom = 0
-							state.backfillAttemptAt = time.Time{}
+						if err := state.accumulator.FillSilentMinutes(historical, received, save); err != nil {
+							return processing(err)
+						}
+						closed, err := state.accumulator.PushRecovered(historical, received)
+						if err != nil {
+							return processing(err)
+						}
+						if err := save(closed); err != nil {
+							return processing(err)
 						}
 					}
+					if state.accumulator.LastTradeID() == lastID {
+						break
+					}
+					lastID = state.accumulator.LastTradeID()
 				}
 			}
-			lastID = state.accumulator.LastTradeID()
+			if err := state.accumulator.FillSilentMinutes(trade, received, save); err != nil {
+				return processing(err)
+			}
 			minute, err := state.accumulator.Push(trade, received)
 			if err != nil {
 				observe("gap")

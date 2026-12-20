@@ -46,7 +46,7 @@ export function useAction() {
     setNotice("")
     try {
       await action()
-      setNotice(success)
+      if (success) setNotice(success)
     } catch (error) {
       setNotice(message(error))
     } finally {

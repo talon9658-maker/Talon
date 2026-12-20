@@ -43,18 +43,32 @@ export function useAlerts() {
   const rows = [...(strategies.data ?? []), ...(anomalies.data ?? [])]
   rows.sort((a, b) => alertTime(b) - alertTime(a))
   const pending = rows.filter((row) => alertStatus(row) === "待确认")
-  async function changeAlert(item: AlertItem, action: AlertAction) {
+  async function submit(item: AlertItem, action: AlertAction) {
     if ("signal_id" in item) {
       if (action === "ack" && item.revision == null) {
-        return write("strategy-alerts/" + item.id + "/ack", undefined, "PUT").finally(strategies.refresh).then(() => undefined)
+        await write("strategy-alerts/" + item.id + "/ack", undefined, "PUT")
+        return
       }
       const until = action === "mute" ? Date.now() + 3600000 : undefined
-      await write("alerts/" + item.id + "/actions", { action, revision: item.revision, until }).finally(strategies.refresh)
+      await write("alerts/" + item.id + "/actions", { action, revision: item.revision, until })
     } else {
-      await write("anomaly-alerts/" + item.id + "/ack", undefined, "PUT").finally(anomalies.refresh)
+      await write("anomaly-alerts/" + item.id + "/ack", undefined, "PUT")
     }
   }
-  return { strategies, anomalies, rows, pending, changeAlert }
+  function changeAlert(item: AlertItem, action: AlertAction) {
+    return submit(item, action).finally("signal_id" in item ? strategies.refresh : anomalies.refresh)
+  }
+  async function acknowledgeRecovered(items: AlertItem[]) {
+    let failed = 0
+    for (const item of items) {
+      if (item.condition_state !== "recovered" || alertStatus(item) !== "待确认") continue
+      try { await submit(item, "ack") } catch { failed++ }
+    }
+    strategies.refresh()
+    anomalies.refresh()
+    return failed
+  }
+  return { strategies, anomalies, rows, pending, changeAlert, acknowledgeRecovered }
 }
 
 export function alertTime(item: AlertItem) {

@@ -1,6 +1,7 @@
 "use client"
 
-import { useListPage } from "./filters"
+import { Options, useListPage } from "./filters"
+import { useMarket } from "@/hooks/use-workspace"
 import Link from "next/link"
 import { useState } from "react"
 import { BellOff, Check, CircleCheck, EyeOff } from "lucide-react"
@@ -13,7 +14,8 @@ import { anomalyName, anomalyReading, anomalyState } from "@/lib/anomaly"
 import { AlertHistory, NotificationChannels } from "./alert-tools"
 import { Heading, LoadState, Metrics, Panel, Status } from "./desk"
 
-function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
+function AlertRow({ item, busy }: Readonly<{ item: AlertItem, busy: boolean }>) {
+  const asset = useMarket().instruments.find(entry => entry.symbol === item.symbol)
   const { changeAlert } = useWorkspace()
   const action = useAction()
   const status = alertStatus(item)
@@ -32,7 +34,8 @@ function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
     </div>
     <div className="flex flex-wrap gap-1">
       {strategy && <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>证据与历史</Button>}
-      {status === "待确认" && <Button size="xs" variant="outline" disabled={action.busy} onClick={() => run("ack")}><Check />确认</Button>}
+      {asset && <Link className="self-center px-2 text-xs underline" href={"/assets?instrument=" + asset.id + "&at=" + alertTime(item)}>查看 K 线</Link>}
+      {status === "待确认" && <Button size="xs" variant="outline" disabled={busy || action.busy} onClick={() => run("ack")}><Check />确认</Button>}
       {strategy && !item.resolved_at && !item.ignored_at && <>
         <Button size="xs" variant="ghost" disabled={action.busy} onClick={() => run("mute")}><BellOff />静默 1h</Button>
         <Button size="xs" variant="ghost" disabled={action.busy} onClick={() => run("ignore")}><EyeOff />忽略</Button>
@@ -44,13 +47,48 @@ function AlertRow({ item }: Readonly<{ item: AlertItem }>) {
 }
 
 export function AlertList({ pendingOnly }: Readonly<{ pendingOnly?: boolean }>) {
-  const { pending, rows, strategies, anomalies } = useWorkspace()
-  const items = pendingOnly ? pending : rows
-  const page = useListPage(pendingOnly ? "待确认提醒" : "提醒记录", items)
+  const { pending, rows, strategies, anomalies, acknowledgeRecovered } = useWorkspace()
+  const [filter, setFilter] = useState("全部")
+  const [severity, setSeverity] = useState("全部级别")
+  const [mode, setMode] = useState("按时间")
+  const batch = useAction()
+  const items = (pendingOnly ? pending : rows).filter(item =>
+    (severity === "全部级别" || item.severity === severity) &&
+    (filter === "全部" || (filter === "已恢复" ? item.condition_state === "recovered" : alertStatus(item) === filter)))
+  const recovered = items.filter(item => item.condition_state === "recovered" && alertStatus(item) === "待确认")
+  const grouped = mode === "合并同类"
+  const groups = new Map<string, AlertItem[]>()
+  for (const item of items) {
+    const type = "signal_id" in item ? item.name + " v" + item.version : anomalyName(item.kind)
+    const key = grouped ? item.symbol + " · " + type : ("signal_id" in item ? "rule" : "event") + item.id
+    const group = groups.get(key)
+    if (group) group.push(item)
+    else groups.set(key, [item])
+  }
+  const page = useListPage(pendingOnly ? "待确认提醒" : "提醒记录", Array.from(groups), [filter, severity, mode].join())
+  function confirmBatch() {
+    if (!window.confirm("确认筛选结果中已恢复的 " + recovered.length + " 条提醒？包含其他分页。")) return
+    void batch.run(async () => {
+      const failed = await acknowledgeRecovered(recovered)
+      batch.setNotice("已确认 " + (recovered.length - failed) + " 条" + (failed ? "，失败 " + failed + " 条，可重试" : ""))
+    })
+  }
   return <div className="divide-y">
+    {!pendingOnly && <div className="flex flex-wrap items-center gap-2 pb-3">
+      <Options label="提醒状态" options={["全部", "待确认", "已恢复", "已确认"]} value={filter} onChange={setFilter} />
+      <Options label="优先级" options={["全部级别", "P1", "P2"]} value={severity} onChange={setSeverity} />
+      <Options label="分组" options={["按时间", "合并同类"]} value={mode} onChange={setMode} />
+      <Button size="sm" variant="outline" disabled={batch.busy || !recovered.length || !strategies.data || !anomalies.data} onClick={confirmBatch}>
+        <Check />{batch.busy ? "确认中…" : "确认已恢复项（" + recovered.length + "）"}
+      </Button>
+      <span role="status" className="text-xs">{batch.notice}</span>
+    </div>}
     <LoadState source={strategies} />
     <LoadState source={anomalies} />
-    {page.rows.map((item) => <AlertRow key={("signal_id" in item ? "rule" : "event") + item.id} item={item} />)}
+    {page.rows.map(([key, group]) => group.length === 1 ? <AlertRow key={key} item={group[0]} busy={batch.busy} /> :
+      <details key={key} className="py-3"><summary className="cursor-pointer">{key} · {group.length} 条 · 待确认 {group.filter(item => alertStatus(item) === "待确认").length}</summary>
+        {group.map(item => <AlertRow key={item.id} item={item} busy={batch.busy} />)}
+      </details>)}
     {page.controls}
     {strategies.data && anomalies.data && !items.length && <p className="text-muted-foreground">暂无{pendingOnly && "待确认"}提醒</p>}
   </div>

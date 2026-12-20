@@ -8,7 +8,8 @@ import { Card } from "@/components/ui/card"
 import { RadarEvidence } from "./radar"
 import { displayScore, useRadar } from "@/hooks/use-radar"
 import { useApi, useAction } from "@/hooks/use-api"
-import { useMarket, useWorkspace, watchLimit } from "@/hooks/use-workspace"
+import { rememberAnalysis, useMarket, useWorkspace } from "@/hooks/use-workspace"
+import { useEffect } from "react"
 import { stamp, request, type Page } from "@/lib/talon"
 import { Evidence, Heading, Panel, split } from "./desk"
 import { Change, Coin, formatPrice, formatVolume } from "./quote"
@@ -28,11 +29,17 @@ async function dayRange(id: string, signal: AbortSignal) {
 
 export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const { period, select } = useWorkspace()
-  const { current, instruments, loading, error, watched, quotes, changeWatch, fresh } = useMarket()
+  const { current, lastAnalysis, instruments, loading, error, watched, quotes, changeWatch, fresh } = useMarket()
   const id = useSearchParams().get("instrument")
+  const requestedTime = Number(useSearchParams().get("at"))
+  const focus = Number.isSafeInteger(requestedTime) && requestedTime >= 1500000000000 && requestedTime < 8640000000000000 ? requestedTime : undefined
   const action = useAction()
   const asset = ticker ? instruments.find((item) => item.ticker === ticker)
-    : id ? instruments.find((item) => item.id === id) : current ?? instruments[0]
+    : id ? instruments.find((item) => item.id === id) : lastAnalysis ?? current ?? instruments[0]
+  const symbol = asset?.symbol
+  useEffect(() => {
+    if (symbol && (ticker || id)) rememberAnalysis(symbol)
+  }, [symbol, ticker, id])
   const radar = useRadar()
   const score = radar.data?.data.find((row) => row.instrument_id === asset?.id)
   const contract = useApi<{ data: { perpetual_instrument_id?: string, spot_flow_coverage: number, spot: { status: string }, open_interest_quality: string } }>(
@@ -73,7 +80,8 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
       summary.push((risk.provisional ? "风险参考分" : "风险正式分") + "较上小时" + change)
     }
   }
-  const limited = asset.watched ? watched.length === 1 : watched.length >= watchLimit
+  const limited = asset.watched && watched.length === 1
+  const monitorHref = "/data?symbol=" + encodeURIComponent(asset.symbol) + "#pool"
   return (
     <>
       <Heading title="币种分析" note={"现货 · " + period + " · " + stamp(quote?.observed_at)} action={
@@ -100,7 +108,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {limited && <Link href="/" className="text-xs text-muted-foreground underline">{asset.watched ? "至少保留一个资产" : "关注已满"} · 管理关注</Link>}
+          {limited && <Link href="/" className="text-xs text-muted-foreground underline">至少保留一个资产 · 管理关注</Link>}
           <Button variant="outline" disabled={limited || action.busy} onClick={() => action.run(() => changeWatch([asset]))} aria-pressed={asset.watched}>
             {asset.watched ? <Check /> : <Plus />}{asset.watched ? "已关注" : "加入关注"}
           </Button>
@@ -108,8 +116,10 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
         </div>
       </Card>
       <div className={split}>
-        <Panel title="价格 K 线" note={triggers.length ? "橙点 · 历史异动" : undefined}><CandleChart key={asset.id} asset={asset} events={triggers} /></Panel>
-        <Panel title="综合分析" className="gap-3" action={<Link className="text-xs underline" href="/data">数据质量</Link>}>
+        <Panel title="价格 K 线" note={focus ? "告警时间 · " + stamp(focus) : triggers.length ? "橙点 · 历史异动" : undefined}>
+          <CandleChart key={asset.id + ":" + focus} asset={asset} events={triggers} focus={focus} />
+        </Panel>
+        <Panel title="综合分析" className="gap-3" action={<Link className="text-xs underline" href={monitorHref}>{inactive ? "查看监控池" : "数据质量"}</Link>}>
           {summary.length > 0 && <p className="border-l-2 border-primary pl-3 text-sm leading-6 tabular-nums">{summary.join("。") + "。"}</p>}
           {score && !inactive && <RadarEvidence row={score} />}
           {radar.error && <p role="alert">{radar.error}</p>}
@@ -131,7 +141,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
         </Panel>
       </div>
       {events.error && <p role="alert">{events.error}</p>}
-      <MarketInsights last={last} key={asset.id} id={asset.id} asset={asset.asset_id} inactive={inactive} perpetual={quality?.perpetual_instrument_id} events={triggers} />
+      <MarketInsights last={last} key={asset.id} id={asset.id} asset={asset.asset_id} monitorHref={monitorHref} inactive={inactive} perpetual={quality?.perpetual_instrument_id} events={triggers} />
     </>
   )
 }

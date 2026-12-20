@@ -7,7 +7,16 @@ export interface Score {
   factors: { key: string, score: number | null, weight: number }[]
 }
 
-interface SpotRadar {
+export interface SpotRadar {
+  sampled_at: number
+  recovered_trades: number
+  baseline_hours: number
+  baseline_trades: number
+  last_gap?: number
+  last_minute?: number
+  depth_bps: number
+  depth_status: string
+  depth_ready: boolean
   profile: (number | null)[]
   opportunity: Score
   risk: Score

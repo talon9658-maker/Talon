@@ -5,6 +5,15 @@ import "strconv"
 const SpotPreviewMinimum = 24
 
 type SpotRadar struct {
+	SampledAt          int64       `json:"sampled_at"`
+	RecoveredTrades    int64       `json:"recovered_trades"`
+	BaselineHours      int         `json:"baseline_hours"`
+	BaselineTrades     int64       `json:"baseline_trades"`
+	LastGap            int64       `json:"last_gap,omitempty"`
+	LastMinute         int64       `json:"last_minute,omitempty"`
+	DepthBPS           int         `json:"depth_bps"`
+	DepthStatus        string      `json:"depth_status"`
+	DepthReady         bool        `json:"depth_ready"`
 	Profile            [6]*float64 `json:"profile"`
 	Opportunity        RadarScore  `json:"opportunity"`
 	Risk               RadarScore  `json:"risk"`

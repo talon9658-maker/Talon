@@ -58,6 +58,10 @@ type snapshotSchedule struct {
 }
 
 func (schedule *snapshotSchedule) snapshot(ctx context.Context, client binance.Client, symbol string) (market.DepthSnapshot, error) {
+	return schedule.snapshotLimit(ctx, client, symbol, 500)
+}
+
+func (schedule *snapshotSchedule) snapshotLimit(ctx context.Context, client binance.Client, symbol string, limit int) (market.DepthSnapshot, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return market.DepthSnapshot{}, err
@@ -70,6 +74,9 @@ func (schedule *snapshotSchedule) snapshot(ctx context.Context, client binance.C
 		delay := time.Until(ready)
 		if delay <= 0 {
 			schedule.next = time.Now().Add(2 * time.Second)
+			if limit > 1000 {
+				schedule.next = time.Now().Add(5 * time.Second)
+			}
 			schedule.mu.Unlock()
 			break
 		}
@@ -78,7 +85,7 @@ func (schedule *snapshotSchedule) snapshot(ctx context.Context, client binance.C
 			return market.DepthSnapshot{}, ctx.Err()
 		}
 	}
-	result, err := client.DepthSnapshot(ctx, symbol)
+	result, err := client.DepthSnapshotWithLimit(ctx, symbol, limit)
 	var failure *binance.HTTPError
 	if errors.As(err, &failure) {
 		schedule.mu.Lock()
@@ -161,6 +168,14 @@ func syncDepth(ctx context.Context, kind market.Kind, client binance.Client, tar
 	book, err := market.NewDepthBook(kind, target.Tick, snapshot)
 	if err != nil {
 		return fmt.Errorf("%w: %w", market.ErrDepthGap, err)
+	}
+	if kind == market.Spot && !book.CoversOnePercent() {
+		expanded, err := schedule.snapshotLimit(worker, client, target.Symbol, 5000)
+		if err == nil {
+			if deeper, err := market.NewDepthBook(kind, target.Tick, expanded); err == nil {
+				book = deeper
+			}
+		}
 	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()

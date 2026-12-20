@@ -5,17 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 	"talon/internal/market"
 	"time"
 )
 
 func (client Client) DepthSnapshot(ctx context.Context, symbol string) (market.DepthSnapshot, error) {
+	return client.DepthSnapshotWithLimit(ctx, symbol, 500)
+}
+
+func (client Client) DepthSnapshotWithLimit(ctx context.Context, symbol string, limit int) (market.DepthSnapshot, error) {
 	var snapshot market.DepthSnapshot
 	if !token.MatchString(symbol) {
 		return snapshot, errors.New("invalid depth symbol")
 	}
-	params := url.Values{"symbol": {symbol}, "limit": {"500"}}
+	params := url.Values{"symbol": {symbol}, "limit": {strconv.Itoa(limit)}}
 	err := client.get(ctx, "/depth?"+params.Encode(), &snapshot)
 	return snapshot, err
 }

@@ -17,7 +17,7 @@ type TradeAmountHour struct {
 }
 
 func (hour TradeAmountHour) Validate() error {
-	if hour.OpenAt <= 0 || hour.OpenAt%hourMS != 0 || hour.Count <= 0 || len(hour.Bins) == 0 || len(hour.Bins) > maxTradeAmountBins {
+	if hour.OpenAt <= 0 || hour.OpenAt%hourMS != 0 || hour.Count < 0 || hour.Bins == nil || len(hour.Bins) > maxTradeAmountBins {
 		return errors.New("invalid trade amount hour")
 	}
 	remaining := hour.Count
@@ -59,6 +59,11 @@ func (accumulator *TradeAccumulator) rollAmountHour(newHour, observed int64, con
 		accumulator.closedAmountHour = &TradeAmountHour{OpenAt: hour.start, Count: hour.count, Bins: hour.counts}
 		accumulator.hours = append(accumulator.hours, hour)
 	}
+	accumulator.freezeThresholds(newHour)
+	accumulator.activeHour = hourAmounts{start: newHour, full: continuous && accumulator.lastAt >= newHour-minuteMS && observed < newHour+minuteMS, counts: make(map[int]int64)}
+}
+
+func (accumulator *TradeAccumulator) freezeThresholds(newHour int64) {
 	accumulator.hours = slices.DeleteFunc(accumulator.hours, func(hour hourAmounts) bool { return hour.start < newHour-24*hourMS || hour.start >= newHour })
 	accumulator.thresholds = nil
 	if len(accumulator.hours) == 24 {
@@ -73,7 +78,6 @@ func (accumulator *TradeAccumulator) rollAmountHour(newHour, observed int64, con
 			accumulator.thresholds = tradeThresholds(accumulator.hours)
 		}
 	}
-	accumulator.activeHour = hourAmounts{start: newHour, full: continuous && accumulator.lastAt >= newHour-minuteMS && observed < newHour+minuteMS, counts: make(map[int]int64)}
 }
 
 func amountHistogramBin(amount float64) int {

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { useMarket, watchLimit } from "@/hooks/use-workspace"
+import { useMarket } from "@/hooks/use-workspace"
 import { useAction } from "@/hooks/use-api"
 import type { Instrument } from "@/hooks/use-market"
 import { Coin } from "./quote"
@@ -38,7 +38,7 @@ export function WatchDialog() {
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>管理关注资产</DialogTitle>
-          <DialogDescription>已选 {draft.length} / {watchLimit} · 跨市场同步</DialogDescription>
+          <DialogDescription>已选 {draft.length} 个 · 跨市场同步</DialogDescription>
         </DialogHeader>
         <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索交易对" aria-label="搜索交易对" />
         <div key={page.index} className="max-h-[42dvh] divide-y overflow-auto">
@@ -46,7 +46,7 @@ export function WatchDialog() {
             const checked = draft.includes(asset.asset_id)
             return (
               <label key={asset.id} className="flex cursor-pointer items-center gap-3 py-3 has-disabled:opacity-50">
-                <Checkbox checked={checked} disabled={action.busy || (!checked && draft.length >= watchLimit)}
+                <Checkbox checked={checked} disabled={action.busy}
                   onCheckedChange={(next) => setDraft(next ? [...draft, asset.asset_id] : draft.filter((id) => id !== asset.asset_id))} />
                 <Coin asset={asset} />{asset.symbol}
               </label>

@@ -51,15 +51,22 @@ function pageControls(label: string, index: number, change: (index: number) => v
   </nav>
 }
 
-export function useListPage<T>(label: string, items: readonly T[] = [], filter = "") {
-  const [page, setPage] = useState({filter, index: 0})
+type ListPosition = { filter: string, index: number }
+
+export function useListPage<T>(label: string, items: readonly T[] = [], filter = "", saved?: ListPosition, onChange?: (page: ListPosition) => void) {
+  const [page, setPage] = useState(saved ?? {filter, index: 0})
   const last = Math.max(0, Math.ceil(items.length / pageSize) - 1)
   const index = page.filter === filter ? Math.min(page.index, last) : 0
-  if (page.filter !== filter || page.index !== index) setPage({filter, index})
+  if (page.filter !== filter || (items.length && page.index !== index)) setPage({filter, index})
   return {
     index,
+    offset: index * pageSize,
     rows: items.slice(index * pageSize, (index + 1) * pageSize),
-    controls: pageControls(label, index, next => setPage({filter, index: next}), index < last, items.length),
+    controls: pageControls(label, index, next => {
+      const position = {filter, index: next}
+      setPage(position)
+      onChange?.(position)
+    }, index < last, items.length),
   }
 }
 

@@ -9,6 +9,27 @@ import (
 	"talon/internal/market"
 )
 
+func (store *Store) SamplingProgress(ctx context.Context, id, asOf int64, spot *market.SpotRadar) error {
+	const step = int64(time.Hour / time.Millisecond)
+	end := asOf - asOf%step
+	history, err := store.TradeAmountHistory(ctx, id, end, asOf)
+	if err != nil {
+		return err
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		end -= step
+		if history[i].OpenAt != end {
+			break
+		}
+		spot.BaselineHours++
+		spot.BaselineTrades += history[i].Count
+	}
+	spot.SampledAt = asOf
+	return store.db.QueryRowContext(ctx, `SELECT coalesce(max(open_at),0),coalesce(max(CASE WHEN status='GAP' THEN open_at END),0),
+  coalesce(sum(CASE WHEN instr(payload,'"recovered":')>0 THEN json_extract(payload,'$.recovered') END),0)
+  FROM trade_minute WHERE instrument_id=? AND open_at>=? AND available_at<=?`, id, asOf-72*step, asOf).Scan(&spot.LastMinute, &spot.LastGap, &spot.RecoveredTrades)
+}
+
 func (store *Store) PruneTradeAmountHistory(ctx context.Context, now time.Time) error {
 	cutoff := now.Truncate(time.Hour).Add(-27 * time.Hour).UnixMilli()
 	_, err := store.db.ExecContext(ctx, `DELETE FROM trade_amount_hour WHERE (instrument_id,open_at,formula_version) IN (

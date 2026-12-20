@@ -18,6 +18,12 @@ interface SystemStatus {
   queues: { station_pending: number, external_pending: number, tracking_due: number }
 }
 
+const states: Record<string, string> = {
+  online: "在线", offline: "离线", partial: "部分可用", ready: "已就绪", initializing: "连接中",
+  unavailable: "暂不可用", idle: "空闲", running: "进行中", restricted: "访问受限", stale: "已过期",
+  disabled: "已停用", failed: "失败", degraded: "部分异常", error: "采集异常", healthy: "全部正常",
+}
+
 function storage(bytes: number) {
   return (bytes / 1048576).toFixed(1) + " MiB"
 }
@@ -38,8 +44,8 @@ export function System() {
       <Panel title="服务概览">
         <LoadState source={health} />
         <Evidence items={[
-          ["服务版本", health.data?.version], ["行情状态", health.data?.market],
-          ...Object.entries(data.quote_pipeline).map(([key, value]) => [key, value.state + (value.p99_ms == null ? "" : " · P99 " + value.p99_ms + " ms")] as const),
+          ["服务版本", health.data?.version], ["行情状态", health.data && (states[health.data.market] ?? health.data.market)],
+          ...Object.entries(data.quote_pipeline).map(([key, value]) => [key === "SPOT" ? "现货" : "永续合约", (states[value.state] ?? value.state) + (value.p99_ms == null ? "" : " · P99 " + value.p99_ms + " ms")] as const),
           ["站内待处理", queues.station_pending], ["外部待发送", queues.external_pending], ["到期追踪", queues.tracking_due],
           ["历史补采", disk.history_paused ? "暂停" : "已开放"], ["可用空间", storage(disk.available_bytes)], ["存储预算", storage(disk.budget_bytes)],
         ]} />
@@ -47,7 +53,7 @@ export function System() {
         <Link href="/data" className="text-sm hover:underline">查看数据来源与缺口</Link>
       </Panel>
       <Panel title="研究与备份">
-        <Evidence items={[["研究任务", research.paused ? "已暂停" : "运行中"], ["备份", backup.name || backup.state]]} />
+        <Evidence items={[["研究任务", research.paused ? "已暂停" : "运行中"], ["备份", backup.name || states[backup.state] || backup.state]]} />
         <Button variant="outline" disabled={action.busy} onClick={() => action.run(async () => {
           await write("system/research", { paused: !research.paused, revision: research.revision }, "PUT").finally(status.refresh)
         })}>{research.paused ? <Play /> : <Pause />}{research.paused ? "恢复" : "暂停"}研究任务</Button>

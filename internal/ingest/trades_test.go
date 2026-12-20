@@ -21,6 +21,64 @@ import (
 	"talon/internal/storage"
 )
 
+func TestTradeResumeWithVerifiedSilence(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	base := time.Now().Truncate(time.Hour).Add(-time.Hour)
+	listing := market.Listing{AssetKey: "binance:BTC", Ticker: "BTC", Symbol: "BTCUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"}
+	if err := store.SaveCatalog(ctx, "binance", market.Spot, []market.Listing{listing}, base); err != nil {
+		t.Fatal(err)
+	}
+	a := market.NewTradeAccumulator(listing.Tick)
+	save := func(row *market.TradeMinute) error {
+		if row == nil {
+			return nil
+		}
+		return store.SaveTradeProgress(ctx, 1, *row, a.TakeAmountHour())
+	}
+	push := func(id, offset int64) {
+		at := base.UnixMilli() + offset*60000
+		trade := market.Trade{ID: id, ObservedAt: at, Price: "100", Quantity: "2"}
+		if err := a.FillSilentMinutes(trade, at, save); err != nil {
+			t.Fatal(err)
+		}
+		row, err := a.Push(trade, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := save(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push(1, -1)
+	push(2, 0)
+	push(3, 30)
+	end := base.Add(time.Hour).UnixMilli()
+	a, err = store.ResumeTrades(ctx, 1, listing.Tick, end, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	push(3, 30)
+	push(4, 60)
+	samples, err := store.TradeAmountHistory(ctx, 1, end, end)
+	if err != nil || len(samples) != 1 || samples[0].Count != 2 {
+		t.Fatalf("resumed histogram %+v %v", samples, err)
+	}
+	rows, err := store.TradeMinutes(ctx, 1, base.UnixMilli(), end, end)
+	if err != nil || len(rows) != 60 || rows[1].Count != 0 || rows[1].Status != "OK" {
+		t.Fatalf("minutes %d %v", len(rows), err)
+	}
+	push(6, 66)
+	rows, err = store.TradeMinutes(ctx, 1, end, end+3600000, end+3600000)
+	if err != nil || len(rows) != 1 || rows[0].Status != "GAP" {
+		t.Fatalf("lost ID marked as silence: %+v %v", rows, err)
+	}
+}
+
 func TestTradeCollectorRestoresCheckpointFromSQLiteOnFirstFrame(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
@@ -131,7 +189,7 @@ func TestTradeGapBackfillsAggregateTradesBeforeClassifyingGap(t *testing.T) {
 	await(t, ctx, func() bool {
 		rows, err := store.QuoteQualityIncidents(ctx)
 		minutes, minuteErr := store.TradeMinutes(ctx, 1, base-120000, base, time.Now().UnixMilli())
-		return err == nil && minuteErr == nil && len(rows) == 0 && len(minutes) == 1 && minutes[0].Status == "OK" && minutes[0].Count == 3
+		return err == nil && minuteErr == nil && len(rows) == 0 && len(minutes) == 1 && minutes[0].Status == "OK" && minutes[0].Count == 3 && minutes[0].Recovered == 1
 	})
 	close(allowClose)
 	await(t, ctx, func() bool {

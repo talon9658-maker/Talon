@@ -14,8 +14,13 @@ func (store *Store) SaveTradeMinute(ctx context.Context, id int64, row market.Tr
 	return store.SaveTradeProgress(ctx, id, row, nil)
 }
 
+type storedMinute struct {
+	market.TradeMinute
+	Resume *market.TradeCheckpoint `json:"resume,omitempty"`
+}
+
 func (store *Store) SaveTradeProgress(ctx context.Context, id int64, row market.TradeMinute, hour *market.TradeAmountHour) error {
-	payload, err := json.Marshal(row)
+	payload, err := json.Marshal(storedMinute{row, row.Checkpoint})
 	if err != nil {
 		return err
 	}
@@ -43,6 +48,45 @@ func (store *Store) SaveTradeProgress(ctx context.Context, id int64, row market.
 		_, err = tx.ExecContext(ctx, `DELETE FROM trade_minute WHERE instrument_id=? AND open_at<?`, id, row.OpenAt-int64(3*24*time.Hour/time.Millisecond))
 		return err
 	})
+}
+
+func (store *Store) ResumeTrades(ctx context.Context, id int64, tick string, observed, received int64) (*market.TradeAccumulator, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT payload FROM trade_minute WHERE instrument_id=? AND open_at >=
+ (SELECT max(open_at)/3600000*3600000 FROM trade_minute WHERE instrument_id=?) ORDER BY open_at`, id, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var minutes []market.TradeMinute
+	for rows.Next() {
+		var data string
+		var row storedMinute
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(data), &row); err != nil {
+			return nil, err
+		}
+		row.Checkpoint = row.Resume
+		minutes = append(minutes, row.TradeMinute)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(minutes) > 0 {
+		last := minutes[len(minutes)-1]
+		if last.Checkpoint != nil && observed-last.OpenAt <= 24*3600000 {
+			observed = last.OpenAt + 60000
+		}
+	}
+	history, err := store.TradeAmountHistory(ctx, id, observed, received)
+	if err != nil {
+		return nil, err
+	}
+	a := market.NewTradeAccumulator(tick)
+	a.RestoreAmountHours(history)
+	a.ResumeMinutes(minutes)
+	return a, nil
 }
 
 func (store *Store) LatestTradeID(ctx context.Context, id int64) (int64, error) {

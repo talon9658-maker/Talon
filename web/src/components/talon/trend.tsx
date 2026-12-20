@@ -17,6 +17,7 @@ import { Options } from "./filters"
 import type { QuoteProps } from "./quote"
 
 interface CandlesticksProps extends QuoteProps {
+  readonly focus?: number
   readonly period: Period
   readonly compact?: boolean
   readonly average?: boolean
@@ -59,12 +60,16 @@ function useBarHistory(key: string, boundary: number, count: number) {
   return history
 }
 
-function Candlesticks({ asset, period, compact, average, ema, bands, events }: CandlesticksProps) {
+function Candlesticks({ asset, period, compact, average, ema, bands, events, focus }: CandlesticksProps) {
   const { volume } = useWorkspace()
   const key = asset.id + ":" + period
   const [now, setNow] = useState(Date.now)
   const [count, setCount] = useState(compact ? 18 : 120)
-  const [historyEnd, setHistoryEnd] = useState<number | null>(null)
+  const [historyEnd, setHistoryEnd] = useState<number | null>(() => {
+    if (!focus || focus > now) return null
+    const end = liveWindows(asset.id, period, focus - 1).end
+    return end <= liveWindows(asset.id, period, now).from ? end : null
+  })
   const snapshot = useChartStream(compact || asset.kind !== "SPOT" ? null : asset.id, period)
   useEffect(() => {
     const tick = () => setNow(Date.now())
@@ -216,7 +221,7 @@ export function CandlePreview({ asset }: QuoteProps) {
   return <Candlesticks asset={asset} period={period} compact />
 }
 
-export function CandleChart({ asset, events }: QuoteProps & Pick<CandlesticksProps, "events">) {
+export function CandleChart({ asset, events, focus }: QuoteProps & Pick<CandlesticksProps, "events" | "focus">) {
   const [ema, setEma] = useState(false)
   const [bands, setBands] = useState(false)
   const { period, setPeriod, showAverage, setShowAverage, volume, setVolume } = useWorkspace()
@@ -232,7 +237,7 @@ export function CandleChart({ asset, events }: QuoteProps & Pick<CandlesticksPro
           <Button size="xs" variant={volume ? "secondary" : "ghost"} aria-pressed={volume} onClick={() => setVolume(!volume)}>成交量</Button>
         </div>
       </div>
-      <Candlesticks key={asset.id + period} asset={asset} period={period} average={showAverage} ema={ema} bands={bands} events={events} />
+      <Candlesticks key={asset.id + period} asset={asset} period={period} average={showAverage} ema={ema} bands={bands} events={events} focus={focus} />
 
     </>
   )

@@ -5,6 +5,7 @@ import { ChartTooltip } from "@/components/ui/chart"
 import { request, stamp, type Page } from "@/lib/talon"
 import { LoadState, Panel } from "./desk"
 import { X } from "lucide-react"
+import { useListPage } from "./filters"
 
 interface Candle {
   open_at: number
@@ -58,7 +59,7 @@ async function profile(id: string, to: number, signal: AbortSignal) {
   return { axes, count: bars.length, to }
 }
 
-const colors = ["var(--foreground)", "var(--color-emerald-500)", "var(--color-rose-500)"]
+const colors = ["var(--foreground)", "#059669", "#e11d48", "#2563eb", "#d97706", "#9333ea", "#0891b2", "#db2777", "#65a30d", "#78716c"]
 
 async function compare(key: string, signal: AbortSignal) {
   const to = Math.floor(Date.now() / 3600000) * 3600000
@@ -70,11 +71,14 @@ async function compare(key: string, signal: AbortSignal) {
   return { to, series, axes }
 }
 
-export function MarketRadar({ assets, toggle, profiles }: Readonly<{ profiles: number[][], assets: Instrument[], toggle: (id: string) => void }>) {
+export function MarketRadar({ assets: selected, toggle, profiles }: Readonly<{ profiles: number[][], assets: Instrument[], toggle: (id: string) => void }>) {
+  const page = useListPage("量价对比", selected)
+  const assets = page.rows
   const history = useApi(assets.map(asset => asset.id).join(",") || null, 60000, compare)
   const data = history.data
   const axes = data?.axes?.map((axis, i) => ({ ...axis, baseline: median(profiles.map(values => values[i])) }))
-  return <Panel title="量价对比" note={data && stamp(data.to) + " 收盘 · 近 7 天分位"} action={<span className="text-xs tabular-nums">{assets.length} / 3</span>}>
+  return <Panel title="量价对比" note={data && stamp(data.to) + " 收盘 · 近 7 天分位"} action={<span className="text-xs tabular-nums">已选 {selected.length} 个</span>}>
+    {page.controls}
     <div className="flex flex-wrap gap-3 text-xs">
       {profiles.length > 1 && <span>虚线 · 监控池中位数（{profiles.length}）</span>}
       {assets.map((asset, index) => <button key={asset.id} className="flex items-center gap-1 hover:underline" onClick={() => toggle(asset.id)} aria-label={"移除对比 " + asset.ticker}>

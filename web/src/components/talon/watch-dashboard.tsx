@@ -21,6 +21,7 @@ export function WatchDashboard() {
   const events = useApi<Page<{ id: string, symbol: string, asset_id: string, kind: string, observed_at: number, phase: string }>>("anomalies", 30000)
   const recent = events.data?.data.filter((event) => watched.some((item) => item.asset_id === event.asset_id)) ?? []
   const page = useListPage("关注资产异动", recent)
+  const cards = useListPage("关注币种", watched)
   const quote = current && quotes.get(current.id)
   const live = watched.filter(asset => fresh && quotes.get(asset.id)?.quality === "OK")
   const directions = live.map(asset => Number(quotes.get(asset.id)?.change_24h))
@@ -38,10 +39,10 @@ export function WatchDashboard() {
           watched.length === 1 && "grid-cols-1",
           watched.length === 2 && "grid-cols-2",
           watched.length === 3 && "grid-cols-2 sm:grid-cols-3",
-          watched.length === 4 && "grid-cols-2 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-4",
+          watched.length >= 4 && "grid-cols-2 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-4",
         )}>
           {!watched.length && <Panel title="关注资产"><p>{error ?? (loading ? "正在读取目录…" : "尚未关注现货资产")}</p><Link href="/markets" className="underline">查看市场监控</Link></Panel>}
-          {watched.slice(0, 4).map((asset) => (
+          {cards.rows.map((asset) => (
             <button key={asset.id} type="button" aria-pressed={current?.id === asset.id}
               className="group min-w-0 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               onClick={() => select(asset.id)}>
@@ -64,6 +65,7 @@ export function WatchDashboard() {
               </Card>
             </button>
           ))}
+          {cards.controls && <div className="col-span-full">{cards.controls}</div>}
         </section>
         <Panel title="关注概览" note="当前观察范围" className="gap-3">
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-2">

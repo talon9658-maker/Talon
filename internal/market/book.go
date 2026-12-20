@@ -47,7 +47,11 @@ func NewDepthBook(kind Kind, tick string, snapshot DepthSnapshot) (*DepthBook, e
 	if err != nil {
 		return nil, err
 	}
-	if snapshot.Last <= 0 || len(snapshot.Bids) == 0 || len(snapshot.Asks) == 0 || len(snapshot.Bids) > 1000 || len(snapshot.Asks) > 1000 {
+	limit := 1000
+	if kind == Spot {
+		limit = 5000
+	}
+	if snapshot.Last <= 0 || len(snapshot.Bids) == 0 || len(snapshot.Asks) == 0 || len(snapshot.Bids) > limit || len(snapshot.Asks) > limit {
 		return nil, errors.New("invalid depth snapshot")
 	}
 	if kind == Spot {
@@ -153,7 +157,7 @@ func (book *DepthBook) Apply(update DepthUpdate) (bool, error) {
 				side.values[price] = qty
 			}
 		}
-		if len(side.values) > 1500 {
+		if len(side.values) > 6500 || book.kind != Spot && len(side.values) > 1500 {
 			return false, ErrDepthGap
 		}
 	}
@@ -224,6 +228,12 @@ type DepthView struct {
 	HighestAsk      float64     `json:"highest_ask,omitempty"`
 	ContinuousSince int64       `json:"continuous_since,omitempty"`
 	Bands           []DepthBand `json:"bands"`
+}
+
+func (book *DepthBook) CoversOnePercent() bool {
+	bid, ask, err := book.top()
+	mid := (float64(bid) + float64(ask)) / 2
+	return err == nil && mid*0.99 >= float64(book.lowestBid) && mid*1.01 <= float64(book.highestAsk)
 }
 
 func (book *DepthBook) View(received int64) DepthView {
