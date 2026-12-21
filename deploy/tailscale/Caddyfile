@@ -1,0 +1,30 @@
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	# 从其他网页/聊天窗口点击链接打开页面时，浏览器会给顶层文档导航带上
+	# Sec-Fetch-Site: cross-site。仅对这类页面导航去掉该头，让首屏能打开；
+	# 页面加载后的 API / WebSocket 请求仍保留原值，跨站调用继续被 TALON 拒绝。
+	@document {
+		method GET HEAD
+		header Sec-Fetch-Dest document
+	}
+
+	handle @document {
+		reverse_proxy talon:18760 {
+			# TALON 只接受本机回环 Host/Origin，由本代理在容器网络内还原后转发。
+			header_up Host 127.0.0.1:{$TALON_PORT:18760}
+			header_up Origin http://127.0.0.1:{$TALON_PORT:18760}
+			header_up -Sec-Fetch-Site
+		}
+	}
+
+	handle {
+		reverse_proxy talon:18760 {
+			header_up Host 127.0.0.1:{$TALON_PORT:18760}
+			header_up Origin http://127.0.0.1:{$TALON_PORT:18760}
+		}
+	}
+}
