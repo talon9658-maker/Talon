@@ -16,7 +16,7 @@ export interface DirectionAssessment {
 }
 
 export function assessDirection(rows: IndicatorBar[]): DirectionAssessment {
-  const latest = [...rows].reverse().find(row => row.openClose != null)
+  const latest = rows.at(-1)
   if (!latest?.openClose) return { direction: "样本不足", confidence: null, coverage: 0, evidence: [], opposing: [], invalidation: "等待完整 K 线" }
   const close = latest.openClose[1]
   const signals: DirectionEvidence[] = []

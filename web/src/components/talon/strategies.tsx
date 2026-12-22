@@ -78,7 +78,7 @@ function StrategyDesk() {
   const [template, setTemplate] = useState("")
   const list = templates.data?.data ?? []
   const rulePage = useListPage("监控规则", rules.data?.data)
-  const templatePage = useListPage("策略模板", list)
+  const templatePage = useListPage("预警模板", list)
   const rule = rules.data?.data.find(item => item.id === selected)
   const source = selected ? rule : list.find(item => item.id === template) ?? list[0]
   function saved(next: Rule) {
@@ -92,11 +92,11 @@ function StrategyDesk() {
     setOpen(true)
   }
   return <>
-    <Heading title="策略与告警" note={id ? "预览交易对 · " + (asset?.symbol ?? id) : "规则版本与运行状态"}
-      action={<Button onClick={() => edit()}><Plus />新建策略</Button>} />
+    <Heading title="预警中心" note={id ? "预览交易对 · " + (asset?.symbol ?? id) : "预警规则版本与运行状态"}
+      action={<Button onClick={() => edit()}><Plus />新建预警</Button>} />
     <div className={split}>
       <div className="grid min-w-0 content-start gap-4">
-        <Panel title="监控规则" action={<StrategyTools refresh={rules.refresh} />}>
+        <Panel title="预警规则" action={<StrategyTools refresh={rules.refresh} />}>
           <LoadState source={rules} empty={!rules.data?.data.length && "暂无规则"} />
           {rulePage.rows.map(item => <button key={item.id} type="button" className="grid gap-1.5 border-b py-3 text-left last:border-0 hover:bg-muted" onClick={() => edit(item.id)}>
             <span className="flex flex-wrap justify-between gap-2"><strong className="wrap-anywhere">{item.name} · v{item.version}</strong>
@@ -107,7 +107,7 @@ function StrategyDesk() {
           </button>)}
           {rulePage.controls}
         </Panel>
-        <Panel title="从模板创建">
+        <Panel title="从模板创建预警规则">
           <LoadState source={templates} />
           <div className="divide-y">{templatePage.rows.map(item => <button key={item.id} className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-muted" onClick={() => edit("", item.id)}>
             <span><strong className="text-sm">{item.name}</strong>
@@ -122,10 +122,10 @@ function StrategyDesk() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-[min(56rem,94vw)]">
         <DialogHeader>
-          <DialogTitle>{rule ? "编辑策略 · v" + rule.version : "新建策略"}</DialogTitle>
+          <DialogTitle>{rule ? "编辑预警 · v" + rule.version : "新建预警"}</DialogTitle>
           <DialogDescription>{asset ? "仅预览 " + asset.symbol + "，保存范围以表单为准" : "按所选范围预览最多 20 个交易对"}</DialogDescription>
         </DialogHeader>
-        {!rule && <label className="grid min-w-0 gap-1 text-xs">策略模板
+        {!rule && <label className="grid min-w-0 gap-1 text-xs">预警模板
           <select value={source?.id ?? ""} className={selectClass} onChange={e => setTemplate(e.target.value)}>
             {list.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
@@ -156,7 +156,7 @@ function Editor({ source, rule, instrument, saved, refresh }: EditorProps) {
   const catalog = useApi<{data: Catalog}>("strategy-indicators")
   const { instruments } = useMarket()
   const [preview, setPreview] = useState<Page<Preview>>()
-  const previewPage = useListPage("策略预览", preview?.data, String(preview?.as_of))
+  const previewPage = useListPage("预警预览", preview?.data, String(preview?.as_of))
   const [conflict, setConflict] = useState(false)
   const action = useAction()
   const instrument_ids = instrument ? [instrument] : []
@@ -197,7 +197,7 @@ function Editor({ source, rule, instrument, saved, refresh }: EditorProps) {
   const ready = !!catalog.data && valid && !conflict
   return <fieldset disabled={action.busy} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
     <div className="grid min-w-0 grid-cols-2 gap-3 text-xs text-muted-foreground sm:grid-cols-4 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1">
-      <label className="col-span-2">策略名称<Input className="h-9 text-foreground" value={name} onChange={e => setName(e.target.value)} /></label>
+      <label className="col-span-2">预警名称<Input className="h-9 text-foreground" value={name} onChange={e => setName(e.target.value)} /></label>
       <label>监控范围<select className={selectClass} value={tree.scope} onChange={event => {
         const scope = event.target.value
         update({...tree, scope, instrument_ids: scope === "static" ? instrument_ids : undefined})

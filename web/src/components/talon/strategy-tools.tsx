@@ -200,7 +200,7 @@ export function StrategyTools({id, refresh}: Readonly<{id?: string, refresh: () 
         if (!file) return
         void action.run(async () => {
           let transfer
-          try { transfer = JSON.parse(await file.text()) } catch { throw new ApiError("无法读取策略 JSON", 400, "invalid_json") }
+          try { transfer = JSON.parse(await file.text()) } catch { throw new ApiError("无法读取预警规则 JSON", 400, "invalid_json") }
           await write("strategies/import", transfer)
           refresh()
         }, "已导入草稿")

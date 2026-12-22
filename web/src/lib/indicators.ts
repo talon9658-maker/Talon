@@ -127,7 +127,7 @@ export function calculateIndicators(source: IndicatorBar[]) {
       vwapValue = 0
     }
     if (sourceRow.volume != null && sourceRow.volume > 0) {
-      const typical = ((sourceRow.high + sourceRow.low) / 2 + close) / 2
+      const typical = (sourceRow.high + sourceRow.low + close) / 3
       vwapValue += typical * sourceRow.volume
       vwapVolume += sourceRow.volume
     }
@@ -135,6 +135,8 @@ export function calculateIndicators(source: IndicatorBar[]) {
     if (volume != null) {
       volumes.push(volume)
       if (volumes.length > 20) volumes.shift()
+    } else {
+      volumes = []
     }
     const rsi = averageGain == null || averageLoss == null ? null
       : averageGain === 0 && averageLoss === 0 ? 50 : averageLoss === 0 ? 100 : 100 - 100 / (1 + averageGain / averageLoss)

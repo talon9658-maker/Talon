@@ -4,7 +4,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
   Activity, AlignLeft, Bell, CalendarDays, ChartNoAxesCombined, Database,
-  Diamond, Mountain, Newspaper, Radar, Settings, Workflow,
+  Diamond, Gauge, Mountain, Newspaper, Radar, Settings,
 } from "lucide-react"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
@@ -28,7 +28,8 @@ const groups = [
     { label: "事件日历", href: "/calendar", icon: CalendarDays },
   ] },
   { title: "策略与研究", items: [
-    { label: "策略中心", href: "/strategies", icon: Workflow },
+    { label: "预警中心", href: "/strategies", icon: Bell },
+    { label: "策略中心", href: "/strategy-center", icon: Gauge },
     { label: "告警中心", href: "/alerts", icon: Bell },
     { label: "研究中心", href: "/research", icon: ChartNoAxesCombined },
   ] },

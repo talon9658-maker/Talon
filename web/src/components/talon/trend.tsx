@@ -28,14 +28,14 @@ const durations: Record<Period, string> = {
   "5m": "5 分钟", "15m": "15 分钟", "1H": "1 小时", "4H": "4 小时", "1D": "1 天", "1W": "1 周",
 }
 
-const indicatorOptions = [
+export const indicatorOptions = [
   { key: "ma20", label: "MA20" }, { key: "ema20", label: "EMA20" },
   { key: "ema50", label: "EMA50" }, { key: "ema200", label: "EMA200" },
   { key: "boll", label: "布林带" }, { key: "rsi14", label: "RSI14" },
   { key: "macd", label: "MACD" }, { key: "atr14", label: "ATR14" },
   { key: "volumeMean20", label: "成交量均线20" }, { key: "vwap", label: "日内VWAP" },
 ] as const
-type IndicatorKey = typeof indicatorOptions[number]["key"]
+export type IndicatorKey = typeof indicatorOptions[number]["key"]
 const defaultIndicators: IndicatorKey[] = ["ma20", "ema20", "boll"]
 
 function candleChange(open: number, close: number) {
@@ -55,12 +55,13 @@ function countdown(milliseconds: number) {
   return (days ? days + " 天 " : "") + clock
 }
 
-function useBarHistory(key: string, boundary: number, count: number) {
+function useBarHistory(key: string | null, boundary: number, count: number) {
   // Keep the previous closed candles visible while the next period loads.
   const loadHistory = useCallback((path: string, signal: AbortSignal) => loadBars(path, signal, boundary, count), [boundary, count])
   const history = useApi(key, 60000, loadHistory)
   const { refresh } = history
   useEffect(() => {
+    if (!key) return
     const event = "talon:bars:" + key
     window.addEventListener(event, refresh)
     return () => window.removeEventListener(event, refresh)
@@ -68,12 +69,12 @@ function useBarHistory(key: string, boundary: number, count: number) {
   return history
 }
 
-function Candlesticks({ asset, period, compact, indicators = defaultIndicators, events, focus }: CandlesticksProps) {
+export function Candlesticks({ asset, period, compact, indicators = defaultIndicators, events, focus }: CandlesticksProps) {
   const { volume } = useWorkspace()
   const key = asset.id + ":" + period
   const [now, setNow] = useState(Date.now)
   const [count, setCount] = useState(compact ? 18 : 120)
-  const [countLoaded, setCountLoaded] = useState(compact)
+  const [countLoaded, setCountLoaded] = useState(Boolean(compact))
   useEffect(() => {
     if (compact) return
     const timer = window.setTimeout(() => {
@@ -108,7 +109,7 @@ function Candlesticks({ asset, period, compact, indicators = defaultIndicators, 
   const end = historyEnd ?? windowTimes.from
   const step = steps[period]
   const stride = count / 2 * step
-  const history = useBarHistory(key, end, count)
+  const history = useBarHistory(countLoaded ? key : null, end, count)
   const pushed = streamCandle(snapshot, windowTimes.from, now)
   const fallback = !pushed && !historyEnd
   const hours = useApi<BarResponse>(fallback ? windowTimes.hours : null, 60000)
@@ -212,7 +213,7 @@ function Candlesticks({ asset, period, compact, indicators = defaultIndicators, 
         {data.map(row => row.openClose && !!row.signals?.length && <ReferenceDot key={row.label} x={row.label} y={row.high} r={4} fill="var(--color-amber-500)" stroke="var(--background)" />)}
       </ComposedChart>
     </ChartContainer>
-    {!compact && volume && <>
+    {!compact && (volume || indicators.includes("volumeMean20")) && <>
     <div className="flex flex-wrap justify-between gap-1 text-xs text-muted-foreground tabular-nums">
       <span>每根成交量（{asset.ticker}）</span>
       {latest?.volume != null && <span>最近一根 {volumeLabel(latest.volume)}</span>}

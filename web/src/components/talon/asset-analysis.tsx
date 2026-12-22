@@ -18,7 +18,7 @@ import { Change, Coin, formatPrice, formatVolume } from "./quote"
 import { CandleChart } from "./trend"
 import { MarketInsights, qualityText } from "./market-insights"
 import type { Anomaly } from "./anomalies"
-import { aggregateBars, steps, type BarResponse, type Period } from "@/lib/bars"
+import { loadBars, steps, type Period } from "@/lib/bars"
 import { assessDirection } from "@/lib/direction"
 
 async function dayRange(id: string, signal: AbortSignal) {
@@ -158,7 +158,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
           {contract.error && <p role="alert">{contract.error}</p>}
           {plan.error && <p role="alert">{plan.error}</p>}
           <Button className="mt-auto" variant="outline" nativeButton={false} render={<Link href={"/strategies?instrument=" + asset.id} />}>
-            <BellPlus />预览策略
+            <BellPlus />预览预警
           </Button>
         </Panel>
       </div>
@@ -170,22 +170,18 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
 
 const directionPeriods: Period[] = ["15m", "1H", "4H"]
 
-function DirectionalGuidance({ instrumentId }: Readonly<{ instrumentId: string }>) {
+export function DirectionalGuidance({ instrumentId }: Readonly<{ instrumentId: string }>) {
   const load = useCallback(async (key: string, signal: AbortSignal) => {
     const now = Date.now()
     const id = key.slice("direction:".length)
     const entries = await Promise.all(directionPeriods.map(async period => {
       const step = steps[period]
       const end = Math.floor(now / step) * step
-      const from = end - step * 420
-      const query = new URLSearchParams({ instrument_id: id, interval: period.toLowerCase(), from: String(from), to: String(end) })
-      const result = await request<BarResponse>("bars?" + query, { signal })
-      const rows = aggregateBars(result.data, period, from, end).slice(-220)
-      return [period, { rows, asOf: result.as_of }] as const
+      return [period, await loadBars(id + ":" + period, signal, end, 120)] as const
     }))
-    return Object.fromEntries(entries) as Record<Period, { rows: ReturnType<typeof aggregateBars>, asOf: number }>
+    return Object.fromEntries(entries) as Partial<Record<Period, Awaited<ReturnType<typeof loadBars>>>>
   }, [])
-  const frames = useApi<Record<Period, { rows: ReturnType<typeof aggregateBars>, asOf: number }>>("direction:" + instrumentId, 60000, load)
+  const frames = useApi("direction:" + instrumentId, 60000, load)
   return <Panel title="多周期方向判断" note="技术指标规则 · 15 分钟 / 1 小时 / 4 小时">
     <LoadState source={frames} />
     <div className="grid gap-3 md:grid-cols-3">
@@ -199,6 +195,7 @@ function DirectionalGuidance({ instrumentId }: Readonly<{ instrumentId: string }
           {assessment?.evidence.length ? <p className="mt-2 text-xs leading-5">支持：{assessment.evidence.map(item => item.label + "（" + item.reading + "）").join("；")}</p> : <p className="mt-2 text-xs text-muted-foreground">方向证据尚未形成</p>}
           {!!assessment?.opposing.length && <p className="mt-1 text-xs leading-5 text-muted-foreground">反向：{assessment.opposing.map(item => item.label + "（" + item.reading + "）").join("；")}</p>}
           {assessment && <p className="mt-2 text-xs text-muted-foreground">{assessment.invalidation}</p>}
+          {frame?.warning && <p className="mt-1 text-xs text-muted-foreground">{frame.warning}</p>}
           {frame && <p className="mt-1 text-[10px] text-muted-foreground">数据截至 {stamp(frame.asOf)}</p>}
         </section>
       })}
