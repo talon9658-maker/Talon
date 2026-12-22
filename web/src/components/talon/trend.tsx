@@ -168,13 +168,13 @@ export function Candlesticks({ asset, period, compact, indicators = defaultIndic
         <YAxis hide={compact} orientation="right" domain={["dataMin", "dataMax"]} width={72}
           axisLine={false} tickLine={false} tickFormatter={axisPrice.format} fontSize={11} />
         {!compact && (
-          <ChartTooltip isAnimationActive={false} position={{ x: 8, y: 8 }} cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
+          <ChartTooltip isAnimationActive={false} position={{ x: 8, y: 8 }} allowEscapeViewBox={{ x: true, y: true }} cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
             content={({ active, payload }) => {
               const bar: (typeof data)[number] | undefined = payload?.[0]?.payload
               if (!active || !bar?.openClose) return null
               const [open, close] = bar.openClose
               return (
-                <div className="max-w-[min(14rem,60vw)] rounded-lg border bg-popover p-2 text-xs text-popover-foreground tabular-nums shadow-md">
+                <div className="max-h-[10rem] w-[min(11rem,calc(100vw-2rem))] overflow-y-auto rounded-md border bg-popover p-1 text-[10px] leading-3 text-popover-foreground tabular-nums shadow-md sm:max-h-none sm:w-auto sm:max-w-[min(14rem,60vw)] sm:rounded-lg sm:p-2 sm:text-xs sm:leading-normal">
                   <p className="mb-1 font-medium">{duration} · {bar.forming ? "形成中" : "已收盘"} · 北京时间</p>
                   <p>开盘 {bar.label}</p>
                   <p className="mb-2">{bar.forming ? "预计收盘" : "收盘"} {stamp(bar.time + step).slice(0, 16)}</p>
@@ -294,7 +294,7 @@ export function CandleChart({ asset, events, focus }: QuoteProps & Pick<Candlest
         <div className="flex flex-wrap gap-1">
           <details className="relative">
             <summary className="cursor-pointer list-none rounded-md border px-2 py-1 text-xs hover:bg-muted">指标 · {indicators.length} / 4</summary>
-            <div className="absolute right-0 z-20 mt-1 grid min-w-44 gap-1 rounded-md border bg-popover p-2 text-popover-foreground shadow-md">
+            <div className="fixed left-1/2 top-1/2 z-50 grid max-h-[70vh] w-[min(18rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-1 overflow-y-auto rounded-md border bg-popover p-3 text-popover-foreground shadow-xl sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-1 sm:w-auto sm:min-w-44 sm:translate-x-0 sm:translate-y-0 sm:p-2">
               {indicatorOptions.map(option => <label key={option.key} className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted">
                 <input type="checkbox" checked={indicators.includes(option.key)} disabled={!indicators.includes(option.key) && indicators.length >= 4}
                   onChange={() => toggleIndicator(option.key)} />{option.label}
