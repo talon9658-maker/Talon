@@ -64,7 +64,11 @@ export function ReviewNews({id, articles, refresh}: Readonly<ReviewProps>) {
   </>
 }
 
-interface Heat { ticker: string, asset_id: string, percentile: number | null, current: { events: number } }
+interface Heat { ticker: string, asset_id: string, percentile: number | null, current: { events: number, total: number | null, status: string } }
+const heatStatus: Record<string, string> = {
+  ready: "已就绪", coverage_insufficient: "新闻来源覆盖不足", publication_unknown: "发布时间待确认",
+  scan_limit: "达到扫描上限", warmup: "历史样本积累中", no_watch: "暂无自选资产",
+}
 export function NewsTools({ refresh }: Readonly<{refresh: () => void}>) {
   const sources = useApi<Page<{name: string, status: string, success_at: number}>>("news-sources", 60000)
   const alerts = useApi<Page<{event_id: string, title: string, emitted_at: number}>>("news-alerts", 60000)
@@ -80,10 +84,10 @@ export function NewsTools({ refresh }: Readonly<{refresh: () => void}>) {
     <Panel title="自选新闻热度" note="24 小时">
       <LoadState source={ranking} empty={!active && "暂无关注资产"} />
       {rows.map(row => <Button key={row.asset_id} variant={row === active ? "secondary" : "ghost"} className="justify-between" onClick={() => select(row.asset_id)}>
-        {row.ticker}<span>{row.current.events} 条 · {row.percentile == null ? "样本不足" : "分位 " + row.percentile.toFixed(2)}</span>
+        {row.ticker}<span>{row.current.total == null ? heatStatus[row.current.status] ?? "状态未知" : row.current.events + " 条 · " + (row.percentile == null ? "样本积累中" : "分位 " + row.percentile.toFixed(2))}</span>
       </Button>)}
       <LoadState source={heat} />
-      {heat.data && <p>{active?.ticker} · 基线样本 {heat.data.baseline_samples} / {heat.data.minimum_samples} · {heat.data.status}</p>}
+      {heat.data && <p>{active?.ticker} · 基线样本 {heat.data.baseline_samples} / {heat.data.minimum_samples} · {heatStatus[heat.data.status] ?? "状态未知"}</p>}
       <h3>新闻提醒</h3><LoadState source={alerts} empty={!alerts.data?.data.length && "暂无新闻提醒"} />
       {alertsPage.rows.map(a => <p key={a.event_id} className="wrap-anywhere">{stamp(a.emitted_at)} · {a.title}</p>)}
       {alertsPage.controls}

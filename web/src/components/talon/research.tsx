@@ -56,6 +56,15 @@ function percent(value: string | number | null) {
   return (Number(value) * 100).toFixed(2) + "%"
 }
 
+function horizon(milliseconds: number) {
+  const minutes = Math.round(milliseconds / 60_000)
+  if (minutes < 60) return minutes + " 分钟"
+  const hours = minutes / 60
+  if (hours % 24 === 0) return hours / 24 + " 天"
+  if (Number.isInteger(hours)) return hours + " 小时"
+  return Math.floor(hours) + " 小时 " + minutes % 60 + " 分钟"
+}
+
 export function Research() {
   const [origin, setOrigin] = useState("实时")
   const [group, setGroup] = useState("全部信号")
@@ -76,7 +85,7 @@ export function Research() {
           <TableHead>未到期</TableHead><TableHead>缺失</TableHead><TableHead>平均变化</TableHead><TableHead>平均超额</TableHead>
         </TableRow></TableHeader>
         <TableBody>{page.rows.map((row) => <TableRow key={[row.rule_id, row.version, row.mode, row.sample_group, row.horizon_ms].join(":")}>
-          <TableCell>{row.name} v{row.version} · {row.mode}</TableCell><TableCell>{row.horizon_ms / 3600000}h</TableCell>
+          <TableCell>{row.name} v{row.version} · {row.mode}</TableCell><TableCell>{horizon(row.horizon_ms)}</TableCell>
           <TableCell>{row.covered} / {row.total}</TableCell><TableCell>{row.pending}</TableCell><TableCell>{row.missing}</TableCell>
           <TableCell>{percent(row.average_return)}</TableCell><TableCell>{percent(row.average_excess)}</TableCell>
         </TableRow>)}</TableBody>
@@ -120,7 +129,7 @@ function SignalHistory({ refresh }: Readonly<{ refresh: () => void }>) {
         </details>
         <LoadState source={tracks} empty={!tracks.data?.data.length && "暂无追踪数据"} />
         {tracks.data?.data.map((track) => <div key={track.horizon_ms} className="space-y-1 border-t pt-3">
-          <strong>{track.horizon_ms / 3600000}h · {stamp(track.due_at)}</strong> <Status>{track.status}</Status>
+          <strong>{horizon(track.horizon_ms)} · {stamp(track.due_at)}</strong> <Status>{track.status}</Status>
           <p>区间 {percent(track.return_ratio)} · 超额 {percent(track.excess_return)}</p>
         </div>)}
         <LoadState source={feedback} />
@@ -147,11 +156,11 @@ function SignalDetails({id, tracks, refresh}: Readonly<{id: string, tracks: Trac
           await write(path + "/track-backfills", { horizon_ms: track.horizon_ms, as_of: Date.now() })
           history.refresh()
           refresh()
-        }, "已完成补算")}>补算 {track.horizon_ms / 3600000}h</Button>)}
+        }, "已完成补算")}>补算 {horizon(track.horizon_ms)}</Button>)}
     </div>
     <span role="status">{action.notice}</span>
     <LoadState source={history} empty={!history.data?.data.length && "暂无补算记录"} />
-    {history.data?.data.map(row => <p key={row.id}>{stamp(row.data_as_of)} · {row.result.horizon_ms / 3600000}h · {row.result.status} · {percent(row.result.return_ratio)}</p>)}
+    {history.data?.data.map(row => <p key={row.id}>{stamp(row.data_as_of)} · {horizon(row.result.horizon_ms)} · {row.result.status} · {percent(row.result.return_ratio)}</p>)}
     {history.controls}
   </>
 }

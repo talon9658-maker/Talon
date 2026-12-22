@@ -25,13 +25,19 @@ function AlertRow({ item, busy }: Readonly<{ item: AlertItem, busy: boolean }>) 
   return <article className="flex flex-wrap items-center gap-3 py-4">
     <Status tone={item.severity === "P1" ? "negative" : "warning"}>{item.severity}</Status>
     <div className="min-w-40 flex-1 space-y-1 wrap-anywhere">
-      <Link className="font-medium hover:underline" href={strategy ? "/research?signal=" + item.signal_id : "/radar?anomaly=" + item.trigger_event_id + "#anomalies"}>
-        {item.symbol} · {strategy ? item.name + " v" + item.version : anomalyName(item.kind) + " · " + anomalyReading(item)}
-      </Link>
+      {strategy ? <Link className="font-medium hover:underline" href={"/research?signal=" + item.signal_id}>
+        {item.symbol} · {item.name} v{item.version}
+      </Link> : <button type="button" className="text-left font-medium hover:underline" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+        {item.symbol} · {anomalyName(item.kind)} · {anomalyReading(item)}
+      </button>}
       <p className="text-xs text-muted-foreground">{stamp(alertTime(item))} · {anomalyState(item.condition_state)} · {status}</p>
       {strategy && item.muted_until && <p className="text-xs">静默截止 {stamp(item.muted_until)}</p>}
       <span role="status">{action.notice}</span>
     </div>
+    {!strategy && open && <div className="w-full rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+      <p>触发值 {item.value} · 阈值 {item.threshold} · {anomalyState(item.condition_state)}</p>
+      <p>事件编号 {item.trigger_event_id} · 查看 K 线可回看触发时点</p>
+    </div>}
     <div className="flex flex-wrap gap-1">
       {strategy && <Button size="xs" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>证据与历史</Button>}
       {asset && <Link className="self-center px-2 text-xs underline" href={"/assets?instrument=" + asset.id + "&at=" + alertTime(item)}>查看 K 线</Link>}
