@@ -89,6 +89,32 @@ func (store *Store) Instruments(ctx context.Context, kind market.Kind, after int
 	return store.FilteredInstruments(ctx, CatalogFilter{Kind: kind}, after, limit)
 }
 
+func (store *Store) WatchedSymbols(ctx context.Context, kind market.Kind, limit, offset int) ([]string, int, error) {
+	var total int
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watch w
+		JOIN instrument i ON i.asset_id=w.asset_id
+		WHERE w.watched=1 AND i.kind=? AND i.status='TRADING'`, kind).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := store.db.QueryContext(ctx, `SELECT i.symbol FROM watch w
+		JOIN instrument i ON i.asset_id=w.asset_id
+		WHERE w.watched=1 AND i.kind=? AND i.status='TRADING'
+		ORDER BY i.id LIMIT ? OFFSET ?`, kind, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	symbols := make([]string, 0)
+	for rows.Next() {
+		var symbol string
+		if err := rows.Scan(&symbol); err != nil {
+			return nil, 0, err
+		}
+		symbols = append(symbols, symbol)
+	}
+	return symbols, total, rows.Err()
+}
+
 type CatalogFilter struct {
 	Kind          market.Kind
 	Status        string

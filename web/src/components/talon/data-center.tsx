@@ -49,6 +49,14 @@ const sourceState: Record<string, string> = {
   disabled: "已停用", stale: "已过期", error: "更新失败", pending: "等待刷新", ok: "正常",
 }
 
+const qualityComponent: Record<string, string> = {
+  stream: "行情推送", catalog: "交易目录", snapshot: "行情快照",
+}
+const qualityState: Record<string, string> = {
+  healthy: "正常", stale: "报价过期", offline: "离线", restricted: "访问受限",
+  rate_limited: "请求受限", timeout: "请求超时", error: "更新失败",
+}
+
 function MonitorPool({ reload }: Readonly<{ reload: () => void }>) {
   const requested = useSearchParams().get("symbol")?.trim().toUpperCase() ?? ""
   return <MonitorSelection key={requested} requested={requested} reload={reload} />
@@ -78,7 +86,7 @@ function MonitorSelection({ requested, reload }: { requested: string, reload: ()
     {label: "正式分 · 盘口小时", count: score?.depth_hours, total: score?.minimum_hours},
     {label: "正式分 · 日线", count: score?.days, total: 30},
   ]
-  return <Panel title="监控池" note="自选自动申请 L3 · 深度监控上限 20 个">
+  return <Panel title="监控池" note="监控计划包含所有纳入采集的资产 · L3 才启用深度与正式评分 · L3 上限 20 个">
     <Combobox.Root items={instruments.map(entry => entry.symbol)} value={asset?.symbol ?? null}
       onValueChange={value => { if (value) setSymbol(value) }} autoHighlight>
       <Combobox.InputGroup className="flex items-center gap-2 rounded-md border px-3 focus-within:ring-2 focus-within:ring-ring">
@@ -106,13 +114,14 @@ function MonitorSelection({ requested, reload }: { requested: string, reload: ()
         ...Object.entries(item.markets).map(([key, market]) => [key === "SPOT" ? "现货" : "永续合约", planStates[market.state] ?? "待确认"] as const),
       ]} />
       <div className="space-y-3 border-t pt-3 text-xs tabular-nums">
-        {progress.slice(0, monitored ? progress.length : 1).map(({label, count, total}) => <div key={label}>
+        {progress.slice(0, monitored ? progress.length : 1).map(({label, count, total}) => <div key={label} title={progressHelp[label]}>
           <div className="mb-1 flex justify-between"><span>{label}</span>
             <span>{count == null || !total ? "等待数据" : count + " / " + total + (count >= total ? " · 已达标" : " · 覆盖不足")}</span>
           </div>
           <div className="h-1 rounded bg-muted">{count != null && !!total && <div className="h-full rounded bg-primary" style={{width: Math.min(100, 100 * count / total) + "%"}} />}</div>
         </div>)}
-        {!monitored && <p>主动成交、盘口和评分需要 L3 深度监控。</p>}
+        {!monitored && <p>主动成交、盘口和评分需要 L3 深度监控。L3 名额按申请队列分配。</p>}
+        {monitored && <p className="text-muted-foreground">小时线用于价格趋势，主动成交用于买卖流与分布，盘口用于深度变化。正式评分需分别累积足够小时样本与 30 根日线，进度按此币种显示。</p>}
         {flow.data && flow.data.data.complete < 60 && <p>近一小时成交有缺口，完整窗口形成后可计算筹码分布。</p>}
         {[trend.error, flow.error, book.error, radar.error].filter(Boolean).map((message, index) => <p key={index}>{message}</p>)}
       </div>
@@ -121,6 +130,17 @@ function MonitorSelection({ requested, reload }: { requested: string, reload: ()
       <Link className="text-sm underline" href={"/assets?instrument=" + asset.id}>查看 K 线与历史缺口</Link>
     </>}
   </Panel>
+}
+
+const progressHelp: Record<string, string> = {
+  "已收盘小时线": "历史价格样本，用于趋势与区间分析",
+  "主动成交 · 分钟": "最近一小时内已完整采集的分钟数",
+  "盘口展示 · 档": "当前盘口买卖两侧可展示的档位，持续更新",
+  "参考分 · 历史小时": "形成低置信度参考评分所需的历史小时样本",
+  "正式分 · 大单小时": "正式评分中的大额主动成交因子样本",
+  "正式分 · 分布小时": "正式评分中的成交分布因子样本",
+  "正式分 · 盘口小时": "正式评分中的盘口深度因子样本",
+  "正式分 · 日线": "长期基线需要的日线样本，最多显示 30 天",
 }
 
 function LevelForm({ item, reload }: Readonly<{ item: Plan, reload: () => void }>) {
@@ -159,9 +179,12 @@ export function DataCenter() {
     <Metrics items={[
       ["外部采集", snapshot ? snapshot.ingestion_enabled ? "已开启" : "暂停" : "—"],
       ["在线市场", snapshot ? markets.filter(([, market]) => market.stream === "online").length : "—", "/ " + markets.length],
-      ["监控池", pool.data?.data.length ?? "—", pool.data ? "深度名额剩余 " + Math.max(0, 20 - pool.data.data.filter(item => item.assigned >= 3).length) : "个资产"],
+      ["监控计划", pool.data?.data.length ?? "—", pool.data ? "L3 深度监控 " + pool.data.data.filter(item => item.assigned >= 3).length + " 个 · 名额剩余 " + Math.max(0, 20 - pool.data.data.filter(item => item.assigned >= 3).length) : "个资产"],
       ["未恢复记录", incidents.data?.data.filter((row) => !row.ended_at).length ?? "—"],
     ]} />
+    <p className="-mt-2 text-xs text-muted-foreground">“监控计划”统计已申请采集的资产。“L3 深度监控”只统计已分配深度名额的资产，因此与市场雷达的覆盖币种数可能不同。
+      自选报价在行情流在线时按轮转批次核对，每批最多 20 个交易对，每 15 秒核对最多 50 个自选交易对。自选超过 50 个时会继续轮转，预计最长间隔为向上取整（自选数 ÷ 50）× 15 秒。全市场行情仍由实时推送更新。
+    </p>
     <LoadState source={pool} />
     <div className={split}>
       <Panel title="来源健康" action={<Options label="来源筛选" options={["全部", "行情", "新闻"]} value={filter} onChange={setFilter} />}>
@@ -184,7 +207,7 @@ export function DataCenter() {
     <Panel title="报价质量记录">
       <LoadState source={incidents} empty={!incidents.data?.data.length && "暂无中断记录"} />
       {incidentsPage.rows.map((row) => <div className="flex flex-wrap justify-between gap-2" key={row.id}>
-        <strong>{row.market} · {row.component} · {row.state}</strong>
+        <strong>{row.market === "SPOT" ? "现货" : "永续合约"} · {qualityComponent[row.component] ?? row.component} · {qualityState[row.state] ?? row.state}</strong>
         <span>{stamp(row.started_at)} 至 {row.ended_at ? stamp(row.ended_at) : "当前"}</span>
       </div>)}
       {incidentsPage.controls}

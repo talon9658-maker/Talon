@@ -24,6 +24,7 @@ export interface Quote {
   change_24h: string
   quote_volume: string
   quality: string
+  source?: string
   observed_at: number
 }
 interface Feed {

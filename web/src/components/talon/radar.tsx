@@ -25,7 +25,7 @@ const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFra
 export function Radar() {
   const router = useRouter()
   const { radarOrder: order, setRadarOrder: setOrder, selected } = useWorkspace()
-  const { instruments, quotes, fresh, error } = useMarket()
+  const { instruments, quotes, error } = useMarket()
   const { quadrant, setQuadrant, scope, setScope, model, setModel, selectedIds, setSelectedIds,
     query, setQuery, radarPage, setRadarPage } = useWorkspace().radarFilters
   const radar = useRadar()
@@ -96,7 +96,7 @@ export function Radar() {
   const ranked = ordered.filter(item => item.asset.symbol.includes(query.trim().toUpperCase()) && (quadrant === "全部" || region(item) === quadrant))
   const page = useListPage("现货排行", ranked, JSON.stringify([scope, model, order, quadrant, query]), radarPage, setRadarPage)
   const profiles = Array.from(rows.values()).flatMap(row => row.spot?.profile?.every(value => value != null) ? [row.spot.profile as number[]] : [])
-  const live = entries.filter(item => fresh && item.quote?.quality === "OK")
+  const live = entries.filter(item => item.quote?.quality === "OK")
   const up = live.filter(item => Number(item.quote?.change_24h) > 0).length
   const extra = ["异动强度", "成交额放大", "持仓变化"].includes(order)
   return <>
@@ -117,7 +117,7 @@ export function Radar() {
       ["风险分 ≥ 70", risks.length ? risks.filter(value => value >= 70).length : "—", risks.length ? model + " · 覆盖 " + risks.length + " / " + entries.length : "暂无评分"],
     ]} />
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-      <Panel title="机会与风险" note={"已监控 " + monitored + " · 未监控 " + (entries.length - monitored) + " · 双分齐全 " + points.length + " · 气泡大小为 24h 成交额"} action={
+      <Panel title="机会与风险" note={"雷达数据覆盖 " + monitored + " / " + entries.length + " · 双分齐全 " + points.length + " · 气泡大小为 24h 成交额"} action={
         <Options label="评分模型" options={["参考分", "正式分"]} value={model} onChange={value => { setModel(value); setQuadrant("全部") }} />
       }>
         <div className="flex min-h-72 flex-col justify-center gap-2 text-xs text-muted-foreground">

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -33,6 +34,34 @@ func (client Client) Snapshot(ctx context.Context) ([]market.Ticker, error) {
 	}
 	if len(items) == 0 {
 		return nil, errors.New("Binance returned no valid tickers")
+	}
+	return items, nil
+}
+
+func (client Client) SnapshotSymbols(ctx context.Context, symbols []string) ([]market.Ticker, error) {
+	items := make([]market.Ticker, 0, len(symbols))
+	for start := 0; start < len(symbols); start += 20 {
+		end := min(start+20, len(symbols))
+		encoded, err := json.Marshal(symbols[start:end])
+		if err != nil {
+			return nil, err
+		}
+		var raw []struct {
+			Symbol string `json:"symbol"`
+			Last   string `json:"lastPrice"`
+			Change string `json:"priceChangePercent"`
+			Volume string `json:"quoteVolume"`
+			Close  int64  `json:"closeTime"`
+		}
+		path := "/ticker/24hr?symbols=" + url.QueryEscape(string(encoded))
+		if err := client.get(ctx, path, &raw); err != nil {
+			return nil, err
+		}
+		for _, item := range raw {
+			if row, valid := ticker(item.Symbol, item.Last, item.Change, item.Volume, item.Close); valid {
+				items = append(items, row)
+			}
+		}
 	}
 	return items, nil
 }

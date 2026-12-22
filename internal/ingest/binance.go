@@ -138,6 +138,7 @@ func (retry *catalogBackoff) next(kind market.Kind, err error) time.Duration {
 
 func runStream(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, quotes *market.Quotes, logger *slog.Logger) {
 	var diagnostics quoteQualityRecorder
+	watchOffset := 0
 	watchCtx, cancel := context.WithCancel(ctx)
 	var watcher sync.WaitGroup
 	watcher.Go(func() {
@@ -151,30 +152,73 @@ func runStream(ctx context.Context, kind market.Kind, client binance.Client, sto
 		quotes.StreamStatus(kind, "connecting", "")
 		snapshot, err := client.Snapshot(ctx)
 		if err == nil {
-			quotes.Apply(kind, snapshot, time.Now(), false)
+			quotes.ApplySnapshot(kind, snapshot, time.Now())
 		}
 		if ctx.Err() != nil {
 			return
 		}
 		var failure *binance.HTTPError
+		streamErr := err
 		if !errors.As(err, &failure) || (failure.Status != 451 && failure.Status != 403 && failure.Status != 429 && failure.Status != 418) {
-			err = client.Stream(ctx, func(batch []market.Ticker, received time.Time) {
-				if diagnostics.applyStream(ctx, store, quotes, logger, kind, batch, received) {
+			streamResult := make(chan error, 1)
+			recovered := make(chan struct{}, 1)
+			go func() {
+				streamResult <- client.Stream(ctx, func(batch []market.Ticker, received time.Time) {
+					if diagnostics.applyStream(ctx, store, quotes, logger, kind, batch, received) {
+						select {
+						case recovered <- struct{}{}:
+						default:
+						}
+					}
+				})
+			}()
+			poll := time.NewTicker(15 * time.Second)
+			waiting := true
+			for waiting {
+				select {
+				case streamErr = <-streamResult:
+					waiting = false
+				case <-recovered:
 					backoff = time.Second
+				case <-poll.C:
+				watchOffset = refreshWatchedQuotes(ctx, kind, client, store, quotes, logger, watchOffset)
+				case <-ctx.Done():
+					poll.Stop()
+					return
 				}
-			})
+			}
+			poll.Stop()
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		quotes.StreamStatus(kind, failureStatus(err), reason(err))
-		diagnostics.observe(ctx, store, logger, kind, "stream", failureStatus(err), quoteFailureCode(err), time.Now())
-		logger.Warn("Binance 行情流已断开", "kind", kind, "error", err)
-		if !wait(ctx, retryDelay(err, backoff+time.Duration(rand.Int64N(int64(backoff/2))))) {
+		quotes.StreamStatus(kind, failureStatus(streamErr), reason(streamErr))
+		diagnostics.observe(ctx, store, logger, kind, "stream", failureStatus(streamErr), quoteFailureCode(streamErr), time.Now())
+		logger.Warn("Binance 行情流已断开", "kind", kind, "error", streamErr)
+		if !wait(ctx, retryDelay(streamErr, backoff+time.Duration(rand.Int64N(int64(backoff/2))))) {
 			return
 		}
 		backoff = min(2*backoff, time.Minute)
 	}
+}
+
+func refreshWatchedQuotes(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, quotes *market.Quotes, logger *slog.Logger, offset int) int {
+	const batchSize = 50
+	symbols, total, err := store.WatchedSymbols(ctx, kind, batchSize, offset)
+	if err != nil {
+		logger.Warn("读取自选币种失败，跳过报价核对", "kind", kind, "error", err)
+		return offset
+	}
+	if len(symbols) == 0 {
+		return 0
+	}
+	rows, err := client.SnapshotSymbols(ctx, symbols)
+	if err != nil {
+		logger.Warn("自选币种报价核对失败", "kind", kind, "error", err)
+		return offset
+	}
+	quotes.ApplySnapshot(kind, rows, time.Now())
+	return (offset + len(symbols)) % total
 }
 
 func failureStatus(err error) string {

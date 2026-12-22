@@ -48,6 +48,7 @@ type quoteBook struct {
 	quotes  map[string]Ticker
 	allowed map[string]bool
 	live    map[string]bool
+	source  map[string]string
 }
 
 func NewQuotes() *Quotes {
@@ -57,7 +58,7 @@ func NewQuotes() *Quotes {
 }
 
 func newQuoteBook() *quoteBook {
-	return &quoteBook{state: SourceState{Catalog: "initializing", Stream: "initializing"}, quotes: map[string]Ticker{}, allowed: map[string]bool{}, live: map[string]bool{}}
+	return &quoteBook{state: SourceState{Catalog: "initializing", Stream: "initializing"}, quotes: map[string]Ticker{}, allowed: map[string]bool{}, live: map[string]bool{}, source: map[string]string{}}
 }
 
 func (quotes *Quotes) Sources() map[Kind]SourceState {
@@ -78,6 +79,7 @@ func (quotes *Quotes) Directory(kind Kind, symbols []string) {
 		if !book.allowed[symbol] {
 			delete(book.quotes, symbol)
 			delete(book.live, symbol)
+			delete(book.source, symbol)
 		}
 	}
 }
@@ -138,6 +140,10 @@ func (quotes *Quotes) Apply(kind Kind, rows []Ticker, at time.Time, streaming bo
 		quote.ReceivedAt = stamp
 		book.quotes[quote.Symbol] = quote
 		book.live[quote.Symbol] = streaming
+		book.source[quote.Symbol] = "snapshot"
+		if streaming {
+			book.source[quote.Symbol] = "stream"
+		}
 		if streaming {
 			book.metrics.Applied++
 			book.state.QuoteAt = max(book.state.QuoteAt, quote.ObservedAt)
@@ -151,10 +157,30 @@ func (quotes *Quotes) Apply(kind Kind, rows []Ticker, at time.Time, streaming bo
 	return acceptedFresh
 }
 
+func (quotes *Quotes) ApplySnapshot(kind Kind, rows []Ticker, at time.Time) {
+	quotes.mu.Lock()
+	defer quotes.mu.Unlock()
+	book := quotes.markets[kind]
+	stamp := at.UnixMilli()
+	for _, quote := range rows {
+		if !book.allowed[quote.Symbol] || quote.ObservedAt <= 0 || quote.ObservedAt > stamp {
+			continue
+		}
+		if previous, exists := book.quotes[quote.Symbol]; exists && previous.ObservedAt > quote.ObservedAt {
+			quote = previous
+		}
+		quote.ReceivedAt = stamp
+		book.quotes[quote.Symbol] = quote
+		book.live[quote.Symbol] = false
+		book.source[quote.Symbol] = "snapshot"
+	}
+}
+
 type Quote struct {
 	InstrumentID string `json:"instrument_id"`
 	Kind         Kind   `json:"kind"`
 	Ticker
+	Source  string `json:"source"`
 	Quality string `json:"quality"`
 }
 
@@ -176,10 +202,12 @@ func (quotes *Quotes) Capture(kind Kind, instruments []Instrument, clock func() 
 			continue
 		}
 		quality := "STALE"
-		if book.state.Stream == "online" && book.live[instrument.Symbol] && freshTimestamp(value.ReceivedAt, stamp, 20*time.Second) && freshTimestamp(value.ObservedAt, stamp, QuoteFreshness) && instrument.Status == "TRADING" {
+		streamFresh := book.live[instrument.Symbol] && freshTimestamp(value.ObservedAt, stamp, QuoteFreshness)
+		snapshotFresh := book.source[instrument.Symbol] == "snapshot"
+		if book.state.Stream == "online" && (streamFresh || snapshotFresh) && freshTimestamp(value.ObservedAt, stamp, QuoteFreshness) && freshTimestamp(value.ReceivedAt, stamp, 20*time.Second) && instrument.Status == "TRADING" {
 			quality = "OK"
 		}
-		result = append(result, Quote{InstrumentID: instrument.ID, Kind: kind, Ticker: value, Quality: quality})
+		result = append(result, Quote{InstrumentID: instrument.ID, Kind: kind, Ticker: value, Source: book.source[instrument.Symbol], Quality: quality})
 	}
 	return result, book.state, now
 }

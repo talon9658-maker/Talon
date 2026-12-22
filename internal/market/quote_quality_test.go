@@ -46,3 +46,32 @@ func TestQuoteHealthRequiresFreshAppliedMarketFrame(t *testing.T) {
 		t.Fatal("future frame poisoned the accepted price watermark")
 	}
 }
+
+func TestWatchedQuoteSnapshotKeepsUnchangedPriceVerified(t *testing.T) {
+	quotes := NewQuotes()
+	quotes.Directory(Spot, []string{"BTCUSDT"})
+	now := time.Now().Truncate(time.Millisecond)
+	stamp := now.UnixMilli()
+	quotes.StreamStatus(Spot, "online", "")
+	quotes.ApplySnapshot(Spot, []Ticker{{Symbol: "BTCUSDT", Last: "100", ObservedAt: stamp - 10_000}}, now)
+	rows := quotes.Snapshot(Spot, []Instrument{{ID: "1", Symbol: "BTCUSDT", Status: "TRADING"}}, now.Add(time.Second))
+	if len(rows) != 1 || rows[0].Quality != "OK" || rows[0].Source != "snapshot" || rows[0].Last != "100" {
+		t.Fatalf("recent snapshot should verify an unchanged last price: %+v", rows)
+	}
+	rows = quotes.Snapshot(Spot, []Instrument{{ID: "1", Symbol: "BTCUSDT", Status: "TRADING"}}, now.Add(21*time.Second))
+	if len(rows) != 1 || rows[0].Quality != "STALE" {
+		t.Fatalf("snapshot verification should expire when it is no longer refreshed: %+v", rows)
+	}
+}
+
+func TestSnapshotCannotMakeAnOldExchangeQuoteLookFresh(t *testing.T) {
+	quotes := NewQuotes()
+	quotes.Directory(Spot, []string{"BTCUSDT"})
+	now := time.Now().Truncate(time.Millisecond)
+	quotes.StreamStatus(Spot, "online", "")
+	quotes.ApplySnapshot(Spot, []Ticker{{Symbol: "BTCUSDT", Last: "100", ObservedAt: now.Add(-time.Minute).UnixMilli()}}, now)
+	rows := quotes.Snapshot(Spot, []Instrument{{ID: "1", Symbol: "BTCUSDT", Status: "TRADING"}}, now.Add(time.Second))
+	if len(rows) != 1 || rows[0].Quality != "STALE" {
+		t.Fatalf("old exchange quote must remain stale after a fresh REST response: %+v", rows)
+	}
+}

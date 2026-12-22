@@ -3,6 +3,7 @@ package binance
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -91,5 +92,28 @@ func TestTickerPreservesPriceAndPercentUnits(t *testing.T) {
 	}
 	if _, ok := ticker("BTCUSDT", "0", "2.5", "5", time.Now().UnixMilli()); ok {
 		t.Fatal("accepted zero price")
+	}
+}
+
+func TestSnapshotSymbolsRequestsWatchedAssetsInBoundedBatches(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		var symbols []string
+		if err := json.Unmarshal([]byte(r.URL.Query().Get("symbols")), &symbols); err != nil || len(symbols) == 0 || len(symbols) > 20 {
+			http.Error(w, "invalid symbol batch", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprintf(w, `[{"symbol":%q,"lastPrice":"1","priceChangePercent":"0","quoteVolume":"1","closeTime":%d}]`, symbols[0], time.Now().UnixMilli())
+	}))
+	defer server.Close()
+	client := Client{HTTP: server.Client(), Endpoint: Endpoint{REST: server.URL}}
+	symbols := make([]string, 21)
+	for index := range symbols {
+		symbols[index] = fmt.Sprintf("COIN%dUSDT", index)
+	}
+	rows, err := client.SnapshotSymbols(context.Background(), symbols)
+	if err != nil || requests != 2 || len(rows) != 2 {
+		t.Fatalf("snapshot batches were not bounded: requests=%d rows=%d err=%v", requests, len(rows), err)
 	}
 }

@@ -50,6 +50,17 @@ func TestCatalogAndWatchSurviveReopen(t *testing.T) {
 	if _, err := store.SetWatch(ctx, rows[0].AssetID, false, 0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("watch without revision check: %v", err)
 	}
+	if _, err := store.SetWatch(ctx, rows[1].AssetID, true, 0); err != nil {
+		t.Fatal(err)
+	}
+	first, total, err := store.WatchedSymbols(ctx, market.Spot, 1, 0)
+	if err != nil || total != 2 || len(first) != 1 {
+		t.Fatalf("first watched quote batch: %v / %d / %v", first, total, err)
+	}
+	second, nextTotal, err := store.WatchedSymbols(ctx, market.Spot, 1, 1)
+	if err != nil || nextTotal != total || len(second) != 1 || second[0] == first[0] {
+		t.Fatalf("second watched quote batch did not rotate: %v / %d / %v", second, nextTotal, err)
+	}
 	btc.Tick = "0.1"
 	save(market.Spot, now.Add(time.Second), btc)
 	if err := store.SaveCatalog(ctx, "binance", market.Spot, []market.Listing{btc, btc}, now.Add(2*time.Second)); err == nil {
