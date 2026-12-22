@@ -6,7 +6,7 @@ import { anomalyName } from "@/lib/anomaly"
 import { useApi } from "@/hooks/use-api"
 import { useChartStream } from "@/hooks/use-market"
 import { stamp } from "@/lib/talon"
-import { Bar, CartesianGrid, ComposedChart, Line, ReferenceDot, XAxis, YAxis } from "recharts"
+import { Bar, CartesianGrid, ComposedChart, Line, ReferenceDot, ResponsiveContainer, XAxis, YAxis } from "recharts"
 import { CandleShape, candleRange } from "@/components/crypto/candle-shape"
 import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
@@ -20,15 +20,23 @@ interface CandlesticksProps extends QuoteProps {
   readonly focus?: number
   readonly period: Period
   readonly compact?: boolean
-  readonly average?: boolean
-  readonly ema?: boolean
-  readonly bands?: boolean
+  readonly indicators?: IndicatorKey[]
   readonly events?: { observed_at: number, kind: string }[]
 }
 
 const durations: Record<Period, string> = {
   "5m": "5 分钟", "15m": "15 分钟", "1H": "1 小时", "4H": "4 小时", "1D": "1 天", "1W": "1 周",
 }
+
+const indicatorOptions = [
+  { key: "ma20", label: "MA20" }, { key: "ema20", label: "EMA20" },
+  { key: "ema50", label: "EMA50" }, { key: "ema200", label: "EMA200" },
+  { key: "boll", label: "布林带" }, { key: "rsi14", label: "RSI14" },
+  { key: "macd", label: "MACD" }, { key: "atr14", label: "ATR14" },
+  { key: "volumeMean20", label: "成交量均线20" }, { key: "vwap", label: "日内VWAP" },
+] as const
+type IndicatorKey = typeof indicatorOptions[number]["key"]
+const defaultIndicators: IndicatorKey[] = ["ma20", "ema20", "boll"]
 
 function candleChange(open: number, close: number) {
   if (open <= 0 || !Number.isFinite(close)) return null
@@ -60,11 +68,27 @@ function useBarHistory(key: string, boundary: number, count: number) {
   return history
 }
 
-function Candlesticks({ asset, period, compact, average, ema, bands, events, focus }: CandlesticksProps) {
+function Candlesticks({ asset, period, compact, indicators = defaultIndicators, events, focus }: CandlesticksProps) {
   const { volume } = useWorkspace()
   const key = asset.id + ":" + period
   const [now, setNow] = useState(Date.now)
   const [count, setCount] = useState(compact ? 18 : 120)
+  const [countLoaded, setCountLoaded] = useState(compact)
+  useEffect(() => {
+    if (compact) return
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = Number(localStorage.getItem("talon.candleCount." + period))
+        if ([30, 60, 120, 240].includes(saved)) setCount(saved)
+      } catch { /* Storage may be disabled. */ }
+      setCountLoaded(true)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [compact, period])
+  useEffect(() => {
+    if (compact || !countLoaded) return
+    try { localStorage.setItem("talon.candleCount." + period, String(count)) } catch { /* Storage may be disabled. */ }
+  }, [compact, count, countLoaded, period])
   const [historyEnd, setHistoryEnd] = useState<number | null>(() => {
     if (!focus || focus > now) return null
     const end = liveWindows(asset.id, period, focus - 1).end
@@ -73,7 +97,7 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events, foc
   const snapshot = useChartStream(compact || asset.kind !== "SPOT" ? null : asset.id, period)
   useEffect(() => {
     const tick = () => setNow(Date.now())
-    const timer = window.setInterval(tick, compact ? 5000 : 1000)
+    const timer = window.setInterval(tick, 5000)
     document.addEventListener("visibilitychange", tick)
     return () => {
       window.clearInterval(timer)
@@ -143,27 +167,34 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events, foc
         <YAxis hide={compact} orientation="right" domain={["dataMin", "dataMax"]} width={72}
           axisLine={false} tickLine={false} tickFormatter={axisPrice.format} fontSize={11} />
         {!compact && (
-          <ChartTooltip isAnimationActive={false} cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
+          <ChartTooltip isAnimationActive={false} position={{ x: 8, y: 8 }} cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
             content={({ active, payload }) => {
               const bar: (typeof data)[number] | undefined = payload?.[0]?.payload
               if (!active || !bar?.openClose) return null
               const [open, close] = bar.openClose
               return (
-                <div className="max-w-[min(18rem,75vw)] rounded-lg border bg-popover p-3 text-xs text-popover-foreground tabular-nums shadow-md">
+                <div className="max-w-[min(14rem,60vw)] rounded-lg border bg-popover p-2 text-xs text-popover-foreground tabular-nums shadow-md">
                   <p className="mb-1 font-medium">{duration} · {bar.forming ? "形成中" : "已收盘"} · 北京时间</p>
                   <p>开盘 {bar.label}</p>
                   <p className="mb-2">{bar.forming ? "预计收盘" : "收盘"} {stamp(bar.time + step).slice(0, 16)}</p>
                   <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-right [&_dt]:text-left [&_dt]:text-muted-foreground">
                     <dt>开盘</dt><dd>{price(open)}</dd>
-                    <dt>最高</dt><dd>{price(bar.high)}</dd>
-                    <dt>最低</dt><dd>{price(bar.low)}</dd>
+                    <dt>最高</dt><dd>{bar.high == null ? "—" : price(bar.high)}</dd>
+                    <dt>最低</dt><dd>{bar.low == null ? "—" : price(bar.low)}</dd>
                     <dt>{bar.forming ? "最新价" : "收盘"}</dt><dd>{price(close)}</dd>
                     <dt>涨跌额</dt><dd className={bar.change?.color}>{bar.change && signedPrice(bar.change.amount)}</dd>
                     <dt>涨跌幅</dt><dd className={bar.change?.color}>{bar.change?.text ?? "暂无"}</dd>
                     <dt>成交量</dt><dd>{bar.volume == null ? "—" : volumeLabel(bar.volume)}</dd>
-                    {average && !bar.forming && <><dt>均线 MA20</dt><dd>{bar.mean == null ? "预热中" : price(bar.mean)}</dd></>}
-                    {ema && bar.ema != null && <><dt>指数均线 EMA20</dt><dd>{price(bar.ema)}</dd></>}
-                    {bands && bar.upper != null && bar.lower != null && <><dt>布林带上轨</dt><dd>{price(bar.upper)}</dd><dt>布林带下轨</dt><dd>{price(bar.lower)}</dd></>}
+                    {indicators.includes("ma20") && <><dt>均线 MA20</dt><dd>{bar.mean == null ? "预热中" : price(bar.mean)}</dd></>}
+                    {indicators.includes("ema20") && <><dt>指数均线 EMA20</dt><dd>{bar.ema20 == null ? "预热中" : price(bar.ema20)}</dd></>}
+                    {indicators.includes("ema50") && <><dt>指数均线 EMA50</dt><dd>{bar.ema50 == null ? "预热中" : price(bar.ema50)}</dd></>}
+                    {indicators.includes("ema200") && <><dt>指数均线 EMA200</dt><dd>{bar.ema200 == null ? "预热中" : price(bar.ema200)}</dd></>}
+                    {indicators.includes("boll") && <><dt>布林带上轨</dt><dd>{bar.upper == null ? "预热中" : price(bar.upper)}</dd><dt>布林带下轨</dt><dd>{bar.lower == null ? "预热中" : price(bar.lower)}</dd></>}
+                    {indicators.includes("rsi14") && <><dt>RSI14</dt><dd>{bar.rsi14?.toFixed(2) ?? "预热中"}</dd></>}
+                    {indicators.includes("macd") && <><dt>MACD 柱</dt><dd>{bar.macdHist?.toFixed(5) ?? "预热中"}</dd></>}
+                    {indicators.includes("atr14") && <><dt>ATR14</dt><dd>{bar.atr14 == null ? "预热中" : price(bar.atr14)}</dd></>}
+                    {indicators.includes("volumeMean20") && <><dt>成交量均线20</dt><dd>{bar.volumeMean20?.toLocaleString("zh-CN", { maximumFractionDigits: 5 }) ?? "预热中"}</dd></>}
+                    {indicators.includes("vwap") && <><dt>日内 VWAP</dt><dd>{bar.vwap == null ? "预热中" : price(bar.vwap)}</dd></>}
                   </dl>
                   {!!bar.signals?.length && <p className="mt-2">{bar.signals.join(" · ")}</p>}
                 </div>
@@ -171,10 +202,13 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events, foc
             }} />
         )}
         <Bar dataKey={candleRange} name="K 线" minPointSize={1} isAnimationActive={false} shape={(props) => <CandleShape {...props} />} />
-        {average && <Line dataKey="mean" name="MA20" dot={false} activeDot={false}
+        {indicators.includes("ma20") && <Line dataKey="mean" name="MA20" dot={false} activeDot={false}
           stroke="var(--muted-foreground)" strokeWidth={1.5} isAnimationActive={false} />}
-        {ema && <Line dataKey="ema" stroke="var(--foreground)" strokeDasharray="5 3" dot={false} isAnimationActive={false} />}
-        {bands && ["upper", "lower"].map(key => <Line key={key} dataKey={key} stroke="var(--color-amber-500)" strokeWidth={1} dot={false} isAnimationActive={false} />)}
+        {indicators.includes("ema20") && <Line dataKey="ema20" name="EMA20" stroke="var(--foreground)" strokeDasharray="5 3" dot={false} isAnimationActive={false} />}
+        {indicators.includes("ema50") && <Line dataKey="ema50" name="EMA50" stroke="var(--color-blue-500)" dot={false} isAnimationActive={false} />}
+        {indicators.includes("ema200") && <Line dataKey="ema200" name="EMA200" stroke="var(--color-purple-500)" dot={false} isAnimationActive={false} />}
+        {indicators.includes("boll") && ["upper", "lower"].map(key => <Line key={key} dataKey={key} name={key === "upper" ? "布林上轨" : "布林下轨"} stroke="var(--color-amber-500)" strokeWidth={1} dot={false} isAnimationActive={false} />)}
+        {indicators.includes("vwap") && <Line dataKey="vwap" name="日内 VWAP" stroke="var(--color-cyan-500)" dot={false} isAnimationActive={false} />}
         {data.map(row => row.openClose && !!row.signals?.length && <ReferenceDot key={row.label} x={row.label} y={row.high} r={4} fill="var(--color-amber-500)" stroke="var(--background)" />)}
       </ComposedChart>
     </ChartContainer>
@@ -189,10 +223,16 @@ function Candlesticks({ asset, period, compact, average, ema, bands, events, foc
         <YAxis orientation="right" width={72} tickCount={3} tickLine={false} axisLine={false}
           tickFormatter={new Intl.NumberFormat("zh-CN", { notation: "compact" }).format} />
         <Bar dataKey="volume" name={asset.ticker} fill="var(--muted-foreground)" opacity={0.55} isAnimationActive={false} />
+        {indicators.includes("volumeMean20") && <Line dataKey="volumeMean20" name="成交量均线20" stroke="var(--color-amber-500)" dot={false} isAnimationActive={false} />}
         <ChartTooltip isAnimationActive={false} labelFormatter={label => label + " 北京时间开盘"}
           formatter={value => [volumeLabel(Number(value)), "成交量"]} />
       </ComposedChart>
     </ChartContainer></>}
+    {!compact && (indicators.includes("rsi14") || indicators.includes("macd") || indicators.includes("atr14")) && <div className="grid gap-2 sm:grid-cols-2">
+      {indicators.includes("rsi14") && <div className="h-20 min-w-0 border-t pt-2"><span className="text-xs text-muted-foreground">RSI14 · {latest?.rsi14?.toFixed(2) ?? "预热中"}</span><ResponsiveContainer width="100%" height="100%"><ComposedChart data={data}><Line dataKey="rsi14" stroke="var(--color-violet-500)" dot={false} isAnimationActive={false} /></ComposedChart></ResponsiveContainer></div>}
+      {indicators.includes("macd") && <div className="h-20 min-w-0 border-t pt-2"><span className="text-xs text-muted-foreground">MACD 柱 · {latest?.macdHist?.toFixed(5) ?? "预热中"}</span><ResponsiveContainer width="100%" height="100%"><ComposedChart data={data}><Line dataKey="macdHist" stroke="var(--color-cyan-500)" dot={false} isAnimationActive={false} /></ComposedChart></ResponsiveContainer></div>}
+      {indicators.includes("atr14") && <p className="text-xs text-muted-foreground">ATR14 {latest?.atr14 == null ? "预热中" : price(latest.atr14)} · 衡量平均波动幅度</p>}
+    </div>}
     </> : <p className={compact ? "my-auto text-xs text-muted-foreground" : "grid h-60 place-items-center text-xs text-muted-foreground sm:h-72"}>
       {history.error ?? (history.loading || pending ? "正在读取 K 线…" : "暂无完整 K 线")}
     </p>}
@@ -222,22 +262,49 @@ export function CandlePreview({ asset }: QuoteProps) {
 }
 
 export function CandleChart({ asset, events, focus }: QuoteProps & Pick<CandlesticksProps, "events" | "focus">) {
-  const [ema, setEma] = useState(false)
-  const [bands, setBands] = useState(false)
-  const { period, setPeriod, showAverage, setShowAverage, volume, setVolume } = useWorkspace()
+  const [indicators, setIndicators] = useState<IndicatorKey[]>(defaultIndicators)
+  const [indicatorsLoaded, setIndicatorsLoaded] = useState(false)
+  const { period, setPeriod, volume, setVolume } = useWorkspace()
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem("talon.candleIndicators") ?? "null") as unknown
+        if (Array.isArray(saved)) {
+          const valid = saved.filter((value): value is IndicatorKey => indicatorOptions.some(option => option.key === value))
+          setIndicators(valid.slice(0, 4))
+        }
+      } catch { /* Storage may be disabled or contain old data. */ }
+      setIndicatorsLoaded(true)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [])
+  useEffect(() => {
+    if (!indicatorsLoaded) return
+    try { localStorage.setItem("talon.candleIndicators", JSON.stringify(indicators)) } catch { /* Storage may be disabled. */ }
+  }, [indicators, indicatorsLoaded])
+  function toggleIndicator(key: IndicatorKey) {
+    setIndicators(current => current.includes(key) ? current.filter(value => value !== key)
+      : current.length < 4 ? [...current, key] : current)
+  }
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Options label="图表周期" options={periods} value={period} onChange={setPeriod} />
         <div className="flex flex-wrap gap-1">
-          <Button size="xs" variant={showAverage ? "secondary" : "ghost"} aria-pressed={showAverage}
-            onClick={() => setShowAverage(!showAverage)}>MA20</Button>
-          <Button size="xs" variant={ema ? "secondary" : "ghost"} aria-pressed={ema} onClick={() => setEma(!ema)}>EMA20</Button>
-          <Button size="xs" variant={bands ? "secondary" : "ghost"} aria-pressed={bands} onClick={() => setBands(!bands)}>布林带</Button>
+          <details className="relative">
+            <summary className="cursor-pointer list-none rounded-md border px-2 py-1 text-xs hover:bg-muted">指标 · {indicators.length} / 4</summary>
+            <div className="absolute right-0 z-20 mt-1 grid min-w-44 gap-1 rounded-md border bg-popover p-2 text-popover-foreground shadow-md">
+              {indicatorOptions.map(option => <label key={option.key} className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted">
+                <input type="checkbox" checked={indicators.includes(option.key)} disabled={!indicators.includes(option.key) && indicators.length >= 4}
+                  onChange={() => toggleIndicator(option.key)} />{option.label}
+              </label>)}
+              <p className="px-2 pt-1 text-[10px] text-muted-foreground">最多显示 4 项，设置会自动保存</p>
+            </div>
+          </details>
           <Button size="xs" variant={volume ? "secondary" : "ghost"} aria-pressed={volume} onClick={() => setVolume(!volume)}>成交量</Button>
         </div>
       </div>
-      <Candlesticks key={asset.id + period} asset={asset} period={period} average={showAverage} ema={ema} bands={bands} events={events} focus={focus} />
+      <Candlesticks key={asset.id + period} asset={asset} period={period} indicators={indicators} events={events} focus={focus} />
 
     </>
   )

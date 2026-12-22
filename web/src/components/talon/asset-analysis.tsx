@@ -2,20 +2,24 @@
 
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { BellPlus, Check, Plus } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { BellPlus, Check, ChevronDown, Plus, Search } from "lucide-react"
+import { Combobox } from "@base-ui/react/combobox"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { RadarEvidence } from "./radar"
 import { displayScore, useRadar } from "@/hooks/use-radar"
 import { useApi, useAction } from "@/hooks/use-api"
 import { rememberAnalysis, useMarket, useWorkspace } from "@/hooks/use-workspace"
-import { useEffect } from "react"
+import { useCallback, useEffect } from "react"
 import { stamp, request, type Page } from "@/lib/talon"
-import { Evidence, Heading, Panel, split } from "./desk"
+import { Evidence, Heading, LoadState, Panel, split } from "./desk"
 import { Change, Coin, formatPrice, formatVolume } from "./quote"
 import { CandleChart } from "./trend"
 import { MarketInsights, qualityText } from "./market-insights"
 import type { Anomaly } from "./anomalies"
+import { aggregateBars, steps, type BarResponse, type Period } from "@/lib/bars"
+import { assessDirection } from "@/lib/direction"
 
 async function dayRange(id: string, signal: AbortSignal) {
   const hour = 3600000
@@ -29,7 +33,8 @@ async function dayRange(id: string, signal: AbortSignal) {
 
 export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const { period, select } = useWorkspace()
-  const { current, lastAnalysis, instruments, loading, error, watched, quotes, changeWatch, fresh } = useMarket()
+  const router = useRouter()
+  const { current, lastAnalysis, instruments, loading, error, watched, quotes, changeWatch } = useMarket()
   const id = useSearchParams().get("instrument")
   const requestedTime = Number(useSearchParams().get("at"))
   const focus = Number.isSafeInteger(requestedTime) && requestedTime >= 1500000000000 && requestedTime < 8640000000000000 ? requestedTime : undefined
@@ -57,7 +62,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
     <Link href="/markets" className="underline">查看市场监控</Link>
   </Panel>
   const quote = quotes.get(asset.id)
-  const last = fresh && quote?.quality === "OK" ? Number(quote.last) : null
+  const last = quote?.quality === "OK" ? Number(quote.last) : null
   const bounds = range.data
   const position = bounds && bounds.high > bounds.low && last != null
     ? (last - bounds.low) / (bounds.high - bounds.low) * 100 : null
@@ -91,7 +96,23 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
         <div className="flex items-center gap-3">
           <Coin asset={asset} />
           <div>
-            <h2 className="font-medium">{asset.symbol}</h2>
+            <Combobox.Root items={instruments} value={asset} onValueChange={value => {
+              if (value) { rememberAnalysis(value.symbol); select(value.id); router.replace("/assets?instrument=" + encodeURIComponent(value.id)) }
+            }} itemToStringLabel={item => item.symbol} filter={(item, query) => item.symbol.toLowerCase().includes(query.toLowerCase()) || item.ticker.toLowerCase().includes(query.toLowerCase())} autoHighlight>
+              <Combobox.InputGroup className="flex items-center gap-1">
+                <Combobox.Input aria-label="切换分析币种" placeholder={asset.symbol} className="w-28 bg-transparent font-medium outline-none" />
+                <Combobox.Trigger aria-label="选择分析币种" className="rounded p-1 hover:bg-muted"><ChevronDown className="size-4" /></Combobox.Trigger>
+              </Combobox.InputGroup>
+              <Combobox.Portal><Combobox.Positioner sideOffset={4} className="z-50 w-64">
+                <Combobox.Popup className="rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+                  <div className="flex items-center gap-2 border-b px-2"><Search className="size-4 text-muted-foreground" /><Combobox.Input aria-label="搜索币种" placeholder="搜索币种或交易对" className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
+                  <Combobox.Empty className="px-2 py-3 text-sm text-muted-foreground">没有匹配的交易对</Combobox.Empty>
+                  <Combobox.List className="max-h-72 overflow-auto">{(item: typeof instruments[number]) => <Combobox.Item key={item.id} value={item} className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm data-highlighted:bg-accent">
+                    <Coin asset={item} /><span className="min-w-0 flex-1 truncate">{item.symbol}</span>{item.watched && <span className="text-xs text-muted-foreground">自选</span>}<Combobox.ItemIndicator><Check className="size-4" /></Combobox.ItemIndicator>
+                  </Combobox.Item>}</Combobox.List>
+                </Combobox.Popup>
+              </Combobox.Positioner></Combobox.Portal>
+            </Combobox.Root>
             <strong className="mr-2 inline-block min-w-28 text-xl tabular-nums" title={quote?.last}>{formatPrice(quote?.last, asset.tick)}</strong><Change quote={quote} />
           </div>
         </div>
@@ -115,6 +136,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
           <span role="status">{action.notice}</span>
         </div>
       </Card>
+      <DirectionalGuidance instrumentId={asset.id} />
       <div className={split}>
         <Panel title="价格 K 线" note={focus ? "告警时间 · " + stamp(focus) : triggers.length ? "橙点 · 历史异动" : undefined}>
           <CandleChart key={asset.id + ":" + focus} asset={asset} events={triggers} focus={focus} />
@@ -126,7 +148,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
           <details className="text-xs" open={!!inactive}>
           <summary className="cursor-pointer">{inactive ?? "监控状态与报价精度"}</summary>
           <Evidence items={[
-            ["报价状态", !quote ? "暂无报价" : fresh && quote.quality === "OK" ? "正常" : "已过期"],
+            ["报价状态", !quote ? "暂无报价" : quote.quality === "OK" ? "正常" : "已过期"],
             ["价格步长", asset.tick],
             ["盘口状态", inactive ?? qualityText(quality?.spot.status)],
             ["5 分钟成交覆盖", inactive ? "未采集" : quality ? quality.spot_flow_coverage + " / 5 分钟" : "读取中"],
@@ -144,4 +166,42 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
       <MarketInsights last={last} key={asset.id} id={asset.id} asset={asset.asset_id} monitorHref={monitorHref} inactive={inactive} perpetual={quality?.perpetual_instrument_id} events={triggers} />
     </>
   )
+}
+
+const directionPeriods: Period[] = ["15m", "1H", "4H"]
+
+function DirectionalGuidance({ instrumentId }: Readonly<{ instrumentId: string }>) {
+  const load = useCallback(async (key: string, signal: AbortSignal) => {
+    const now = Date.now()
+    const id = key.slice("direction:".length)
+    const entries = await Promise.all(directionPeriods.map(async period => {
+      const step = steps[period]
+      const end = Math.floor(now / step) * step
+      const from = end - step * 420
+      const query = new URLSearchParams({ instrument_id: id, interval: period.toLowerCase(), from: String(from), to: String(end) })
+      const result = await request<BarResponse>("bars?" + query, { signal })
+      const rows = aggregateBars(result.data, period, from, end).slice(-220)
+      return [period, { rows, asOf: result.as_of }] as const
+    }))
+    return Object.fromEntries(entries) as Record<Period, { rows: ReturnType<typeof aggregateBars>, asOf: number }>
+  }, [])
+  const frames = useApi<Record<Period, { rows: ReturnType<typeof aggregateBars>, asOf: number }>>("direction:" + instrumentId, 60000, load)
+  return <Panel title="多周期方向判断" note="技术指标规则 · 15 分钟 / 1 小时 / 4 小时">
+    <LoadState source={frames} />
+    <div className="grid gap-3 md:grid-cols-3">
+      {directionPeriods.map(period => {
+        const frame = frames.data?.[period]
+        const assessment = frame && assessDirection(frame.rows)
+        return <section key={period} className="min-w-0 rounded-md border p-3">
+          <div className="flex items-center justify-between gap-2"><h3 className="font-medium">{period}</h3>
+            <strong>{assessment?.direction ?? "读取中"}</strong></div>
+          {assessment && <p className="mt-1 text-xs text-muted-foreground">覆盖 {assessment.coverage} / 4 项 · {assessment.confidence == null ? "置信度待计算" : "规则一致度 " + assessment.confidence + "%"}</p>}
+          {assessment?.evidence.length ? <p className="mt-2 text-xs leading-5">支持：{assessment.evidence.map(item => item.label + "（" + item.reading + "）").join("；")}</p> : <p className="mt-2 text-xs text-muted-foreground">方向证据尚未形成</p>}
+          {!!assessment?.opposing.length && <p className="mt-1 text-xs leading-5 text-muted-foreground">反向：{assessment.opposing.map(item => item.label + "（" + item.reading + "）").join("；")}</p>}
+          {assessment && <p className="mt-2 text-xs text-muted-foreground">{assessment.invalidation}</p>}
+          {frame && <p className="mt-1 text-[10px] text-muted-foreground">数据截至 {stamp(frame.asOf)}</p>}
+        </section>
+      })}
+    </div>
+  </Panel>
 }

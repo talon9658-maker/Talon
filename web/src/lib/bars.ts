@@ -1,4 +1,6 @@
 import { message, request, stamp, write } from "./talon"
+import { calculateIndicators } from "./indicators"
+import type { IndicatorBar } from "./indicators"
 
 export const periods = ["5m", "15m", "1H", "4H", "1D", "1W"] as const
 export type Period = typeof periods[number]
@@ -24,10 +26,10 @@ function periodStart(period: Period, time: number) {
   return Math.floor((time - offset) / steps[period]) * steps[period] + offset
 }
 
-function candle(group: Bar[], time: number) {
+function candle(group: Bar[], time: number): IndicatorBar {
   return {
     time, label: stamp(time).slice(0, 16),
-    openClose: [Number(group[0].open), Number(group[group.length - 1].close)],
+    openClose: [Number(group[0].open), Number(group[group.length - 1].close)] as [number, number],
     high: Math.max(...group.map(bar => Number(bar.high))),
     low: Math.min(...group.map(bar => Number(bar.low))),
     volume: group.every(bar => bar.base_volume) ? group.reduce((sum, bar) => sum + Number(bar.base_volume), 0) : null,
@@ -38,8 +40,6 @@ export function aggregateBars(bars: Bar[], period: Period, from: number, to: num
   const step = steps[period]
   const byTime = new Map(bars.filter((bar) => bar.closed).map((bar) => [bar.open_at, bar]))
   const rows = []
-  const closes: number[] = []
-  let ema: number | null = null
   for (let time = from; time < to; time += step) {
     const count = period === "1W" ? 7 : 1
     const group: Bar[] = []
@@ -48,22 +48,12 @@ export function aggregateBars(bars: Bar[], period: Period, from: number, to: num
       if (bar) group.push(bar)
     }
     if (group.length !== count) {
-      closes.length = 0
-      ema = null
       rows.push({ label: stamp(time).slice(0, 16), time, openClose: null, mean: null, volume: null })
       continue
     }
-    const close = Number(group[count - 1].close)
-    closes.push(close)
-    if (closes.length > 20) closes.shift()
-    const mean = closes.length === 20 ? closes.reduce((sum, n) => sum + n, 0) / 20 : null
-    ema = ema == null ? mean : ema + 2 / 21 * (close - ema)
-    const spread = mean == null ? 0 : 2 * Math.sqrt(closes.reduce((sum, n) => sum + (n - mean) ** 2, 0) / 20)
-    rows.push({
-      ...candle(group, time), mean, ema, upper: mean == null ? null : mean + spread, lower: mean == null ? null : mean - spread,
-    })
+    rows.push(candle(group, time))
   }
-  return rows
+  return calculateIndicators(rows)
 }
 
 export interface BarResponse {
@@ -85,7 +75,7 @@ export function liveWindows(id: string, period: Period, now: number) {
 }
 
 // A snapshot is usable only when every interval from the open is present.
-export function formingCandle(window: ReturnType<typeof liveWindows>, now: number, hours?: BarResponse, minutes?: BarResponse) {
+export function formingCandle(window: ReturnType<typeof liveWindows>, now: number, hours?: BarResponse, minutes?: BarResponse): IndicatorBar | null {
   const prefix = hours?.data ?? []
   const tail = minutes?.data ?? []
   if (prefix.length !== (window.split - window.from) / hour || tail.length !== (window.to - window.split) / minute) return null
@@ -96,8 +86,8 @@ export function formingCandle(window: ReturnType<typeof liveWindows>, now: numbe
   return preview([...prefix, ...tail], window.from, observed)
 }
 
-function preview(bars: Bar[], time: number, observed: number) {
-  return { ...candle(bars, time), observed, mean: null, ema: null, upper: null, lower: null }
+function preview(bars: Bar[], time: number, observed: number): IndicatorBar {
+  return { ...candle(bars, time), observed, mean: null, upper: null, lower: null }
 }
 
 export function streamCandle(bar: Bar | undefined, from: number, now: number) {
@@ -130,7 +120,7 @@ export async function loadBars(key: string, signal: AbortSignal, to: number, cou
   const [id, interval] = key.split(":")
   const period = interval as Period
   const step = steps[period]
-  const from = to - step * (count + 19)
+  const from = to - step * (count + 199)
   const source = period === "1W" ? "1d" : period.toLowerCase()
   const pageSize = 500 * (period === "1W" ? day : step)
   const bars: Bar[] = []
