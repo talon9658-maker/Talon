@@ -122,7 +122,7 @@ interface InsightsProps {
   last: number | null
   events: Anomaly[]
   inactive?: string
-  monitorHref: string
+  onConfigureMonitor: () => void
   id: string
   asset: string
   perpetual?: string
@@ -136,7 +136,7 @@ export function qualityText(status?: string) {
   return status ? qualityLabels[status] ?? "数据暂不可用" : "读取中"
 }
 
-export function MarketInsights({ last, id, asset, perpetual, inactive, events, monitorHref }: Readonly<InsightsProps>) {
+export function MarketInsights({ last, id, asset, perpetual, inactive, events, onConfigureMonitor }: Readonly<InsightsProps>) {
   const [window, setWindow] = useState("1h")
   const [tab, setTab] = useState("资金分析")
   const depth = useApi<{data: Book}>(tab === "盘口深度" ? "depth?instrument_id=" + id : null, 5000)
@@ -183,7 +183,7 @@ export function MarketInsights({ last, id, asset, perpetual, inactive, events, m
       </TabsList></div>
       {trading && <Options label="成交窗口" options={["1h", "4h", "24h"]} value={window} onChange={setWindow} />}
     </div>
-    {(trading || tab === "盘口深度") && inactive && <Link href={monitorHref} className="text-sm underline">{inactive} · 查看监控池</Link>}
+    {(trading || tab === "盘口深度") && inactive && <Button variant="link" size="sm" className="h-auto justify-start px-0" onClick={onConfigureMonitor}>{inactive} · 配置监控</Button>}
     {trading && <LoadState source={flow} />}
     <TabsContent value="资金分析" className={columns}>
       <div className="min-w-0">

@@ -3,16 +3,18 @@
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useRouter } from "next/navigation"
-import { BellPlus, Check, ChevronDown, Plus, Search } from "lucide-react"
+import { BellPlus, Check, ChevronDown, Eye, Plus, Save, Search } from "lucide-react"
 import { Combobox } from "@base-ui/react/combobox"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { Card } from "@/components/ui/card"
 import { RadarEvidence } from "./radar"
 import { displayScore, useRadar } from "@/hooks/use-radar"
 import { useApi, useAction } from "@/hooks/use-api"
 import { rememberAnalysis, useMarket, useWorkspace } from "@/hooks/use-workspace"
 import { useCallback, useEffect, useState } from "react"
-import { stamp, request, type Page } from "@/lib/talon"
+import { ApiError, stamp, request, write, type Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Panel, split } from "./desk"
 import { Change, Coin, formatPrice, formatVolume } from "./quote"
 import { CandleChart } from "./trend"
@@ -20,6 +22,19 @@ import { MarketInsights, qualityText } from "./market-insights"
 import type { Anomaly } from "./anomalies"
 import { loadBars, steps, type Period } from "@/lib/bars"
 import { assessDirection } from "@/lib/direction"
+import { describe, type Definition } from "./strategy-tools"
+
+interface StrategyTemplate {
+  id: string
+  name: string
+  note?: string
+  tree: Definition
+}
+
+interface StrategyPreview {
+  symbol: string
+  evidence: { truth: string }
+}
 
 async function dayRange(id: string, signal: AbortSignal) {
   const hour = 3600000
@@ -35,6 +50,8 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const { period, select } = useWorkspace()
   const router = useRouter()
   const [assetPickerOpen, setAssetPickerOpen] = useState(false)
+  const [monitorOpen, setMonitorOpen] = useState(false)
+  const [alertOpen, setAlertOpen] = useState(false)
   const { current, lastAnalysis, instruments, loading, error, watched, quotes, changeWatch } = useMarket()
   const id = useSearchParams().get("instrument")
   const requestedTime = Number(useSearchParams().get("at"))
@@ -87,7 +104,6 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
     }
   }
   const limited = asset.watched && watched.length === 1
-  const monitorHref = "/data?symbol=" + encodeURIComponent(asset.symbol) + "#pool"
   return (
     <>
       <Heading title="币种分析" note={"现货 · " + period + " · " + stamp(quote?.observed_at)} action={
@@ -142,7 +158,7 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
         <Panel title="价格 K 线" note={focus ? "告警时间 · " + stamp(focus) : triggers.length ? "橙点 · 历史异动" : undefined}>
           <CandleChart key={asset.id + ":" + focus} asset={asset} events={triggers} focus={focus} />
         </Panel>
-        <Panel title="综合分析" className="gap-3" action={<Link className="text-xs underline" href={monitorHref}>{inactive ? "查看监控池" : "数据质量"}</Link>}>
+        <Panel title="综合分析" className="gap-3" action={<Button size="xs" variant="ghost" onClick={() => setMonitorOpen(true)}>监控配置</Button>}>
           {summary.length > 0 && <p className="border-l-2 border-primary pl-3 text-sm leading-6 tabular-nums">{summary.join("。") + "。"}</p>}
           {score && !inactive && <RadarEvidence row={score} />}
           {radar.error && <p role="alert">{radar.error}</p>}
@@ -158,18 +174,135 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
           </details>
           {contract.error && <p role="alert">{contract.error}</p>}
           {plan.error && <p role="alert">{plan.error}</p>}
-          <Button className="mt-auto" variant="outline" nativeButton={false} render={<Link href={"/strategies?instrument=" + asset.id} />}>
-            <BellPlus />预览预警
+          <Button className="mt-auto" variant="outline" onClick={() => setAlertOpen(true)}>
+            <BellPlus />配置预警
           </Button>
         </Panel>
       </div>
       {events.error && <p role="alert">{events.error}</p>}
-      <MarketInsights last={last} key={asset.id} id={asset.id} asset={asset.asset_id} monitorHref={monitorHref} inactive={inactive} perpetual={quality?.perpetual_instrument_id} events={triggers} />
+      <MarketInsights last={last} key={asset.id} id={asset.id} asset={asset.asset_id} onConfigureMonitor={() => setMonitorOpen(true)} inactive={inactive} perpetual={quality?.perpetual_instrument_id} events={triggers} />
+      <MonitorConfigDialog open={monitorOpen} onOpenChange={setMonitorOpen} asset={asset} plan={monitor} reload={() => { plan.refresh(); radar.refresh() }} />
+      <AlertConfigDialog open={alertOpen} onOpenChange={setAlertOpen} asset={asset} />
     </>
   )
 }
 
 const directionPeriods: Period[] = ["15m", "1H", "4H"]
+
+interface MonitorConfigDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  asset: { id: string, symbol: string, asset_id: string }
+  plan?: { requested: number, assigned: number }
+  reload: () => void
+}
+
+function MonitorConfigDialog({ open, onOpenChange, asset, plan, reload }: Readonly<MonitorConfigDialogProps>) {
+  const action = useAction()
+  const [level, setLevel] = useState("")
+  const currentLevel = level || "L" + (plan?.requested ?? 1)
+  const status = plan?.assigned != null && plan.assigned >= 3
+    ? "L3 深度监控已分配"
+    : plan?.requested != null && plan.requested >= 3
+      ? "L3 已申请，等待名额"
+      : "当前未开启 L3 深度监控"
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+      <DialogHeader>
+        <DialogTitle>{asset.symbol} · 监控配置</DialogTitle>
+        <DialogDescription>在当前币种分析页面调整采集等级，保存后自动刷新监控状态。</DialogDescription>
+      </DialogHeader>
+      <div className="space-y-4">
+        <div className="rounded-md border p-3 text-sm">
+          <p className="font-medium">{status}</p>
+          <p className="mt-1 text-xs text-muted-foreground">当前申请 L{plan?.requested ?? "—"} · 已分配 L{plan?.assigned ?? "—"}</p>
+        </div>
+        <label className="grid gap-1 text-xs text-muted-foreground">监控等级
+          <select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={currentLevel} onChange={(event) => setLevel(event.target.value)}>
+            {["L1", "L2", "L3", "L4"].map((value) => <option key={value}>{value}</option>)}
+          </select>
+        </label>
+        <p className="text-xs leading-5 text-muted-foreground">L3 才会申请主动成交、盘口深度和正式评分采集名额。名额不足时会进入申请队列。</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button disabled={action.busy} onClick={() => action.run(async () => {
+            await write("monitor-pool/" + asset.asset_id + "/" + currentLevel.slice(1), undefined, "PUT")
+            reload()
+          }, "监控等级已保存")}><Save />保存监控等级</Button>
+          <span role="status" className="text-sm text-muted-foreground">{action.notice}</span>
+        </div>
+      </div>
+    </DialogContent>
+  </Dialog>
+}
+
+const previewTruth: Record<string, string> = { TRUE: "满足", FALSE: "未满足", UNKNOWN: "数据不足" }
+
+interface AlertConfigDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  asset: { id: string, symbol: string }
+}
+
+function AlertConfigDialog({ open, onOpenChange, asset }: Readonly<AlertConfigDialogProps>) {
+  const templates = useApi<{ data: StrategyTemplate[] }>(open ? "strategy-templates" : null)
+  const action = useAction()
+  const [templateId, setTemplateId] = useState("")
+  const [name, setName] = useState("")
+  const [preview, setPreview] = useState<StrategyPreview>()
+  const template = templates.data?.data.find((item) => item.id === templateId) ?? templates.data?.data[0]
+  const strategyName = name.trim() || (template ? template.name + " · " + asset.symbol : "")
+  const tree = template ? { ...template.tree, scope: "static", instrument_ids: [asset.id] } : undefined
+  async function previewAlert() {
+    if (!tree) return
+    await action.run(async () => {
+      const result = await write<{ data: StrategyPreview[] }>("strategies/preview", { tree, instrument_ids: [asset.id] })
+      setPreview(result.data[0])
+    }, "已完成当前币种预览")
+  }
+  async function saveAlert() {
+    if (!tree || !strategyName) return
+    await action.run(async () => {
+      try {
+        await write("strategies", { name: strategyName, tree })
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) throw new Error("预警名称已存在，请换一个名称")
+        throw error
+      }
+      onOpenChange(false)
+    }, "预警草稿已保存")
+  }
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-lg">
+      <DialogHeader>
+        <DialogTitle>{asset.symbol} · 预警配置</DialogTitle>
+        <DialogDescription>选择一个预警模板并限定到当前币种，保存后可在预警中心继续编辑。</DialogDescription>
+      </DialogHeader>
+      <LoadState source={templates} />
+      {template && <div className="space-y-4">
+        <label className="grid gap-1 text-xs text-muted-foreground">预警模板
+          <select className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" value={templateId || template.id} onChange={(event) => { setTemplateId(event.target.value); setPreview(undefined) }}>
+            {(templates.data?.data ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs text-muted-foreground">预警名称
+          <Input className="h-9 text-foreground" value={name || template.name + " · " + asset.symbol} onChange={(event) => setName(event.target.value)} />
+        </label>
+        {template.note && <p className="text-xs leading-5 text-muted-foreground">{template.note}</p>}
+        <div className="rounded-md border p-3 text-sm">
+          <p className="font-medium">当前触发条件</p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">{describe(template.tree.root)}</p>
+          <p className="mt-2 text-xs text-muted-foreground">检查时机 {template.tree.clock.replace("close:", "")} 收盘 · 连续确认 {template.tree.confirm_windows} 次</p>
+        </div>
+        {preview && <p className="rounded-md bg-muted p-3 text-sm">{asset.symbol} 当前预览结果 · {previewTruth[preview.evidence.truth] ?? preview.evidence.truth}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={action.busy} onClick={() => void previewAlert()}><Eye />预览当前币种</Button>
+          <Button disabled={action.busy} onClick={() => void saveAlert()}><Save />保存预警草稿</Button>
+        </div>
+        <span role="status" className="text-sm text-muted-foreground">{action.notice}</span>
+      </div>}
+    </DialogContent>
+  </Dialog>
+}
 
 export function DirectionalGuidance({ instrumentId }: Readonly<{ instrumentId: string }>) {
   const load = useCallback(async (key: string, signal: AbortSignal) => {
