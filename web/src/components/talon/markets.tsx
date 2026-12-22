@@ -35,13 +35,15 @@ export function Markets() {
   const valid = rows.flatMap(asset => {
     const quote = quotes.get(asset.id)
     if (asset.status !== "TRADING" || (!fresh && !usingSnapshot) || quote?.quality !== "OK") return []
+    if (!quote.last?.trim() || !Number.isFinite(Number(quote.last)) || Number(quote.last) <= 0) return []
     if (!quote.change_24h?.trim() || !Number.isFinite(Number(quote.change_24h))) return []
+    if (!quote.quote_volume?.trim() || !Number.isFinite(Number(quote.quote_volume)) || Number(quote.quote_volume) < 0) return []
     return [{asset, change: Number(quote.change_24h), volume: Number(quote.quote_volume)}]
   })
   const direction = view === "涨幅榜" ? 1 : view === "跌幅榜" ? -1 : 0
   const ranked = direction ? valid.filter(item => item.change * direction > 0)
     .sort((a, b) => (b.change - a.change) * direction || a.asset.symbol.localeCompare(b.asset.symbol))
-    .map(item => item.asset) : rows
+    .map(item => item.asset) : valid.map(item => item.asset)
   const page = useListPage("现货市场", ranked, view + query)
   const ids = page.rows.map(asset => asset.id).join(",")
   const trends = useApi(view === "列表" && ids ? "bars/trends?ids=" + ids : null, 60000, loadTrends)
@@ -63,7 +65,7 @@ export function Markets() {
         </div>
       </div>
       <MarketOverview query={query} />
-      <Panel title="现货市场" note={"已关注 " + watched.length + " 个资产"} action={
+      <Panel title="现货市场" note={"仅展示有效报价 · 已关注 " + watched.length + " 个资产"} action={
         <div className="relative w-full sm:w-56">
           <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground" />
           <Input type="search" value={query} onChange={event => setQuery(event.target.value)}
@@ -95,8 +97,8 @@ export function Markets() {
               </TableRow>
             })}</TableBody>
           </Table>
-          {rows.length > 0 && !ranked.length && <p role="status" className="py-4 text-center text-sm text-muted-foreground">
-            {!valid.length ? "等待有效行情" : direction > 0 ? "暂无上涨交易对" : "暂无下跌交易对"}
+          {valid.length > 0 && !ranked.length && <p role="status" className="py-4 text-center text-sm text-muted-foreground">
+            {direction > 0 ? "暂无上涨交易对" : "暂无下跌交易对"}
           </p>}
         </> : view === "热力图" ? (heat.length ? <ResponsiveContainer width="100%" height={460}>
           <Treemap data={heat} dataKey="volume" isAnimationActive={false} content={({depth, index, x, y, width, height}) => {
@@ -176,6 +178,9 @@ export function Markets() {
             })}
           </TableBody>
         </Table></>}
+        {rows.length > 0 && !valid.length && <p role="status" className="py-6 text-center text-sm text-muted-foreground">
+          {error ?? "等待有效行情"} · 当前匹配币种暂无有效报价，报价更新后自动显示
+        </p>}
         {!rows.length && <div role="status" className="py-6 text-center text-muted-foreground">{error ?? (loading ? "读取中…" : pool.length ? "未找到匹配资产" : "交易目录为空")}<Button variant="link" onClick={refresh}>刷新目录</Button><Button variant="link" onClick={() => setQuery("")}>清空搜索</Button></div>}
       </Panel>
     </>
