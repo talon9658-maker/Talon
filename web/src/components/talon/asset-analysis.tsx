@@ -11,7 +11,7 @@ import { RadarEvidence } from "./radar"
 import { displayScore, useRadar } from "@/hooks/use-radar"
 import { useApi, useAction } from "@/hooks/use-api"
 import { rememberAnalysis, useMarket, useWorkspace } from "@/hooks/use-workspace"
-import { useCallback, useEffect } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { stamp, request, type Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Panel, split } from "./desk"
 import { Change, Coin, formatPrice, formatVolume } from "./quote"
@@ -34,6 +34,7 @@ async function dayRange(id: string, signal: AbortSignal) {
 export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
   const { period, select } = useWorkspace()
   const router = useRouter()
+  const [assetPickerOpen, setAssetPickerOpen] = useState(false)
   const { current, lastAnalysis, instruments, loading, error, watched, quotes, changeWatch } = useMarket()
   const id = useSearchParams().get("instrument")
   const requestedTime = Number(useSearchParams().get("at"))
@@ -96,12 +97,12 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
         <div className="flex items-center gap-3">
           <Coin asset={asset} />
           <div>
-            <Combobox.Root items={instruments} value={asset} onValueChange={value => {
+            <Combobox.Root items={instruments} value={asset} onOpenChange={setAssetPickerOpen} onValueChange={value => {
               if (value) { rememberAnalysis(value.symbol); select(value.id); router.replace("/assets?instrument=" + encodeURIComponent(value.id)) }
             }} itemToStringLabel={item => item.symbol} filter={(item, query) => item.symbol.toLowerCase().includes(query.toLowerCase()) || item.ticker.toLowerCase().includes(query.toLowerCase())} autoHighlight>
               <Combobox.InputGroup className="flex items-center gap-1">
                 <Combobox.Input aria-label="切换分析币种" placeholder={asset.symbol} className="w-28 bg-transparent font-medium outline-none" />
-                <Combobox.Trigger aria-label="选择分析币种" className="rounded p-1 hover:bg-muted"><ChevronDown className="size-4" /></Combobox.Trigger>
+                <Combobox.Trigger aria-label="选择分析币种" className="rounded p-1 hover:bg-muted"><ChevronDown className={"size-4 transition-transform duration-150 " + (assetPickerOpen ? "rotate-180" : "")} /></Combobox.Trigger>
               </Combobox.InputGroup>
               <Combobox.Portal><Combobox.Positioner sideOffset={4} className="z-50 w-64">
                 <Combobox.Popup className="rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
