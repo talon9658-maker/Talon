@@ -15,6 +15,7 @@ import { useWorkspace } from "@/hooks/use-workspace"
 import { gain, loss } from "./desk"
 import { Options } from "./filters"
 import type { QuoteProps } from "./quote"
+import { CandleTooltip } from "./candle-tooltip"
 
 interface CandlesticksProps extends QuoteProps {
   readonly focus?: number
@@ -75,6 +76,7 @@ export function Candlesticks({ asset, period, compact, indicators = defaultIndic
   const [now, setNow] = useState(Date.now)
   const [count, setCount] = useState(compact ? 18 : 120)
   const [countLoaded, setCountLoaded] = useState(Boolean(compact))
+  const [tooltipPortal, setTooltipPortal] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
     if (compact) return
     const timer = window.setTimeout(() => {
@@ -158,8 +160,9 @@ export function Candlesticks({ asset, period, compact, indicators = defaultIndic
         <span>{live ? "最新价" : "收盘价"} {price(latest.openClose[1])}</span>
       </span>}
     </div>}
+    <div className="relative w-full">
     <ChartContainer config={{}} aria-hidden={compact} aria-label={compact ? undefined : asset.symbol + " 每根 " + duration + " K 线，价格单位 USDT"}
-      className={compact ? "h-12 w-full aspect-auto" : "h-60 w-full aspect-auto sm:h-72"}>
+      className={compact ? "h-12 w-full aspect-auto" : "h-60 w-full touch-pan-y aspect-auto sm:h-72"}>
       <ComposedChart data={data} accessibilityLayer={!compact} barCategoryGap={count > 120 ? "8%" : "15%"} barGap="-100%"
         margin={{ top: 5, right: 1, bottom: 3, left: compact ? 1 : 9 }}>
         {!compact && <CartesianGrid vertical={false} strokeDasharray="4 4" />}
@@ -168,13 +171,17 @@ export function Candlesticks({ asset, period, compact, indicators = defaultIndic
         <YAxis hide={compact} orientation="right" domain={["dataMin", "dataMax"]} width={72}
           axisLine={false} tickLine={false} tickFormatter={axisPrice.format} fontSize={11} />
         {!compact && (
-          <ChartTooltip isAnimationActive={false} position={{ x: 8, y: 8 }} allowEscapeViewBox={{ x: true, y: true }} cursor={{ fill: "var(--muted)", fillOpacity: 0.6 }}
-            content={({ active, payload }) => {
+          <CandleTooltip portal={tooltipPortal} count={data.length}
+            content={({ active, payload }, layout) => {
               const bar: (typeof data)[number] | undefined = payload?.[0]?.payload
               if (!active || !bar?.openClose) return null
               const [open, close] = bar.openClose
+              const small = layout.width <= 176
               return (
-                <div className="max-h-[10rem] w-[min(11rem,calc(100vw-2rem))] overflow-y-auto rounded-md border bg-popover p-1 text-[10px] leading-3 text-popover-foreground tabular-nums shadow-md sm:max-h-none sm:w-auto sm:max-w-[min(14rem,60vw)] sm:rounded-lg sm:p-2 sm:text-xs sm:leading-normal">
+                <div role="tooltip" aria-label="K 线数据" onMouseMove={event => event.stopPropagation()} onTouchMove={event => event.stopPropagation()}
+                  className={"w-full overflow-y-auto border bg-popover text-popover-foreground tabular-nums shadow-md [overflow-wrap:anywhere] "
+                    + (small ? "rounded-md p-1 text-[10px] leading-3 [&_dl]:gap-y-0.5" : "rounded-lg p-2 text-xs leading-normal")
+                    + (small && layout.placement === "below" ? " max-h-[10rem]" : "")}>
                   <p className="mb-1 font-medium">{duration} · {bar.forming ? "形成中" : "已收盘"} · 北京时间</p>
                   <p>开盘 {bar.label}</p>
                   <p className="mb-2">{bar.forming ? "预计收盘" : "收盘"} {stamp(bar.time + step).slice(0, 16)}</p>
@@ -213,6 +220,8 @@ export function Candlesticks({ asset, period, compact, indicators = defaultIndic
         {data.map(row => row.openClose && !!row.signals?.length && <ReferenceDot key={row.label} x={row.label} y={row.high} r={4} fill="var(--color-amber-500)" stroke="var(--background)" />)}
       </ComposedChart>
     </ChartContainer>
+    {!compact && <div ref={setTooltipPortal} className="[&_.recharts-tooltip-wrapper[style*='visibility:_hidden']]:hidden" />}
+    </div>
     {!compact && (volume || indicators.includes("volumeMean20")) && <>
     <div className="flex flex-wrap justify-between gap-1 text-xs text-muted-foreground tabular-nums">
       <span>每根成交量（{asset.ticker}）</span>
