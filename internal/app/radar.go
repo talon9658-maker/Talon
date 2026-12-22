@@ -448,6 +448,12 @@ func radarHistory(ctx context.Context, store *storage.Store, id int64, now time.
 	current := prior[len(prior)-1]
 	var flowPrior, narrowPrior, sellPrior []float64
 	for _, row := range prior {
+		if row.LargeNet != nil {
+			spot.LatestFlowHour = row.OpenAt + hour
+		}
+		if row.Width != nil {
+			spot.LatestProfileHour = row.OpenAt + hour
+		}
 		if row.OpenAt == end-hour {
 			continue
 		}

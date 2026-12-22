@@ -272,6 +272,7 @@ export function RadarEvidence({ row }: Readonly<{ row: RadarRow }>) {
     </div>}
     {spot && <details className="mt-2 text-xs" open={score.value == null}>
       <summary className="cursor-pointer">正式分采集进度</summary>
+      <p className="mt-2 text-muted-foreground">正式分有效权重覆盖 {Math.round(spot[kind].coverage * 100)}% · 历史样本达到门槛且当前因子可用后计入覆盖</p>
       <Sampling spot={spot} />
       <Evidence items={spot[kind].factors.map(factor => [factorLabels[factor.key], progress[factor.key] + (factor.score != null ? " · 已就绪" : " · 采样中")] as const)} />
     </details>}

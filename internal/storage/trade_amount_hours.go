@@ -16,13 +16,19 @@ func (store *Store) SamplingProgress(ctx context.Context, id, asOf int64, spot *
 	if err != nil {
 		return err
 	}
+	spot.BaselineHours, spot.BaselineTrades, spot.BaselineGapHour = 0, 0, 0
+	spot.BaselineWindowHours = len(history)
 	for i := len(history) - 1; i >= 0; i-- {
 		end -= step
 		if history[i].OpenAt != end {
+			spot.BaselineGapHour = end
 			break
 		}
 		spot.BaselineHours++
 		spot.BaselineTrades += history[i].Count
+	}
+	if spot.BaselineHours < 24 && spot.BaselineGapHour == 0 {
+		spot.BaselineGapHour = asOf - asOf%step - int64(spot.BaselineHours+1)*step
 	}
 	spot.SampledAt = asOf
 	return store.db.QueryRowContext(ctx, `SELECT coalesce(max(open_at),0),coalesce(max(CASE WHEN status='GAP' THEN open_at END),0),

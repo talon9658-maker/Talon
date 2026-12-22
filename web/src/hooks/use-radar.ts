@@ -11,6 +11,10 @@ export interface SpotRadar {
   sampled_at: number
   recovered_trades: number
   baseline_hours: number
+  baseline_window_hours?: number
+  baseline_gap_hour?: number
+  latest_flow_hour?: number
+  latest_profile_hour?: number
   baseline_trades: number
   last_gap?: number
   last_minute?: number

@@ -5,27 +5,31 @@ import "strconv"
 const SpotPreviewMinimum = 24
 
 type SpotRadar struct {
-	SampledAt          int64       `json:"sampled_at"`
-	RecoveredTrades    int64       `json:"recovered_trades"`
-	BaselineHours      int         `json:"baseline_hours"`
-	BaselineTrades     int64       `json:"baseline_trades"`
-	LastGap            int64       `json:"last_gap,omitempty"`
-	LastMinute         int64       `json:"last_minute,omitempty"`
-	DepthBPS           int         `json:"depth_bps"`
-	DepthStatus        string      `json:"depth_status"`
-	DepthReady         bool        `json:"depth_ready"`
-	Profile            [6]*float64 `json:"profile"`
-	Opportunity        RadarScore  `json:"opportunity"`
-	Risk               RadarScore  `json:"risk"`
-	PreviewOpportunity RadarScore  `json:"preview_opportunity"`
-	PreviewRisk        RadarScore  `json:"preview_risk"`
-	PreviewSamples     int         `json:"preview_samples"`
-	PreviewMinimum     int         `json:"preview_minimum"`
-	Days               int         `json:"days"`
-	FlowHours          int         `json:"flow_hours"`
-	ProfileHours       int         `json:"profile_hours"`
-	DepthHours         int         `json:"depth_hours"`
-	MinimumHours       int         `json:"minimum_hours"`
+	SampledAt           int64       `json:"sampled_at"`
+	RecoveredTrades     int64       `json:"recovered_trades"`
+	BaselineHours       int         `json:"baseline_hours"`
+	BaselineWindowHours int         `json:"baseline_window_hours"`
+	BaselineGapHour     int64       `json:"baseline_gap_hour,omitempty"`
+	LatestFlowHour      int64       `json:"latest_flow_hour,omitempty"`
+	LatestProfileHour   int64       `json:"latest_profile_hour,omitempty"`
+	BaselineTrades      int64       `json:"baseline_trades"`
+	LastGap             int64       `json:"last_gap,omitempty"`
+	LastMinute          int64       `json:"last_minute,omitempty"`
+	DepthBPS            int         `json:"depth_bps"`
+	DepthStatus         string      `json:"depth_status"`
+	DepthReady          bool        `json:"depth_ready"`
+	Profile             [6]*float64 `json:"profile"`
+	Opportunity         RadarScore  `json:"opportunity"`
+	Risk                RadarScore  `json:"risk"`
+	PreviewOpportunity  RadarScore  `json:"preview_opportunity"`
+	PreviewRisk         RadarScore  `json:"preview_risk"`
+	PreviewSamples      int         `json:"preview_samples"`
+	PreviewMinimum      int         `json:"preview_minimum"`
+	Days                int         `json:"days"`
+	FlowHours           int         `json:"flow_hours"`
+	ProfileHours        int         `json:"profile_hours"`
+	DepthHours          int         `json:"depth_hours"`
+	MinimumHours        int         `json:"minimum_hours"`
 }
 
 // Preview scores use only closed spot candles and never feed the full model.

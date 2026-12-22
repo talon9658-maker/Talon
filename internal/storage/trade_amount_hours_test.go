@@ -67,3 +67,40 @@ func TestTradeAmountCheckpointIsAtomicVisibleAndRetainedAcrossReopen(t *testing.
 		t.Fatalf("checkpoint expiry %d, %v", earliest, err)
 	}
 }
+
+func TestSamplingProgressExplainsMissingBaselineAndResetsSnapshot(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "sampling.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	end := time.Now().Truncate(time.Hour).UnixMilli()
+	const hour = int64(3600000)
+	listing := market.Listing{AssetKey: "binance:BTC", Ticker: "BTC", Symbol: "BTCUSDT", Status: "TRADING", Tick: "0.01", Step: "0.001", Multiplier: "1"}
+	if err := store.SaveCatalog(ctx, "binance", market.Spot, []market.Listing{listing}, time.UnixMilli(end)); err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []int64{5, 3, 2, 1} {
+		item := market.TradeAmountHour{OpenAt: end - offset*hour, Count: 300, Bins: map[int]int64{30: 300}}
+		minute := market.TradeMinute{OpenAt: item.OpenAt + hour - 60000, AvailableAt: item.OpenAt + hour + 1, Status: "OK"}
+		if err := store.SaveTradeProgress(ctx, 1, minute, &item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var spot market.SpotRadar
+	for range 2 {
+		if err := store.SamplingProgress(ctx, 1, end+1, &spot); err != nil {
+			t.Fatal(err)
+		}
+		if spot.BaselineHours != 3 || spot.BaselineWindowHours != 4 || spot.BaselineGapHour != end-4*hour || spot.BaselineTrades != 900 {
+			t.Fatalf("incorrect sampling diagnosis: %+v", spot)
+		}
+	}
+	if err := store.SamplingProgress(ctx, 1, end, &spot); err != nil {
+		t.Fatal(err)
+	}
+	if spot.BaselineHours != 0 || spot.BaselineGapHour != end-hour {
+		t.Fatalf("unpublished hour counted: %+v", spot)
+	}
+}
