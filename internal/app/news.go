@@ -17,6 +17,7 @@ import (
 )
 
 func registerNews(mux *http.ServeMux, store *storage.Store) {
+	registerNewsTranslation(mux, store)
 	registerNewsCorroboration(mux, store)
 	var newsHeatQuery sync.Mutex
 	mux.HandleFunc("GET /api/v1/news-heat/ranking", func(writer http.ResponseWriter, request *http.Request) {

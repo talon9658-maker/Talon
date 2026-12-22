@@ -1,19 +1,19 @@
 "use client"
 
 import { useState } from "react"
-import { ExternalLink } from "lucide-react"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { useMarket } from "@/hooks/use-workspace"
 import { useApi } from "@/hooks/use-api"
 import { stamp, type Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Panel, split } from "./desk"
 import { Options, useListPage } from "./filters"
 import { NewsTools, ReviewNews } from "./news-tools"
+import { NewsTranslation, type NewsArticle } from "./news-translation"
 
 interface EventItem {
   id: string
   category: string
-  articles: { title: string, title_zh?: string, summary_zh?: string, url: string, revision_id: string, published_at: number, source: string }[]
+  articles: NewsArticle[]
   assessment: { credibility: number, importance: number | null, direction: string, reason: string }
 }
 
@@ -30,7 +30,6 @@ export function News() {
   const items = feed.data?.data ?? []
   const page = useListPage("最新事件", items, path)
   const event = page.rows.find((item) => item.id === selected) ?? page.rows[0]
-  const articles = useListPage("事件原文", event?.articles, event?.id)
   const matches = useApi<Page<unknown> & { window_minutes: number }>(event ? "news-events/" + event.id + "/anomalies" : null, 60000)
   return <>
     <Heading title="新闻中心" note="资产新闻与宏观动态" tag={stamp(feed.data?.as_of)} />
@@ -52,20 +51,12 @@ export function News() {
         {page.controls}
       </Panel>
       <Dialog open={detailOpen && !!event} onOpenChange={setDetailOpen}>
-        {event && <DialogContent className="max-h-[90dvh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{event.articles[0]?.title_zh ?? event.articles[0]?.title ?? "事件详情"}</DialogTitle>
-          <DialogDescription>{event.category} · {stamp(event.articles[0]?.published_at)}</DialogDescription>
-        </DialogHeader>
-        {articles.rows.map((article) => <a key={article.revision_id} className="wrap-anywhere hover:underline"
-          href={/^https?:\/\//i.test(article.url) ? article.url : undefined} target="_blank" rel="noreferrer">
-          {article.title_zh ?? article.title} <ExternalLink className="inline size-3" />
-        </a>)}
-        {articles.controls}
+        {event && <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
+        <NewsTranslation key={event.id} eventId={event.id} articles={event.articles} />
+        <h3 className="border-t pt-4 text-sm font-semibold">事件核验</h3>
         <Evidence items={[["可信度", event.assessment.credibility], ["重要性", event.assessment.importance ?? "—"],
           ["方向", ({ positive: "利多", negative: "利空", neutral: "中性", unknown: "待判断" } as Record<string, string>)[event.assessment.direction] ?? event.assessment.direction], ["关联异动", matches.data ? matches.data.data.length + " 条 / " + matches.data.window_minutes + " 分钟" : "—"]]} />
         <LoadState source={matches} />
-        {event.articles[0]?.summary_zh && <p className="text-sm leading-6">{event.articles[0].summary_zh}</p>}
         <p className="text-sm text-muted-foreground">{event.assessment.reason}</p>
         <ReviewNews key={event.id} id={event.id} articles={items.flatMap(item => item.articles)} refresh={feed.refresh} />
         </DialogContent>}

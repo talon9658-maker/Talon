@@ -15,6 +15,10 @@ services:
       GOMEMLIMIT: "${TALON_GO_MEMORY_LIMIT:-512MiB}"
       TALON_FEISHU_WEBHOOK: "${TALON_FEISHU_WEBHOOK:-}"
       TALON_ALERT_WEBHOOK: "${TALON_ALERT_WEBHOOK:-}"
+      TALON_NEWS_API_KEY: "${TALON_NEWS_API_KEY:-}"
+      TALON_NEWS_BASE_URL: "${TALON_NEWS_BASE_URL:-https://apihub.agnes-ai.com/v1}"
+      TALON_NEWS_MODEL: "${TALON_NEWS_MODEL:-agnes-3.0-flash}"
+      TALON_NEWS_PROXY_URL: "${TALON_NEWS_PROXY_URL:-}"
     ports:
       - "127.0.0.1:${TALON_PORT:-18760}:18760"
     volumes:
