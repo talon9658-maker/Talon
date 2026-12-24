@@ -19,12 +19,6 @@ function Invoke-Compose {
 }
 
 function Build-TalonImage {
-    # The Docker context's built-in builder shares the image store with docker image inspect.
-    $builder = docker context show
-    if ($LASTEXITCODE -ne 0 -or !$builder) {
-        Write-Warning 'Unable to determine the Docker context.'
-        return $false
-    }
     $images = Select-String -LiteralPath 'Dockerfile' -Pattern '^ARG (?:GO_IMAGE|NODE_IMAGE)=(\S+)'
     foreach ($entry in $images) {
         $image = $entry.Matches[0].Groups[1].Value
@@ -40,7 +34,7 @@ function Build-TalonImage {
             return $false
         }
     }
-    docker compose build --builder $builder --pull=false talon | Out-Host
+    docker compose build --pull=false talon | Out-Host
     return $LASTEXITCODE -eq 0
 }
 
