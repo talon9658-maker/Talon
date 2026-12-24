@@ -75,7 +75,15 @@ docker compose stop
 
 SQLite、Parquet 与本地备份保存在 Docker 命名卷中，默认容器路径 `/data/workspace`。普通 `docker compose down` 保留命名卷，重建容器后数据仍在。**不要使用 `docker compose down -v` 或清理该卷**，除非确认已有可恢复的异地备份且确实要删除数据。不要把 SQLite 活动目录直接放到 Windows/同步盘的 bind mount。保持 Compose 项目名不变，否则新项目会创建另一份卷。
 
-先在「系统」创建一致性备份。要包含 Parquet，请选完整备份；将实际备份目录名替换示例中的占位符，再用 `docker compose cp` 导出到 Windows，便于独立保存：
+在「系统管理」可创建核心备份。需要连同 Parquet 一起保存时，通过接口创建完整备份。默认端口下，在 PowerShell 运行以下命令，修改过端口时使用实际地址。
+
+```powershell
+$talonApi = 'http://127.0.0.1:18760/api/v1'
+$talonAuth = Invoke-RestMethod "$talonApi/session" -Method Get -SessionVariable talonSession -Headers @{ 'X-Talon-Session' = '1' }
+Invoke-RestMethod "$talonApi/system/backups?scope=full" -Method Post -WebSession $talonSession -Headers @{ 'X-Talon-CSRF' = $talonAuth.csrf_token }
+```
+
+使用接口返回的 `name` 替换示例中的备份目录名，再用 `docker compose cp` 导出到 Windows。若设置过 `TALON_DATA_DIR_NAME`，请使用实际工作目录。
 
 ```powershell
 docker compose cp talon:/data/workspace/backups/<备份目录名> .\backup-export

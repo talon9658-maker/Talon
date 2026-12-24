@@ -18,6 +18,32 @@ function Invoke-Compose {
     if ($LASTEXITCODE -ne 0) { throw "docker compose $($args[0]) failed ($LASTEXITCODE)" }
 }
 
+function Build-TalonImage {
+    # The Docker context's built-in builder shares the image store with docker image inspect.
+    $builder = docker context show
+    if ($LASTEXITCODE -ne 0 -or !$builder) {
+        Write-Warning 'Unable to determine the Docker context.'
+        return $false
+    }
+    $images = Select-String -LiteralPath 'Dockerfile' -Pattern '^ARG (?:GO_IMAGE|NODE_IMAGE)=(\S+)'
+    foreach ($entry in $images) {
+        $image = $entry.Matches[0].Groups[1].Value
+        docker image inspect $image --format '{{.Id}}' 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "Using local build image $image"
+            continue
+        }
+        Write-Host "Build image $image missing locally. Pulling from registry."
+        docker pull $image | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Unable to pull build image $image."
+            return $false
+        }
+    }
+    docker compose build --builder $builder --pull=false talon | Out-Host
+    return $LASTEXITCODE -eq 0
+}
+
 function Set-Setting([string]$Text, [string]$Key, [string]$Value) {
     $pattern = [regex]::new("(?m)^[ \t]*(?:export[ \t]+)?$Key[ \t]*=[^\r\n]*")
     if ($pattern.IsMatch($Text)) { return $pattern.Replace($Text, "$Key=$Value") }
@@ -69,13 +95,10 @@ try {
     $env:TALON_VERSION = $Version
     $env:TALON_DATA_DIR_NAME = $directory
     Write-Host "Building talon-local:$Version for $($config.name)"
-    if ($Build -ne 'Local') {
-        docker compose build talon
-        if ($LASTEXITCODE -ne 0) {
-            if ($Build -eq 'Docker') { throw 'Docker build failed.' }
-            Write-Warning 'Docker build failed. Trying the local Linux cross-build.'
-            $Build = 'Local'
-        }
+    if ($Build -ne 'Local' -and !(Build-TalonImage)) {
+        if ($Build -eq 'Docker') { throw 'Docker build failed.' }
+        Write-Warning 'Docker build failed. Trying the local Linux cross-build.'
+        $Build = 'Local'
     }
     if ($Build -eq 'Local') {
         & (Join-Path $PSScriptRoot 'build-docker-local.ps1') -Version $Version -SkipInstall:$SkipInstall

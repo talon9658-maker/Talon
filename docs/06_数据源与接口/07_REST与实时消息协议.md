@@ -45,7 +45,7 @@
 | GET `/quote-quality-incidents` | 无 | 现货、永续的目录、报价、主动成交和盘口质量记录，未关闭优先，最多 100 条；不返回网络异常原文 |
 | POST `/strategies/preview` | `tree`、可选 `instrument_ids` 和 `as_of` | 只读条件求值，最多 20 个交易对，每个节点返回真、假或未知及指标证据 |
 | GET `/strategy-templates`、`/strategies` | 当前无参数 | 首批模板与当前策略版本 |
-| GET `/strategy-indicators` | 当前无参数 | 已注册指标的量纲、允许市场与周期，供策略编辑表单使用 |
+| GET `/strategy-indicators` | 当前无参数 | 已注册指标的量纲、允许市场与周期，供预警规则编辑表单使用 |
 | POST `/strategies`、PUT `/strategies/{id}` | 名称、条件树、修订号及生命周期动作 | 保存不可变版本，编辑或恢复创建新草稿 |
 | GET `/strategies/{id}/versions` | 策略 ID | 历史定义、SHA-256 和创建时间 |
 | POST `/strategies/{id}/versions` | `definition`、`base_revision`、可选名称 | 以修订校验创建新草稿版本；冲突返回 409 |
