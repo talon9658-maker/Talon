@@ -90,7 +90,7 @@ func (store *Store) SaveRadarStats(ctx context.Context, id, stamp int64, stats R
 			if item.value == nil {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO radar_stat VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, asset, item.key, hour, stamp, *item.value); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO radar_stat(asset_id,metric,hour_at,available_at,value) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, asset, item.key, hour, stamp, *item.value); err != nil {
 				return err
 			}
 		}

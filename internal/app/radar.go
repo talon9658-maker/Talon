@@ -386,7 +386,7 @@ func computeRadarForScope(ctx context.Context, store *storage.Store, depth *mark
 			return result, err
 		}
 		oiRank := market.Rank(row.OIChange, stats["oi_change"], 648, false)
-		depthRank := market.Rank(currentDepth, stats["bid_drop"], 648, false)
+		depthRank := market.Rank(currentDepth, stats["bid_drop"], depthMinimumHours, false)
 		if primary != 0 && primary == pair.Spot {
 			if err := store.SamplingProgress(ctx, primary, result.AsOf, &spot); err != nil {
 				return result, err

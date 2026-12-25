@@ -181,7 +181,7 @@ func syncDepth(ctx context.Context, kind market.Kind, client binance.Client, tar
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	bridgingSince := time.Now()
-	series := depthSeries{}
+	series := market.DepthSeries{}
 	var lastStatHour int64
 	apply := func(update market.DepthUpdate) error {
 		if update.At > time.Now().UnixMilli() {
@@ -195,17 +195,17 @@ func syncDepth(ctx context.Context, kind market.Kind, client binance.Client, tar
 			return nil
 		}
 		now := time.Now().UnixMilli()
-		if now-series.last < 1000 {
+		if now-series.Last() < 1000 {
 			return nil
 		}
 		view := book.View(now)
 		if !market.FreshDepth(view, now) {
 			cache.Set(target.ID, market.DepthView{Status: "STALE", ObservedAt: view.ObservedAt, AvailableAt: now})
-			series = depthSeries{last: now}
+			series.Reset(now)
 			observe("stale")
 			return nil
 		}
-		series.record(&view)
+		series.Record(&view)
 		cache.Set(target.ID, view)
 		observe("healthy")
 		if hour := now / 3600000; record != nil && lastStatHour != hour {
@@ -241,51 +241,5 @@ func syncDepth(ctx context.Context, kind market.Kind, client binance.Client, tar
 				return err
 			}
 		}
-	}
-}
-
-type depthPoint struct {
-	at     int64
-	amount float64
-}
-type depthSeries struct {
-	last, since int64
-	history     map[int][]depthPoint
-}
-
-func (series *depthSeries) record(view *market.DepthView) {
-	if series.since == 0 || view.AvailableAt-series.last > 15000 {
-		series.since = view.AvailableAt
-		series.history = map[int][]depthPoint{}
-	}
-	series.last = view.AvailableAt
-	view.ContinuousSince = series.since
-	for index := range view.Bands {
-		band := &view.Bands[index]
-		if band.Bid == nil {
-			delete(series.history, band.BasisPoints)
-			continue
-		}
-		samples := series.history[band.BasisPoints]
-		for len(samples) > 0 && samples[0].at < view.AvailableAt-300000 {
-			samples = samples[1:]
-		}
-		if len(samples) > 0 && samples[0].at <= view.AvailableAt-285000 {
-			values := make([]float64, len(samples))
-			for index, point := range samples {
-				values[index] = point.amount
-			}
-			slices.Sort(values)
-			middle := len(values) / 2
-			median := values[middle]
-			if len(values)%2 == 0 {
-				median = (median + values[middle-1]) / 2
-			}
-			if median > 0 {
-				change := *band.Bid/median - 1
-				band.BidDrop5m = &change
-			}
-		}
-		series.history[band.BasisPoints] = append(samples, depthPoint{view.AvailableAt, *band.Bid})
 	}
 }

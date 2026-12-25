@@ -17,8 +17,8 @@ interface ReplayPreview {
   job: TradeReplayJob | null
 }
 
-export function TradeReplayControl({ instrument, symbol, depthPending }: Readonly<{
-  instrument: string, symbol: string, depthPending: boolean
+export function TradeReplayControl({ instrument, symbol }: Readonly<{
+  instrument: string, symbol: string
 }>) {
   const source = useApi<ReplayPreview>("jobs/trade-replay/preview?instrument_id=" + instrument, 5000)
   const [open, setOpen] = useState(false)
@@ -45,7 +45,6 @@ export function TradeReplayControl({ instrument, symbol, depthPending }: Readonl
         : missing && <Button variant="outline" size="sm" disabled={!preview.enabled} onClick={() => { action.setNotice(""); setOpen(true) }}><Download />采集</Button>}
     </div>
     {!preview.enabled && missing && <p className="text-xs text-muted-foreground">现货采集已暂停。<Link className="underline" href="/data#source-health">查看来源健康</Link></p>}
-    {!missing && depthPending && <p className="text-xs text-muted-foreground">等待盘口采集</p>}
     {!pending && jobId && <Link className="text-xs underline" href={jobLink}>查看上次采集任务</Link>}
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent>

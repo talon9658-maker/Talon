@@ -28,6 +28,7 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 	registerBars(mux, store, marketEnabled, &http.Client{Timeout: 10 * time.Second}, control)
 	registerBarBackfillJobs(mux, store, marketEnabled, control)
 	registerTradeReplayJobs(mux, store, marketEnabled, control)
+	registerDepthHistory(mux, store)
 	registerDerivatives(mux, store)
 	registerAnomalyAlerts(mux, store)
 	registerTimeline(mux, store)

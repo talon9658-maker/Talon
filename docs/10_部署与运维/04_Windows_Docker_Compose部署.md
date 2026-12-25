@@ -25,6 +25,8 @@ docker compose ps
 
 脚本优先使用 Docker 构建，失败时调用本机 Go、Node.js、pnpm 和 Git for Windows 的 CA 证书交叉构建 Linux 镜像。可用 `-Build Docker` 或 `-Build Local` 固定方式。本机依赖已按锁文件安装时可加 `-SkipInstall`。镜像标签默认为 `git-<短提交号>`，重复部署当前标签会追加 `-rebuild`。使用 `-Version <新标签>` 可以指定版本。
 
+部署脚本以 UTF-8 读取构建日志，退出时恢复终端原有编码。
+
 Docker 构建无法直连官方依赖源时，在 `.env` 中设置 `TALON_GOPROXY`（如 `https://goproxy.cn,direct`）和 `TALON_NPM_REGISTRY`（如 `https://registry.npmmirror.com`）即可切换镜像源，无需修改 Dockerfile。若使用会替换 HTTPS 证书的加速器（如 Steam++），容器内会报 `x509: certificate signed by unknown authority`，需先关闭其系统代理或改用不会改写证书的代理。
 
 新镜像先执行 `-check-upgrade`。库已兼容时直接更新服务。需要迁移时，脚本先停服，调用 `-upgrade-from` 建立完整恢复点，再在原卷内的全新目录升级。容器健康且宿主端口的 `/api/v1/health` 返回预期版本后，脚本写回 `.env` 的版本和升级后的目录。原服务正在运行时，迁移或切换失败会尝试恢复原镜像及目录。若中途手动中断，请先核对 `docker compose ps -a` 与 `.env`。
@@ -72,6 +74,20 @@ docker compose stop
 健康表示服务与存储就绪，不表示 Binance 或新闻源已连接。若行情空白，检查市场状态、Docker Desktop 网络、`TALON_OFFLINE`，不要用缓存或测试行情冒充实时报价。系统页在 Linux 容器报告当前 RSS 和 TALON 进程 CPU，不报告 Windows 私有提交；Docker 镜像与 Docker 日志不计入应用 20 GiB 数据目录预算。容器日志由 Docker 轮换。
 
 包含迁移 036 的版本在系统页提供「行情源质量事件」；迁移 037 扩展到主动成交和盘口，区分市场连接、标的缺口和本地处理失败。重试不重复报，连接打开或移出监控都不算数据恢复。查看明细不会触发外部请求或补采。当前候选状态与切换流程见仓库 `docs/08_研发实施/10_Docker_Compose候选交付.md`。
+
+## 在 Navicat 查看 SQLite 数据
+
+TALON 的数据库是嵌入式 SQLite。Navicat 通过本地数据库文件连接，SQLite 没有可映射的数据库服务端口。在源码仓库中用 PowerShell 7 执行：
+
+```powershell
+.\scripts\export-navicat.ps1
+```
+
+脚本从正在运行的 Compose 服务读取活动数据卷，生成并校验一致性快照，输出 `data/navicat/talon.db` 的完整路径。在 Navicat 选择「新建连接 → SQLite」，选择现有数据库文件并打开该路径。要查看更新数据，先关闭该连接，再运行导出脚本并重新打开。导出使用 Dockerfile 中的 Node 构建镜像，镜像缺失时由 Docker 拉取。
+
+快照包含导出时已写入 SQLite 的数据表。已归档的 Parquet 文件仍保存在 Docker 数据卷中，完整导出使用下一节的完整备份。
+
+通过 Navicat 在线查询已提交数据的迁移设计见 [PostgreSQL 17 迁移方案](06_PostgreSQL迁移方案.md)。
 
 ## 数据目录、备份与升级
 

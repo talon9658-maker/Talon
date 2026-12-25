@@ -162,8 +162,11 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
         <Panel title="综合分析" className="gap-3" action={<Button size="xs" variant="ghost" onClick={() => setMonitorOpen(true)}>监控配置</Button>}>
           {summary.length > 0 && <p className="border-l-2 border-primary pl-3 text-sm leading-6 tabular-nums">{summary.join("。") + "。"}</p>}
           {score && !inactive && <RadarEvidence row={score} />}
-          <TradeReplayControl key={asset.id} instrument={asset.id} symbol={asset.symbol} depthPending={!!score?.spot &&
-            (score.spot.depth_hours < score.spot.minimum_hours || !score.spot.depth_ready)} />
+          <TradeReplayControl key={asset.id} instrument={asset.id} symbol={asset.symbol} />
+          {score?.spot && score.spot.depth_hours < score.spot.minimum_hours && <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
+            <span>正式风险分盘口历史 {score.spot.depth_hours} / {score.spot.minimum_hours} 小时</span>
+            <Link className="underline" href={"/data?symbol=" + encodeURIComponent(asset.symbol) + "#depth-history"}>导入盘口历史</Link>
+          </div>}
           {radar.error && <p role="alert">{radar.error}</p>}
           <details className="text-xs" open={!!inactive}>
           <summary className="cursor-pointer">{inactive ?? "监控状态与报价精度"}</summary>

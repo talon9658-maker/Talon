@@ -1,5 +1,6 @@
 "use client"
 import { HistoryJobs } from "./history-jobs"
+import { DepthHistoryImport } from "./depth-history-import"
 import { Sampling } from "./sampling"
 import { useSearchParams } from "next/navigation"
 import { Suspense } from "react"
@@ -105,7 +106,7 @@ function MonitorSelection({ requested, reload }: { requested: string, reload: ()
           className="h-9 min-w-0 flex-1 text-sm outline-none" />
         <Combobox.Trigger aria-label="展开监控标的" className="p-1"><ChevronDown className="size-4" /></Combobox.Trigger>
       </Combobox.InputGroup>
-      <Combobox.Portal><Combobox.Positioner sideOffset={4} className="z-50 w-[var(--anchor-width)]">
+      <Combobox.Portal><Combobox.Positioner sideOffset={4} className="z-50 w-(--anchor-width)">
         <Combobox.Popup className="rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md">
           <Combobox.Empty className="px-2 text-muted-foreground">没有匹配的交易对</Combobox.Empty>
           <Combobox.List className="max-h-64 overflow-auto">{(value: string) => (
@@ -245,6 +246,9 @@ export function DataCenter() {
     </div>
     <div id="history-jobs" className="scroll-mt-20">
       <Suspense fallback={<p>正在读取后台历史任务…</p>}><HistoryJobs spotEnabled={snapshot?.markets.SPOT?.enabled} /></Suspense>
+    </div>
+    <div id="depth-history" className="scroll-mt-20">
+      <Suspense><DepthHistoryImport /></Suspense>
     </div>
     <Panel title="报价质量记录">
       <LoadState source={incidents} empty={!incidents.data?.data.length && "暂无中断记录"} />

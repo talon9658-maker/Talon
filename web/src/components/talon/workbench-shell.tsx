@@ -132,7 +132,7 @@ function WorkbenchNavigation({ children }: WorkbenchShellProps) {
             <ThemeToggle />
           </div>
         </header>
-        <div className="mx-auto grid w-full max-w-[1480px] min-w-0 grid-cols-1 gap-4 px-3 py-5 sm:p-6 lg:px-7">
+        <div className="mx-auto grid w-full max-w-370 min-w-0 grid-cols-1 gap-4 px-3 py-5 sm:p-6 lg:px-7">
           {children}
         </div>
       </SidebarInset>

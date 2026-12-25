@@ -30,7 +30,8 @@ export function Sampling({ spot }: { spot: SpotRadar }) {
       <p>正式分使用近 30 天历史，流量、分布和盘口因子各需 {spot.minimum_hours} 个有效历史小时，最新收盘小时单独计分。</p>
       <p>成交序列缺口会中断连续基准。历史样本保留在各自的统计窗口中，重新采集后继续累计。</p>
     </div>
-    <p className="pt-1 font-medium">盘口要求 ±1% · {depth}</p>
+    <p className="pt-1 font-medium">实时盘口 ±1% · {depth}</p>
+    <p className="text-muted-foreground">正式风险分盘口历史 {spot.depth_hours} / {spot.minimum_hours} 小时</p>
     {spot.depth_status === "OK" && <p className="text-muted-foreground">已覆盖价格档位 {coverage}</p>}
   </div>
 }

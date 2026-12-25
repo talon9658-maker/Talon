@@ -1,5 +1,34 @@
 import { expect, test } from "@playwright/test"
 
+test("import spot depth history from the selected asset", async ({ page }) => {
+  await page.route("**/api/v1/instruments?*", route => route.fulfill({ json: { data: [
+    { id: "1", asset_id: "1", kind: "SPOT", status: "TRADING", ticker: "BTC", symbol: "BTCUSDT", tick: "0.01", watched: false, watch_revision: 0 },
+    { id: "534", asset_id: "534", kind: "SPOT", status: "TRADING", ticker: "HOME", symbol: "HOMEUSDT", tick: "0.0001", watched: false, watch_revision: 0 },
+  ] } }))
+  const csv = ["venue,market,symbol,observed_at_ms,covered,bid_1pct_usdt", "binance,SPOT,HOMEUSDT,1798117200000,true,1200"].join("\n")
+  let uploaded = false
+  await page.route("**/api/v1/depth/history/import?*", route => {
+    const request = route.request()
+    const query = new URL(request.url()).searchParams
+    expect(request.method()).toBe("POST")
+    expect(query.get("instrument_id")).toBe("534")
+    expect(query.get("source")).toBe("盘口归档")
+    expect(request.headers()["content-type"]).toContain("text/csv")
+    expect(request.postData()).toBe(csv)
+    uploaded = true
+    return route.fulfill({ json: { valid_hours: 3, added_hours: 2, covered_hours: 92, minimum_hours: 648 } })
+  })
+
+  await page.goto("/data?symbol=HOMEUSDT#depth-history")
+  await expect(page.getByRole("heading", { name: "现货盘口补采" })).toBeVisible()
+  await expect(page.getByRole("combobox", { name: "盘口交易对" })).toHaveValue("534")
+  await page.getByLabel("数据来源名称").fill("盘口归档")
+  await page.getByLabel("历史深度 CSV").setInputFiles({ name: "home-depth.csv", mimeType: "text/csv", buffer: Buffer.from(csv) })
+  expect(uploaded).toBe(false)
+  await page.getByRole("button", { name: "导入并补算" }).click()
+  await expect(page.getByText("文件可用 3 小时，新增 2 小时。近 30 天覆盖 92 / 648 小时。")).toBeVisible()
+})
+
 test("market switches are independent and confirmed replay appears in history", async ({ page }) => {
   const from = Date.UTC(2026, 10, 25)
   const to = Date.UTC(2026, 11, 25)

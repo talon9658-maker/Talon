@@ -12,6 +12,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $envPath = Join-Path $root '.env'
 $previousVersion = $env:TALON_VERSION
 $previousDirectory = $env:TALON_DATA_DIR_NAME
+$previousConsoleEncoding = [Console]::OutputEncoding
 
 function Invoke-Compose {
     docker compose @args
@@ -58,6 +59,8 @@ function Start-Talon {
 Push-Location $root
 $lock = $null
 try {
+    # Docker and Next.js emit UTF-8, including when PowerShell pipes the logs to Out-Host.
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     $config = Invoke-Compose config --format json | ConvertFrom-Json
     $service = $config.services.talon
     $url = 'http://127.0.0.1:' + $service.ports[0].published
@@ -141,6 +144,7 @@ try {
         throw $failure
     }
 } finally {
+    [Console]::OutputEncoding = $previousConsoleEncoding
     $env:TALON_VERSION = $previousVersion
     $env:TALON_DATA_DIR_NAME = $previousDirectory
     if ($lock) {

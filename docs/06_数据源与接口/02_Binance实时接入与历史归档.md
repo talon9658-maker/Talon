@@ -29,3 +29,20 @@
 官方 Data Vision 路径 `data/spot/{daily,monthly}/klines` 与 `data/futures/um/{daily,monthly}/klines`，另外按目录检查 `metrics`、`bookDepth`、`aggTrades`。示例：[BTCUSDT metrics](https://data.binance.vision/data/futures/um/daily/metrics/BTCUSDT/BTCUSDT-metrics-2023-01-01.zip) 包含 OI、金额、两种大户比、全体比、主动成交比；[bookDepth](https://data.binance.vision/data/futures/um/daily/bookDepth/BTCUSDT/BTCUSDT-bookDepth-2023-01-01.zip) 为百分比档聚合，不可重建逐档。
 
 按需下载缺口，先查历史起点和可用目录，校验官方校验和（若提供）、文件大小与列名。按数据集和日期确认毫秒/微秒单位，特别注意现货归档时间精度变化；与 UTC 日期、市场上市时间和 REST 重叠样本交叉校验。记录来源、粒度、发布时间和实际下载时点。日/月重叠先去重，冲突隔离。缺失文件不记作零成交。见 [[05_Parquet分区与历史查询]]。
+
+### 现货盘口补采
+
+正式风险分的盘口因子使用 Binance 现货中间价下方 1% 内的买盘挂单金额，比较当前值与过去 5 分钟的中位数，并与近 30 天至少 648 个有效历史小时比较。每个已结束的小时最多计一个样本。当前实时盘口仍须能够计算该指标。
+
+抽查 HOMEUSDT 的 2026-12-24 UTC 归档时，Binance 现货 aggTrades 和 USDⓈ-M 永续 bookDepth 文件可访问，现货 bookDepth 路径返回 404。现货成交记录缺少未成交的挂单及撤单，永续盘口对应另一个订单簿。盘口补采需要同一现货交易对的历史订单簿快照及连续增量，或已按相同口径计算的高频深度序列。第三方归档需要另行确认交易对、日期、档位覆盖和读取权限。
+
+在「数据中心 → 现货盘口补采」选择交易对、填写数据来源并导入 UTF-8 CSV。当前入口接收已整理好的深度序列。单个文件最大 24 MiB，拆分文件时可在下一文件开头保留前 5 分钟的有效采样，帮助预热第一个小时。
+
+| CSV 列 | 填写规则 |
+| --- | --- |
+| `venue,market,symbol` | 依次填写 `binance`、`SPOT`、所选交易对，例如 `HOMEUSDT` |
+| `observed_at_ms` | UTC Unix 毫秒，严格递增。高频数据最多每秒采用一个样本 |
+| `covered` | 当时订单簿两侧均覆盖中间价 ±1% 时填 `true`，覆盖不足时填 `false` |
+| `bid_1pct_usdt` | 覆盖时填中间价下方 1% 内买单的价格乘数量之和（USDT），覆盖不足时留空 |
+
+表头为 `venue,market,symbol,observed_at_ms,covered,bid_1pct_usdt`。间隔超过 15 秒或覆盖不足会重新预热 5 分钟窗口。导入仅写入最近 30 天已结束且缺失的小时，保留原有样本并记录观测时间、导入可用时间与来源。因此，导入样本不会出现在导入之前的评分查询中。页面报告文件中的有效小时、新增小时及当前总覆盖。
