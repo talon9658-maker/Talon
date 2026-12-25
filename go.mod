@@ -3,11 +3,11 @@ module talon
 go 1.27.5
 
 require (
-	github.com/coder/websocket v1.8.16
-	github.com/gofrs/flock v0.13.0
-	github.com/parquet-go/parquet-go v0.33.1
-	golang.org/x/net v0.62.0
-	golang.org/x/sys v0.49.0
+	github.com/coder/websocket v1.8.17
+	github.com/gofrs/flock v0.13.2
+	github.com/parquet-go/parquet-go v0.34.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -15,7 +15,7 @@ require (
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/parquet-go/bitpack v1.1.1 // indirect
