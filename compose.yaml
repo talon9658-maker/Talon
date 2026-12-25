@@ -6,6 +6,8 @@ services:
       context: .
       args:
         TALON_VERSION: "${TALON_VERSION:-dev}"
+        NPM_REGISTRY: "${TALON_NPM_REGISTRY:-https://registry.npmjs.org}"
+        GOPROXY: "${TALON_GOPROXY:-https://proxy.golang.org,direct}"
     command:
       - -listen=0.0.0.0:18760
       - "-container-host=127.0.0.1:${TALON_PORT:-18760}"

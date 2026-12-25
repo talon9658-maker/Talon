@@ -2,13 +2,18 @@ ARG NODE_IMAGE=node:24-trixie-slim
 ARG GO_IMAGE=golang:1.27.5-alpine
 
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web-build
+ARG NPM_REGISTRY=https://registry.npmjs.org
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
-RUN corepack enable && corepack prepare pnpm@12.29.0 --activate && pnpm install --frozen-lockfile --ignore-scripts
+RUN corepack enable && \
+    COREPACK_NPM_REGISTRY="$NPM_REGISTRY" corepack prepare pnpm@12.29.0 --activate && \
+    PNPM_CONFIG_REGISTRY="$NPM_REGISTRY" pnpm install --frozen-lockfile --ignore-scripts
 COPY web/ ./
 RUN pnpm run build
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS go-build
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download

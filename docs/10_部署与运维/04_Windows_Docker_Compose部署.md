@@ -25,6 +25,8 @@ docker compose ps
 
 脚本优先使用 Docker 构建，失败时调用本机 Go、Node.js、pnpm 和 Git for Windows 的 CA 证书交叉构建 Linux 镜像。可用 `-Build Docker` 或 `-Build Local` 固定方式。本机依赖已按锁文件安装时可加 `-SkipInstall`。镜像标签默认为 `git-<短提交号>`，重复部署当前标签会追加 `-rebuild`。使用 `-Version <新标签>` 可以指定版本。
 
+Docker 构建无法直连官方依赖源时，在 `.env` 中设置 `TALON_GOPROXY`（如 `https://goproxy.cn,direct`）和 `TALON_NPM_REGISTRY`（如 `https://registry.npmmirror.com`）即可切换镜像源，无需修改 Dockerfile。若使用会替换 HTTPS 证书的加速器（如 Steam++），容器内会报 `x509: certificate signed by unknown authority`，需先关闭其系统代理或改用不会改写证书的代理。
+
 新镜像先执行 `-check-upgrade`。库已兼容时直接更新服务。需要迁移时，脚本先停服，调用 `-upgrade-from` 建立完整恢复点，再在原卷内的全新目录升级。容器健康且宿主端口的 `/api/v1/health` 返回预期版本后，脚本写回 `.env` 的版本和升级后的目录。原服务正在运行时，迁移或切换失败会尝试恢复原镜像及目录。若中途手动中断，请先核对 `docker compose ps -a` 与 `.env`。
 
 ## 隔离开发环境
