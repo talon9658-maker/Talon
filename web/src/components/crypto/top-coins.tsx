@@ -21,14 +21,14 @@ type FlashMap = Record<string, "up" | "down" | null>
 export function TopCoins({ prices, originalPrices, selectedCoin, onSelectCoin }: TopCoinsProps) {
   const top3 = cryptoCoins.slice(0, 3)
 
-  // Track flash directions in state (computed inside effect, not during render)
+  // Track flash directions in state (computed during render, not in an effect)
   const [flashes, setFlashes] = React.useState<FlashMap>({})
 
   // Compare previous prices using a state-based approach
   const [prevPrices, setPrevPrices] = React.useState<CryptoPrices>(prices)
 
-  React.useEffect(() => {
-    // Compute flash directions
+  if (prices !== prevPrices) {
+    // Compute flash directions when prices change
     const newFlashes: FlashMap = {}
     for (const coin of top3) {
       const prev = prevPrices[coin.id] ?? coin.price
@@ -37,16 +37,16 @@ export function TopCoins({ prices, originalPrices, selectedCoin, onSelectCoin }:
       else if (curr < prev) newFlashes[coin.id] = "down"
       else newFlashes[coin.id] = null
     }
+    setPrevPrices(prices)
     setFlashes(newFlashes)
+  }
 
-    // Clear flashes and update prevPrices after animation
-    const timer = setTimeout(() => {
-      setPrevPrices({ ...prices })
-      setFlashes({})
-    }, 600)
+  // Clear flashes after the highlight animation
+  React.useEffect(() => {
+    if (Object.keys(flashes).length === 0) return
+    const timer = setTimeout(() => setFlashes({}), 600)
     return () => clearTimeout(timer)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prices])
+  }, [flashes])
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:col-span-8">

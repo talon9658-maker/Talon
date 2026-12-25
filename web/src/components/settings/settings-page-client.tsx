@@ -436,8 +436,12 @@ function BillingTab() {
 
 function AppearanceTab() {
   const { theme, setTheme } = useTheme()
-  const [mounted, setMounted] = React.useState(false)
-  React.useEffect(() => setMounted(true), [])
+  // Hydration-safe "mounted" flag without calling setState in an effect
+  const mounted = React.useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  )
 
   const themes: { id: string; label: string; icon: React.ReactNode }[] = [
     { id: "light", label: "Light", icon: <SunIcon className="size-5" /> },

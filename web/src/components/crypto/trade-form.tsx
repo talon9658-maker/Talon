@@ -73,21 +73,20 @@ export function TradeForm({ prices }: TradeFormProps) {
     return ((val * fromPrice) / toPrice).toFixed(6)
   }, [amount, fromCoin, toCoin, fromPrice, toPrice, prices, isBuyMode, isSellMode])
 
-  // Adapt form fields when tab changes
-  React.useEffect(() => {
-    if (isBuyMode) {
+  // Adapt form fields when the tab changes
+  function handleTabChange(tab: string) {
+    setActiveTab(tab)
+    if (tab === "Buy") {
       setFromCoin("usd")
       if (toCoin === "usd") setToCoin("btc")
-    } else if (isSellMode) {
+    } else if (tab === "Sell") {
       if (fromCoin === "usd") setFromCoin("eth")
       setToCoin("usd")
     } else {
       if (fromCoin === "usd") setFromCoin("eth")
       if (toCoin === fromCoin) setToCoin("usd")
     }
-  // Only run when tab changes
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab])
+  }
 
   function handleTrade() {
     const val = parseFloat(amount || "0")
@@ -134,7 +133,7 @@ export function TradeForm({ prices }: TradeFormProps) {
           {TABS.map((tab) => (
             <button
               key={tab}
-              onClick={() => setActiveTab(tab)}
+              onClick={() => handleTabChange(tab)}
               className={cn(
                 "flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
                 tab === activeTab

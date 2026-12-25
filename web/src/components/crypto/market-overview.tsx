@@ -49,6 +49,23 @@ function compactNumber(n: number) {
 type SortField = "price" | "volume" | "change"
 type SortDir = "asc" | "desc" | null
 
+function SortIndicator({
+  field,
+  sortField,
+  sortDir,
+}: {
+  field: SortField
+  sortField: SortField | null
+  sortDir: SortDir
+}) {
+  if (sortField !== field) return null
+  return sortDir === "asc" ? (
+    <ArrowUpIcon className="ml-1 inline size-3" />
+  ) : (
+    <ArrowDownIcon className="ml-1 inline size-3" />
+  )
+}
+
 interface MarketOverviewProps {
   prices: CryptoPrices
   originalPrices: CryptoPrices
@@ -65,7 +82,8 @@ export function MarketOverview({ prices, originalPrices, selectedCoin, onSelectC
   const [flashes, setFlashes] = React.useState<Record<string, "up" | "down" | null>>({})
   const [prevPrices, setPrevPrices] = React.useState<CryptoPrices>(prices)
 
-  React.useEffect(() => {
+  // Adjust state during render when prices change instead of calling setState in an effect.
+  if (prices !== prevPrices) {
     const newFlashes: Record<string, "up" | "down" | null> = {}
     for (const coin of cryptoCoins) {
       const prev = prevPrices[coin.id] ?? coin.price
@@ -74,15 +92,15 @@ export function MarketOverview({ prices, originalPrices, selectedCoin, onSelectC
       else if (curr < prev) newFlashes[coin.id] = "down"
       else newFlashes[coin.id] = null
     }
+    setPrevPrices(prices)
     setFlashes(newFlashes)
+  }
 
-    const timer = setTimeout(() => {
-      setPrevPrices({ ...prices })
-      setFlashes({})
-    }, 600)
+  React.useEffect(() => {
+    if (Object.keys(flashes).length === 0) return
+    const timer = setTimeout(() => setFlashes({}), 600)
     return () => clearTimeout(timer)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prices])
+  }, [flashes])
 
   function handleSort(field: SortField) {
     if (sortField === field) {
@@ -129,15 +147,6 @@ export function MarketOverview({ prices, originalPrices, selectedCoin, onSelectC
     })
   }, [filtered, sortField, sortDir])
 
-  function SortIndicator({ field }: { field: SortField }) {
-    if (sortField !== field) return null
-    return sortDir === "asc" ? (
-      <ArrowUpIcon className="ml-1 inline size-3" />
-    ) : (
-      <ArrowDownIcon className="ml-1 inline size-3" />
-    )
-  }
-
   return (
     <Card className="lg:col-span-8">
       <CardHeader>
@@ -168,21 +177,21 @@ export function MarketOverview({ prices, originalPrices, selectedCoin, onSelectC
                 onClick={() => handleSort("price")}
               >
                 Price
-                <SortIndicator field="price" />
+                <SortIndicator field="price" sortField={sortField} sortDir={sortDir} />
               </TableHead>
               <TableHead
                 className="hidden cursor-pointer select-none text-right sm:table-cell"
                 onClick={() => handleSort("volume")}
               >
                 Volume
-                <SortIndicator field="volume" />
+                <SortIndicator field="volume" sortField={sortField} sortDir={sortDir} />
               </TableHead>
               <TableHead
                 className="cursor-pointer select-none text-right"
                 onClick={() => handleSort("change")}
               >
                 Change
-                <SortIndicator field="change" />
+                <SortIndicator field="change" sortField={sortField} sortDir={sortDir} />
               </TableHead>
               <TableHead className="w-10 pr-4" />
             </TableRow>

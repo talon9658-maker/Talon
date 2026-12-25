@@ -54,7 +54,6 @@ import {
   WalletIcon,
   HelpCircleIcon,
   SendIcon,
-  XIcon,
   BotIcon,
   UserIcon,
 } from "lucide-react"
@@ -263,7 +262,7 @@ function TicketsTab() {
         <CardContent>
           <div className="relative space-y-0">
             {/* Vertical line */}
-            <div className="absolute left-[18px] top-3 bottom-3 w-px bg-border" />
+            <div className="absolute left-4.5 top-3 bottom-3 w-px bg-border" />
 
             {tickets.map((ticket, i) => {
               const sCfg = ticketStatusConfig[ticket.status]
@@ -370,7 +369,7 @@ function LiveChatSimulator() {
       </div>
 
       {/* Messages */}
-      <div ref={scrollRef} className="h-[280px] overflow-y-auto p-4 space-y-3">
+      <div ref={scrollRef} className="h-70 overflow-y-auto p-4 space-y-3">
         <AnimatePresence initial={false}>
           {messages.map((msg) => (
             <motion.div
@@ -643,7 +642,7 @@ function StatusTab() {
                       <TooltipTrigger
                         render={
                           <div
-                            className="h-6 w-[4px] rounded-sm transition-colors"
+                            className="h-6 w-1 rounded-sm transition-colors"
                             style={{ backgroundColor: service.status === "operational" ? statusColors[status] : statusColors[service.status] }}
                           />
                         }
@@ -664,7 +663,7 @@ function StatusTab() {
                   transition={{ duration: 1.5, repeat: Infinity }}
                 />
                 <span className={cn(
-                  "text-xs font-medium min-w-[80px]",
+                  "text-xs font-medium min-w-20",
                   service.status === "operational" ? "text-emerald-600 dark:text-emerald-400"
                     : service.status === "degraded" ? "text-amber-600 dark:text-amber-400"
                       : "text-rose-600 dark:text-rose-400"
