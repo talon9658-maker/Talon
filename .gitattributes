@@ -1,1 +1,3 @@
 /internal/storage/migrations/*.sql text eol=lf
+/.githooks/* text eol=lf
+/scripts/pre-commit.mjs text eol=lf
