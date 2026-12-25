@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"talon/internal/exchange/binance"
+	"talon/internal/ingest"
 	"talon/internal/market"
 	"talon/internal/storage"
 )
@@ -59,7 +60,8 @@ func (feed *feedCounters) snapshot() feedMetrics {
 	return feedMetrics{Connections: connections, Subscribed: min(subscribed, connections), Limit: feedConnectionLimit, Rejected: feed.rejected.Load()}
 }
 
-func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quotes, counters *feedCounters, marketEnabled bool) {
+func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quotes, counters *feedCounters, marketEnabled bool, controls ...*ingest.MarketControl) {
+	control := optionalMarketControl(controls)
 	available := make(chan struct{}, feedConnectionLimit)
 	mux.Handle("GET /api/v1/quotes", newQuotePageHandler(store, quotes, time.Now))
 	mux.HandleFunc("GET /ws/v1", func(writer http.ResponseWriter, request *http.Request) {
@@ -84,7 +86,7 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 				conn.Close(websocket.StatusPolicyViolation, "market paused")
 				return
 			}
-			streamChart(request, conn, store, counters)
+			streamChart(request, conn, store, counters, control)
 			return
 		}
 		ctx, cancel := context.WithCancel(request.Context())
@@ -213,7 +215,7 @@ func registerQuotes(mux *http.ServeMux, store *storage.Store, quotes *market.Quo
 
 // Each chart socket carries complete exchange snapshots for one spot interval.
 // Closing the chart cancels the upstream subscription, including a pending dial.
-func streamChart(request *http.Request, conn *websocket.Conn, store *storage.Store, counters *feedCounters) {
+func streamChart(request *http.Request, conn *websocket.Conn, store *storage.Store, counters *feedCounters, control *ingest.MarketControl) {
 	params := request.URL.Query()
 	id, err := strconv.ParseInt(params.Get("instrument_id"), 10, 64)
 	interval := params.Get("interval")
@@ -227,11 +229,17 @@ func streamChart(request *http.Request, conn *websocket.Conn, store *storage.Sto
 		conn.Close(websocket.StatusPolicyViolation, "spot instrument required")
 		return
 	}
+	operation, stop, enabled := control.Session(ctx, kind)
+	if !enabled {
+		conn.Close(websocket.StatusTryAgainLater, "market paused")
+		return
+	}
+	defer stop()
 	counters.subscribed.Add(1)
 	defer counters.subscribed.Add(-1)
 	client := binance.Client{HTTP: http.DefaultClient, Endpoint: binance.PublicEndpoint(kind)}
-	err = client.BarStream(ctx, []string{symbol}, interval, func(_ string, bar market.Bar) error {
-		return writeFeed(ctx, conn, bar)
+	err = client.BarStream(operation, []string{symbol}, interval, func(_ string, bar market.Bar) error {
+		return writeFeed(operation, conn, bar)
 	})
 	if err != nil && ctx.Err() == nil {
 		conn.Close(websocket.StatusTryAgainLater, "bar stream unavailable")

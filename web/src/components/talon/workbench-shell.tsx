@@ -3,8 +3,8 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
-  Activity, AlignLeft, Bell, CalendarDays, ChartNoAxesCombined, Database,
-  Diamond, Gauge, Mountain, Newspaper, Radar, Settings,
+  Activity, AlignLeft, BellRing, CalendarDays, ChartNoAxesCombined, Database, ListChecks,
+  Diamond, Mountain, Newspaper, Radar, Settings, SlidersHorizontal,
 } from "lucide-react"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Badge } from "@/components/ui/badge"
@@ -27,10 +27,10 @@ const groups = [
     { label: "新闻中心", href: "/news", icon: Newspaper },
     { label: "事件日历", href: "/calendar", icon: CalendarDays },
   ] },
-  { title: "策略与研究", items: [
-    { label: "预警中心", href: "/strategies", icon: Bell },
-    { label: "策略中心", href: "/strategy-center", icon: Gauge },
-    { label: "告警中心", href: "/alerts", icon: Bell },
+  { title: "分析与预警", items: [
+    { label: "指标配置", href: "/strategy-center", icon: SlidersHorizontal },
+    { label: "预警中心", href: "/strategies", icon: ListChecks },
+    { label: "告警中心", href: "/alerts", icon: BellRing },
     { label: "研究中心", href: "/research", icon: ChartNoAxesCombined },
   ] },
   { title: "数据与管理", items: [
@@ -57,12 +57,13 @@ function WorkbenchNavigation({ children }: WorkbenchShellProps) {
   const page = groups.flatMap((group) => group.items).find((item) => item.href === active)
   const { pending } = useWorkspace()
   const { current, lastAnalysis, connected, fresh, error } = useMarket()
-  const sources = useApi<{ingestion_enabled: boolean, markets: Record<string, {stream: string, catalog: string}>, feeds: {status: string}[]}>("sources", 30000)
+  const sources = useApi<{ingestion_enabled: boolean, markets: Record<string, {stream: string, catalog: string, enabled?: boolean}>, feeds: {status: string}[]}>("sources", 30000)
   const snapshot = sources.data
-  const online = Object.values(snapshot?.markets ?? {}).filter(item => item.stream === "online" && item.catalog === "ready").length
-  const partial = snapshot && (online < Object.keys(snapshot.markets).length || snapshot.feeds?.some(item => !["ready", "ok", "disabled"].includes(item.status)))
+  const activeMarkets = Object.values(snapshot?.markets ?? {}).filter(item => item.enabled !== false)
+  const online = activeMarkets.filter(item => item.stream === "online" && item.catalog === "ready").length
+  const partial = snapshot && (online < activeMarkets.length || snapshot.feeds?.some(item => !["ready", "ok", "disabled"].includes(item.status)))
   const availability = error || sources.error ? "采集异常" : !snapshot ? "连接中" : !snapshot.ingestion_enabled ? "离线"
-    : !online || !connected ? "采集异常" : partial || !fresh ? "部分可用" : "全部正常"
+    : !activeMarkets.length ? "行情已暂停" : !online || !connected ? "采集异常" : partial || !fresh ? "部分可用" : "全部正常"
   const { setOpenMobile, isMobile, open } = useSidebar()
   const closeMenu = () => setOpenMobile(false)
   const analysis = lastAnalysis ?? current

@@ -16,8 +16,9 @@ import (
 func runDepth(ctx context.Context, kind market.Kind, client binance.Client, store *storage.Store, cache *market.DepthCache, logger *slog.Logger) {
 	active := map[storage.BarTarget]func(){}
 	defer func() {
-		for _, stop := range active {
+		for target, stop := range active {
 			stop()
+			cache.Delete(target.ID)
 		}
 	}()
 	var schedule snapshotSchedule

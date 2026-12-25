@@ -51,6 +51,8 @@ interface Feedback {
   updated_at: number
 }
 
+const runModes: Record<string, string> = { observation: "观察", strict: "正式" }
+
 function percent(value: string | number | null) {
   if (value == null || value === "") return "—"
   return (Number(value) * 100).toFixed(2) + "%"
@@ -66,33 +68,35 @@ function horizon(milliseconds: number) {
 }
 
 export function Research() {
-  const [origin, setOrigin] = useState("实时")
+  const [origin, setOrigin] = useState<"实时追踪" | "历史补算">("实时追踪")
   const [group, setGroup] = useState("全部信号")
+  const live = origin === "实时追踪"
   const groupQuery = group === "全部信号" ? "" : "&sample_group=" + (group === "机会信号" ? "opportunity" : "risk")
-  const review = useApi<Page<Review>>("strategy-review?origin=" + (origin === "实时" ? "live" : "backfill") + groupQuery, 60000)
-  const page = useListPage("策略复盘", review.data?.data, origin + group)
+  const review = useApi<Page<Review>>("strategy-review?origin=" + (live ? "live" : "backfill") + groupQuery, 60000)
+  const page = useListPage("预警复盘", review.data?.data, origin + group)
   return <>
-    <Heading title="研究中心" note="按策略版本、运行模式与观察期限复盘" action={
-      <Options label="样本来源" options={["实时", "回补"]} value={origin} onChange={setOrigin} />
-    } />
-    <Panel title="策略复盘" note={stamp(review.data?.as_of)} action={
-      <FilterSelect label="样本分类" options={["全部信号", "机会信号", "风险信号"]} value={group} onChange={setGroup} />
+    <Heading title="研究中心" note="复盘预警规则命中后不同期限的价格变化，核对样本覆盖。" />
+    <Panel title="预警复盘" note={live ? "按规则版本与运行模式汇总实时追踪结果。" : "汇总已补算的追踪结果。"} action={
+      <div className="flex flex-wrap items-center gap-2">
+        <Options label="复盘结果来源" options={["实时追踪", "历史补算"]} value={origin} onChange={setOrigin} />
+        <FilterSelect label="样本分类" options={["全部信号", "机会信号", "风险信号"]} value={group} onChange={setGroup} />
+      </div>
     }>
       <LoadState source={review} empty={!review.data?.data.length && "暂无复盘样本"} />
       <Table>
         <TableHeader><TableRow>
-          <TableHead>策略</TableHead><TableHead>期限</TableHead><TableHead>覆盖 / 总数</TableHead>
-          <TableHead>未到期</TableHead><TableHead>缺失</TableHead><TableHead>平均变化</TableHead><TableHead>平均超额</TableHead>
+          <TableHead>预警规则</TableHead><TableHead>追踪期限</TableHead><TableHead>完整 / 总样本</TableHead>
+          <TableHead>未到期</TableHead><TableHead>缺失</TableHead><TableHead>平均价格变化</TableHead><TableHead>相对 BTC 平均超额</TableHead>
         </TableRow></TableHeader>
         <TableBody>{page.rows.map((row) => <TableRow key={[row.rule_id, row.version, row.mode, row.sample_group, row.horizon_ms].join(":")}>
-          <TableCell>{row.name} v{row.version} · {row.mode}</TableCell><TableCell>{horizon(row.horizon_ms)}</TableCell>
+          <TableCell>{row.name} v{row.version} · {runModes[row.mode] ?? row.mode}</TableCell><TableCell>{horizon(row.horizon_ms)}</TableCell>
           <TableCell>{row.covered} / {row.total}</TableCell><TableCell>{row.pending}</TableCell><TableCell>{row.missing}</TableCell>
           <TableCell>{percent(row.average_return)}</TableCell><TableCell>{percent(row.average_excess)}</TableCell>
         </TableRow>)}</TableBody>
       </Table>
       {page.controls}
     </Panel>
-    {origin === "实时" && <Suspense><SignalHistory refresh={review.refresh} /></Suspense>}
+    {live && <Suspense><SignalHistory refresh={review.refresh} /></Suspense>}
   </>
 }
 
@@ -123,7 +127,7 @@ function SignalHistory({ refresh }: Readonly<{ refresh: () => void }>) {
       <LoadState source={detail} empty={!path && "暂无选中信号"} />
       {item && <>
         {item.market === "SPOT" ? <Link className="underline" href={"/assets?instrument=" + item.instrument_id}>{item.symbol}</Link> : item.symbol}
-        <Evidence items={[["触发时间", stamp(item.cutoff_at)], ["模式", item.mode], ["投递", item.delivery]]} />
+        <Evidence items={[["命中时间", stamp(item.cutoff_at)], ["运行模式", runModes[item.mode] ?? item.mode], ["投递", item.delivery]]} />
         <details><summary className="cursor-pointer">触发证据 · {item.evidence.truth}</summary>
           <pre className="max-h-60 overflow-auto text-xs">{JSON.stringify(item.evidence, null, 2)}</pre>
         </details>

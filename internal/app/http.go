@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"talon/internal/ingest"
 	"talon/internal/market"
 	"talon/internal/notify"
 	"talon/internal/storage"
@@ -16,22 +17,24 @@ import (
 
 var version = "0.1.0-dev"
 
-func newHandler(address string, assets fs.FS, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, marketEnabled bool, channels []notify.Channel, devWeb bool) http.Handler {
+func newHandler(address string, assets fs.FS, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, marketEnabled bool, channels []notify.Channel, devWeb bool, controls ...*ingest.MarketControl) http.Handler {
+	control := optionalMarketControl(controls)
 	mux := http.NewServeMux()
 	session := newLocalSession(address)
 	mux.HandleFunc("GET /api/v1/session", session.open)
 	var feed feedCounters
 	registerCatalog(mux, store)
-	registerQuotes(mux, store, quotes, &feed, marketEnabled)
-	registerBars(mux, store, marketEnabled, &http.Client{Timeout: 10 * time.Second})
-	registerBarBackfillJobs(mux, store, marketEnabled)
+	registerQuotes(mux, store, quotes, &feed, marketEnabled, control)
+	registerBars(mux, store, marketEnabled, &http.Client{Timeout: 10 * time.Second}, control)
+	registerBarBackfillJobs(mux, store, marketEnabled, control)
+	registerTradeReplayJobs(mux, store, marketEnabled, control)
 	registerDerivatives(mux, store)
 	registerAnomalyAlerts(mux, store)
 	registerTimeline(mux, store)
 	registerMarketBreadth(mux, store, quotes)
 	registerQuoteQuality(mux, store)
 	registerNews(mux, store)
-	registerSources(mux, store, quotes, marketEnabled)
+	registerSources(mux, store, quotes, marketEnabled, control)
 	registerCalendar(mux, store)
 	registerTrades(mux, store)
 	registerMarketAnalysis(mux, store, depth)

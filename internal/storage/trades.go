@@ -138,7 +138,25 @@ func (store *Store) SaveTradeHour(ctx context.Context, id, from, to, asOf int64)
 }
 
 func (store *Store) RadarHours(ctx context.Context, id, from, to, asOf int64) ([]RadarHour, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT open_at,large_net,width,poc,bin_width FROM trade_hour WHERE instrument_id=? AND open_at>=? AND open_at<? AND available_at<=? ORDER BY open_at`, id, from, to, asOf)
+	return readRadarHours(ctx, store.db, id, from, to, asOf)
+}
+
+func readRadarHours(ctx context.Context, source interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, id any, from, to, asOf int64) ([]RadarHour, error) {
+	rows, err := source.QueryContext(ctx, `WITH live AS (
+		SELECT open_at,large_net,width,poc,bin_width FROM trade_hour WHERE instrument_id=?1 AND open_at>=?2 AND open_at<?3 AND available_at<=?4
+	), replay AS (
+		SELECT open_at,CASE WHEN large_available_at<=?4 THEN large_net END AS large_net,
+			CASE WHEN profile_available_at<=?4 THEN width END AS width,
+			CASE WHEN profile_available_at<=?4 THEN poc END AS poc,
+			CASE WHEN profile_available_at<=?4 THEN bin_width ELSE '' END AS bin_width
+		FROM trade_replay_hour WHERE instrument_id=?1 AND open_at>=?2 AND open_at<?3 AND (large_available_at<=?4 OR profile_available_at<=?4)
+	), hours AS (SELECT open_at FROM live UNION SELECT open_at FROM replay)
+	SELECT h.open_at,coalesce(l.large_net,r.large_net),coalesce(l.width,r.width),
+		CASE WHEN l.width IS NOT NULL OR r.width IS NULL THEN l.poc ELSE r.poc END,
+		CASE WHEN l.width IS NOT NULL OR r.width IS NULL THEN coalesce(l.bin_width,'') ELSE r.bin_width END
+	FROM hours h LEFT JOIN live l USING(open_at) LEFT JOIN replay r USING(open_at) ORDER BY h.open_at`, id, from, to, asOf)
 	if err != nil {
 		return nil, err
 	}

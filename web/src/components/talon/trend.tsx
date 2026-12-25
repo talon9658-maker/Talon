@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, ChevronsRight, RefreshCw, ZoomIn, ZoomOut } 
 import { useCallback, useEffect, useState } from "react"
 import { anomalyName } from "@/lib/anomaly"
 import { useApi } from "@/hooks/use-api"
+import { defaultIndicators, indicatorOptions, maxIndicators, useChartIndicators, type IndicatorKey } from "@/hooks/use-chart-indicators"
 import { useChartStream } from "@/hooks/use-market"
 import { stamp } from "@/lib/talon"
 import { Bar, CartesianGrid, ComposedChart, Line, ReferenceDot, ResponsiveContainer, XAxis, YAxis } from "recharts"
@@ -21,23 +22,13 @@ interface CandlesticksProps extends QuoteProps {
   readonly focus?: number
   readonly period: Period
   readonly compact?: boolean
-  readonly indicators?: IndicatorKey[]
+  readonly indicators?: readonly IndicatorKey[]
   readonly events?: { observed_at: number, kind: string }[]
 }
 
 const durations: Record<Period, string> = {
   "5m": "5 分钟", "15m": "15 分钟", "1H": "1 小时", "4H": "4 小时", "1D": "1 天", "1W": "1 周",
 }
-
-export const indicatorOptions = [
-  { key: "ma20", label: "MA20" }, { key: "ema20", label: "EMA20" },
-  { key: "ema50", label: "EMA50" }, { key: "ema200", label: "EMA200" },
-  { key: "boll", label: "布林带" }, { key: "rsi14", label: "RSI14" },
-  { key: "macd", label: "MACD" }, { key: "atr14", label: "ATR14" },
-  { key: "volumeMean20", label: "成交量均线20" }, { key: "vwap", label: "日内VWAP" },
-] as const
-export type IndicatorKey = typeof indicatorOptions[number]["key"]
-const defaultIndicators: IndicatorKey[] = ["ma20", "ema20", "boll"]
 
 function candleChange(open: number, close: number) {
   if (open <= 0 || !Number.isFinite(close)) return null
@@ -272,43 +263,21 @@ export function CandlePreview({ asset }: QuoteProps) {
 }
 
 export function CandleChart({ asset, events, focus }: QuoteProps & Pick<CandlesticksProps, "events" | "focus">) {
-  const [indicators, setIndicators] = useState<IndicatorKey[]>(defaultIndicators)
-  const [indicatorsLoaded, setIndicatorsLoaded] = useState(false)
+  const { indicators, toggleIndicator } = useChartIndicators()
   const { period, setPeriod, volume, setVolume } = useWorkspace()
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        const saved = JSON.parse(localStorage.getItem("talon.candleIndicators") ?? "null") as unknown
-        if (Array.isArray(saved)) {
-          const valid = saved.filter((value): value is IndicatorKey => indicatorOptions.some(option => option.key === value))
-          setIndicators(valid.slice(0, 4))
-        }
-      } catch { /* Storage may be disabled or contain old data. */ }
-      setIndicatorsLoaded(true)
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [])
-  useEffect(() => {
-    if (!indicatorsLoaded) return
-    try { localStorage.setItem("talon.candleIndicators", JSON.stringify(indicators)) } catch { /* Storage may be disabled. */ }
-  }, [indicators, indicatorsLoaded])
-  function toggleIndicator(key: IndicatorKey) {
-    setIndicators(current => current.includes(key) ? current.filter(value => value !== key)
-      : current.length < 4 ? [...current, key] : current)
-  }
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Options label="图表周期" options={periods} value={period} onChange={setPeriod} />
         <div className="flex flex-wrap gap-1">
           <details className="relative">
-            <summary className="cursor-pointer list-none rounded-md border px-2 py-1 text-xs hover:bg-muted">指标 · {indicators.length} / 4</summary>
+            <summary className="cursor-pointer list-none rounded-md border px-2 py-1 text-xs hover:bg-muted">指标 · {indicators.length} / {maxIndicators}</summary>
             <div className="fixed left-1/2 top-1/2 z-50 grid max-h-[70vh] w-[min(18rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-1 overflow-y-auto rounded-md border bg-popover p-3 text-popover-foreground shadow-xl sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-1 sm:w-auto sm:min-w-44 sm:translate-x-0 sm:translate-y-0 sm:p-2">
               {indicatorOptions.map(option => <label key={option.key} className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted">
-                <input type="checkbox" checked={indicators.includes(option.key)} disabled={!indicators.includes(option.key) && indicators.length >= 4}
+                <input type="checkbox" checked={indicators.includes(option.key)} disabled={!indicators.includes(option.key) && indicators.length >= maxIndicators}
                   onChange={() => toggleIndicator(option.key)} />{option.label}
               </label>)}
-              <p className="px-2 pt-1 text-[10px] text-muted-foreground">最多显示 4 项，设置会自动保存</p>
+              <p className="px-2 pt-1 text-[10px] text-muted-foreground">最多显示 {maxIndicators} 项，设置会自动保存</p>
             </div>
           </details>
           <Button size="xs" variant={volume ? "secondary" : "ghost"} aria-pressed={volume} onClick={() => setVolume(!volume)}>成交量</Button>

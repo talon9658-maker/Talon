@@ -77,6 +77,24 @@ func (store *Store) BarBackfillStatus(ctx context.Context, id int64) (BarBackfil
 	return scanBackfillJob(store.db.QueryRowContext(ctx, `SELECT `+backfillJobColumns+` FROM bar_backfill_job WHERE id=?`, id))
 }
 
+func (store *Store) ListBarBackfills(ctx context.Context) ([]BarBackfillJob, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT `+backfillJobColumns+` FROM bar_backfill_job
+		ORDER BY state NOT IN ('running','queued'),updated_at DESC,id DESC LIMIT 60`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]BarBackfillJob, 0)
+	for rows.Next() {
+		job, err := scanBackfillJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, job)
+	}
+	return result, rows.Err()
+}
+
 func (store *Store) CancelBarBackfill(ctx context.Context, id, now int64) (BarBackfillJob, error) {
 	job, err := scanBackfillJob(store.db.QueryRowContext(ctx, `UPDATE bar_backfill_job SET state='canceled',retry_at=0,error_code='',updated_at=?
 		WHERE id=? AND state IN ('queued','running') RETURNING `+backfillJobColumns, now, id))
@@ -91,12 +109,18 @@ func (store *Store) RecoverBarBackfills(ctx context.Context) error {
 	return err
 }
 
-func (store *Store) ClaimBarBackfill(ctx context.Context, now int64) (BarBackfillJob, error) {
+func (store *Store) ClaimBarBackfill(ctx context.Context, now int64, paused ...market.Kind) (BarBackfillJob, error) {
+	var spotPaused, perpPaused bool
+	for _, kind := range paused {
+		spotPaused = spotPaused || kind == market.Spot
+		perpPaused = perpPaused || kind == market.Perpetual
+	}
 	return scanBackfillJob(store.db.QueryRowContext(ctx, `UPDATE bar_backfill_job SET state='running',updated_at=?1
 		WHERE id=(SELECT j.id FROM bar_backfill_job j JOIN instrument i ON i.id=j.instrument_id
 			LEFT JOIN bar_backfill_source_retry source ON source.kind=i.kind
-			WHERE j.state='queued' AND j.retry_at<=?1 AND COALESCE(source.retry_at,0)<=?1 ORDER BY j.updated_at,j.id LIMIT 1)
-		RETURNING `+backfillJobColumns, now))
+			WHERE j.state='queued' AND j.retry_at<=?1 AND COALESCE(source.retry_at,0)<=?1
+			AND NOT (i.kind='SPOT' AND ?2 OR i.kind='USDT_PERP' AND ?3) ORDER BY j.updated_at,j.id LIMIT 1)
+		RETURNING `+backfillJobColumns, now, spotPaused, perpPaused))
 }
 
 func (store *Store) DeferBarBackfillSource(ctx context.Context, kind market.Kind, until int64) error {

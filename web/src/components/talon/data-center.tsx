@@ -9,6 +9,7 @@ import { useState } from "react"
 import { Check, ChevronDown, Save, Search } from "lucide-react"
 import { Combobox } from "@base-ui/react/combobox"
 import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
 import { useApi, useAction } from "@/hooks/use-api"
 import { useRadar } from "@/hooks/use-radar"
 import { useMarket } from "@/hooks/use-workspace"
@@ -16,10 +17,18 @@ import { stamp, write, type Page } from "@/lib/talon"
 import { Evidence, Heading, LoadState, Metrics, Panel, split, Status } from "./desk"
 import { Options, useListPage } from "./filters"
 
+interface MarketSource {
+  enabled: boolean
+  stream: string
+  catalog: string
+  quote_at?: number
+  http_status?: Record<string, number>
+}
+
 interface Sources {
   as_of: number
   ingestion_enabled: boolean
-  markets: Record<string, { stream: string, catalog: string, quote_at?: number }>
+  markets: Record<string, MarketSource>
   feeds: { name: string, status: string, success_at: number }[]
 }
 interface Plan {
@@ -47,6 +56,7 @@ const sourceState: Record<string, string> = {
   unavailable: "暂不可用", partial: "部分可用", degraded: "部分异常", timeout: "请求超时",
   online: "在线", ready: "已就绪", initializing: "连接中", restricted: "访问受限", offline: "离线",
   disabled: "已停用", stale: "已过期", error: "更新失败", pending: "等待刷新", ok: "正常",
+  paused: "已暂停", connecting: "连接中", rate_limited: "请求受限",
 }
 
 const qualityComponent: Record<string, string> = {
@@ -156,6 +166,30 @@ function LevelForm({ item, reload }: Readonly<{ item: Plan, reload: () => void }
   </>
 }
 
+function MarketSwitch({ kind, name, enabled, locked, refresh }: Readonly<{
+  kind: string, name: string, enabled: boolean, locked: boolean, refresh: () => void
+}>) {
+  const action = useAction()
+  return <div className="flex flex-col items-end gap-1">
+    <Switch aria-label={name + "采集"} checked={enabled} disabled={locked || action.busy}
+      onCheckedChange={checked => action.run(async () => {
+        await write("sources/markets/" + kind, {enabled: checked}, "PUT")
+        refresh()
+      })} />
+    {action.notice && <p role="alert" className="text-xs text-destructive">{action.notice}</p>}
+  </div>
+}
+
+function marketSourceDetail(source: MarketSource, online: boolean) {
+  if (!source.enabled) return online ? "手动暂停采集" : "外部采集已全局暂停"
+  const catalog = sourceState[source.catalog] ?? source.catalog
+  const stream = sourceState[source.stream] ?? source.stream
+  const catalogHTTP = source.http_status?.catalog
+  const streamHTTP = source.http_status?.stream
+  return "目录 " + catalog + (catalogHTTP ? "（HTTP " + catalogHTTP + "）" : "") + " · 行情 " + stream
+    + (streamHTTP ? "（HTTP " + streamHTTP + "）" : "") + (source.quote_at ? " · 最近报价 " + stamp(source.quote_at) : "")
+}
+
 export function DataCenter() {
   const [filter, setFilter] = useState("全部")
   const feed = useApi<Sources>("sources", 30000)
@@ -165,12 +199,12 @@ export function DataCenter() {
   const markets = Object.entries(snapshot?.markets ?? {})
   const feeds = snapshot?.feeds ?? []
   const rows = [
-    ...markets.map(([name, item]) => ({
-      name: name === "SPOT" ? "现货" : "永续合约", type: "行情",
-      status: item.catalog === "restricted" ? item.catalog : item.stream,
-      detail: item.catalog === "restricted" ? "来源限制访问，持仓和费率暂停更新" : "目录 " + (sourceState[item.catalog] ?? item.catalog) + " · 报价 " + stamp(item.quote_at),
+    ...markets.map(([kind, item]) => ({
+      kind, item, name: kind === "SPOT" ? "现货" : "永续合约", type: "行情" as const,
+      status: !item.enabled ? "paused" : item.catalog !== "ready" && item.stream !== "online" ? item.catalog : item.stream,
+      detail: marketSourceDetail(item, !!snapshot?.ingestion_enabled),
     })),
-    ...feeds.map((item) => ({ ...item, type: "新闻", detail: "最近成功 " + stamp(item.success_at) })),
+    ...feeds.map((item) => ({ ...item, type: "新闻" as const, detail: "最近成功 " + stamp(item.success_at) })),
   ]
   const sourcesPage = useListPage("来源健康", rows.filter(row => filter === "全部" || row.type === filter), filter)
   const incidentsPage = useListPage("报价质量记录", incidents.data?.data)
@@ -187,23 +221,31 @@ export function DataCenter() {
     </p>
     <LoadState source={pool} />
     <div className={split}>
+      <div id="source-health" className="min-w-0 scroll-mt-20">
       <Panel title="来源健康" action={<Options label="来源筛选" options={["全部", "行情", "新闻"]} value={filter} onChange={setFilter} />}>
         <LoadState source={feed} />
         <div className="divide-y">
           {sourcesPage.rows.map((row) => (
             <article key={row.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div><h3 className="font-medium">{row.name}</h3><p className="text-xs text-muted-foreground">{row.detail}</p></div>
-              <Status tone={["ready", "online"].includes(row.status) ? "positive" : "warning"}>{sourceState[row.status] ?? row.status}</Status>
+              <div className="ml-auto flex items-start gap-3">
+                <Status tone={["ready", "online"].includes(row.status) ? "positive" : "warning"}>{sourceState[row.status] ?? row.status}</Status>
+                {row.type === "行情" && <MarketSwitch kind={row.kind} name={row.name} enabled={row.item.enabled}
+                  locked={!snapshot?.ingestion_enabled} refresh={feed.refresh} />}
+              </div>
             </article>
           ))}
         </div>
         {sourcesPage.controls}
       </Panel>
+      </div>
       <div id="pool" className="min-w-0 scroll-mt-20">
         <Suspense fallback={<p>加载监控池…</p>}><MonitorPool reload={pool.refresh} /></Suspense>
       </div>
     </div>
-    <HistoryJobs />
+    <div id="history-jobs" className="scroll-mt-20">
+      <Suspense fallback={<p>正在读取后台历史任务…</p>}><HistoryJobs spotEnabled={snapshot?.markets.SPOT?.enabled} /></Suspense>
+    </div>
     <Panel title="报价质量记录">
       <LoadState source={incidents} empty={!incidents.data?.data.length && "暂无中断记录"} />
       {incidentsPage.rows.map((row) => <div className="flex flex-wrap justify-between gap-2" key={row.id}>

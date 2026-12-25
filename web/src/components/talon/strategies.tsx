@@ -2,15 +2,15 @@
 
 import { useListPage } from "./filters"
 import { Suspense, useState } from "react"
+import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { Eye, History, Pause, Play, Plus, Save } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { useMarket, useWorkspace } from "@/hooks/use-workspace"
+import { useMarket } from "@/hooks/use-workspace"
 import { useApi, useAction } from "@/hooks/use-api"
 import { ApiError, stamp, write, type Page } from "@/lib/talon"
-import { AlertList } from "./alerts"
 import { Heading, LoadState, Panel, split, Status } from "./desk"
 import { Condition, StrategyTools, defaultLeaf, describe, periodName, reading, scopes, selectClass, validCondition,
   type Catalog, type Definition, type ConditionNode } from "./strategy-tools"
@@ -69,7 +69,6 @@ export function Strategies() {
 function StrategyDesk() {
   const rules = useApi<Page<Rule>>("strategies")
   const templates = useApi<Page<Template>>("strategy-templates")
-  const { pending } = useWorkspace()
   const { instruments } = useMarket()
   const id = useSearchParams().get("instrument")
   const asset = instruments.find(item => item.id === id)
@@ -77,7 +76,7 @@ function StrategyDesk() {
   const [open, setOpen] = useState(Boolean(id))
   const [template, setTemplate] = useState("")
   const list = templates.data?.data ?? []
-  const rulePage = useListPage("监控规则", rules.data?.data)
+  const rulePage = useListPage("预警规则", rules.data?.data)
   const templatePage = useListPage("预警模板", list)
   const rule = rules.data?.data.find(item => item.id === selected)
   const source = selected ? rule : list.find(item => item.id === template) ?? list[0]
@@ -92,32 +91,32 @@ function StrategyDesk() {
     setOpen(true)
   }
   return <>
-    <Heading title="预警中心" note={id ? "预览交易对 · " + (asset?.symbol ?? id) : "预警规则版本与运行状态"}
-      action={<Button onClick={() => edit()}><Plus />新建预警</Button>} />
-    <div className={split}>
-      <div className="grid min-w-0 content-start gap-4">
-        <Panel title="预警规则" action={<StrategyTools refresh={rules.refresh} />}>
-          <LoadState source={rules} empty={!rules.data?.data.length && "暂无规则"} />
-          {rulePage.rows.map(item => <button key={item.id} type="button" className="grid gap-1.5 border-b py-3 text-left last:border-0 hover:bg-muted" onClick={() => edit(item.id)}>
-            <span className="flex flex-wrap justify-between gap-2"><strong className="wrap-anywhere">{item.name} · v{item.version}</strong>
-              <Status tone={item.state === "enabled" ? "positive" : "neutral"}>{states[item.state] ?? item.state}</Status>
-            </span>
-            <span className="text-xs">{scopes[item.tree.scope]} · 每 {periodName(item.tree.clock)} 收盘 · 连续 {item.tree.confirm_windows} 次</span>
-            <span className="text-xs leading-5 text-muted-foreground">{describe(item.tree.root)}</span>
-          </button>)}
-          {rulePage.controls}
-        </Panel>
-        <Panel title="从模板创建预警规则">
-          <LoadState source={templates} />
-          <div className="divide-y">{templatePage.rows.map(item => <button key={item.id} className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-muted" onClick={() => edit("", item.id)}>
-            <span><strong className="text-sm">{item.name}</strong>
-              <span className="mt-1 block text-xs text-muted-foreground">{scopes[item.tree.scope]} · {periodName(item.tree.clock)} · 连续 {item.tree.confirm_windows} 次</span>
-            </span><Plus className="size-4 shrink-0" />
-          </button>)}</div>
-          {templatePage.controls}
-        </Panel>
-      </div>
-      <Panel title="待确认提醒" action={<Status tone="warning">{pending.length} 条</Status>}><AlertList pendingOnly /></Panel>
+    <Heading title="预警中心" note="配置预警条件、预览规则，并管理版本与启停。"
+      action={<div className="flex flex-wrap gap-2">
+        <Link href="/alerts" className={buttonVariants({ variant: "outline" })}>查看告警</Link>
+        <Button onClick={() => edit()}><Plus />新建预警</Button>
+      </div>} />
+    <div className={split + " items-start"}>
+      <Panel title="预警规则" action={<StrategyTools refresh={rules.refresh} />}>
+        <LoadState source={rules} empty={!rules.data?.data.length && "暂无规则"} />
+        {rulePage.rows.map(item => <button key={item.id} type="button" className="grid gap-1.5 border-b py-3 text-left last:border-0 hover:bg-muted" onClick={() => edit(item.id)}>
+          <span className="flex flex-wrap justify-between gap-2"><strong className="wrap-anywhere">{item.name} · v{item.version}</strong>
+            <Status tone={item.state === "enabled" ? "positive" : "neutral"}>{states[item.state] ?? item.state}</Status>
+          </span>
+          <span className="text-xs">{scopes[item.tree.scope]} · 每 {periodName(item.tree.clock)} 收盘 · 连续 {item.tree.confirm_windows} 次</span>
+          <span className="text-xs leading-5 text-muted-foreground">{describe(item.tree.root)}</span>
+        </button>)}
+        {rulePage.controls}
+      </Panel>
+      <Panel title="从模板创建预警规则">
+        <LoadState source={templates} />
+        <div className="divide-y">{templatePage.rows.map(item => <button key={item.id} className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-muted" onClick={() => edit("", item.id)}>
+          <span><strong className="text-sm">{item.name}</strong>
+            <span className="mt-1 block text-xs text-muted-foreground">{scopes[item.tree.scope]} · {periodName(item.tree.clock)} · 连续 {item.tree.confirm_windows} 次</span>
+          </span><Plus className="size-4 shrink-0" />
+        </button>)}</div>
+        {templatePage.controls}
+      </Panel>
     </div>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-[min(56rem,94vw)]">

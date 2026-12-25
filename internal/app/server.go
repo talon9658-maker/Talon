@@ -32,6 +32,7 @@ type Server struct {
 	quotes        *market.Quotes
 	depth         *market.DepthCache
 	marketEnabled bool
+	marketControl *ingest.MarketControl
 	channels      []notify.Channel
 }
 
@@ -70,6 +71,11 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 		return nil, errors.Join(fmt.Errorf("打开应用数据库: %w", err), listener.Close(), lock.Close())
 	}
 	quotes := market.NewQuotes()
+	settings, err := store.MarketIngestionSettings(ctx)
+	if err != nil {
+		return nil, errors.Join(err, store.Close(), listener.Close(), lock.Close())
+	}
+	marketControl := ingest.NewMarketControl(config.MarketEnabled, settings)
 	depth := market.NewDepthCache()
 	store.AttachDepthCache(depth)
 	store.ConfigureExternalTargets(externalTargets(channels))
@@ -77,8 +83,8 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 	if config.ContainerHost != "" {
 		httpAddress = config.ContainerHost
 	}
-	if !config.MarketEnabled {
-		for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
+	for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
+		if !marketControl.Enabled(kind) {
 			quotes.CatalogStatus(kind, "paused", "", time.Time{})
 			quotes.StreamStatus(kind, "paused", "")
 		}
@@ -93,9 +99,10 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 		quotes:        quotes,
 		depth:         depth,
 		marketEnabled: config.MarketEnabled,
+		marketControl: marketControl,
 		channels:      channels,
 		server: &http.Server{
-			Handler:           newHandler(httpAddress, assets, store, quotes, depth, config.MarketEnabled, channels, config.DevWeb),
+			Handler:           newHandler(httpAddress, assets, store, quotes, depth, config.MarketEnabled, channels, config.DevWeb, marketControl),
 			ReadHeaderTimeout: 5 * time.Second,
 			WriteTimeout:      15 * time.Second,
 			IdleTimeout:       60 * time.Second,
@@ -144,10 +151,13 @@ func (instance *Server) Run(ctx context.Context) (err error) {
 		workers.Go(func() { ingest.RunCalendar(workerCtx, instance.store, instance.logger, instance.marketEnabled) })
 		if instance.marketEnabled {
 			workers.Go(func() { ingest.RunAssetLogos(workerCtx, instance.store, instance.assets, instance.logger) })
-			workers.Go(func() { runBarBackfillJobs(workerCtx, instance.store, instance.logger) })
+			workers.Go(func() { runBarBackfillJobs(workerCtx, instance.store, instance.logger, instance.marketControl) })
+			workers.Go(func() { runTradeReplayJobs(workerCtx, instance.store, instance.logger, instance.marketControl) })
 			workers.Go(func() { ingest.RunAnomalyFollowups(workerCtx, instance.store, instance.logger) })
 			workers.Go(func() { runNotifications(workerCtx, instance.store, instance.channels, instance.logger) })
-			workers.Go(func() { ingest.Run(workerCtx, instance.store, instance.quotes, instance.depth, instance.logger) })
+			workers.Go(func() {
+				ingest.Run(workerCtx, instance.store, instance.quotes, instance.depth, instance.logger, instance.marketControl)
+			})
 			workers.Go(func() { instance.sampleSpotScores(workerCtx) })
 			workers.Go(func() { ingest.RunNews(workerCtx, instance.store, instance.logger) })
 		}

@@ -1,5 +1,5 @@
-import { StrategyCenter } from "@/components/talon/strategy-center"
+import { IndicatorSettings } from "@/components/talon/indicator-settings"
 
-export const metadata = { title: "策略中心" }
+export const metadata = { title: "指标配置" }
 
-export default StrategyCenter
+export default IndicatorSettings

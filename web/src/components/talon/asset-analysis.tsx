@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Card } from "@/components/ui/card"
 import { RadarEvidence } from "./radar"
+import { TradeReplayControl } from "./trade-replay"
 import { displayScore, useRadar } from "@/hooks/use-radar"
 import { useApi, useAction } from "@/hooks/use-api"
 import { rememberAnalysis, useMarket, useWorkspace } from "@/hooks/use-workspace"
@@ -161,6 +162,8 @@ export function AssetAnalysis({ ticker }: Readonly<{ ticker?: string }>) {
         <Panel title="综合分析" className="gap-3" action={<Button size="xs" variant="ghost" onClick={() => setMonitorOpen(true)}>监控配置</Button>}>
           {summary.length > 0 && <p className="border-l-2 border-primary pl-3 text-sm leading-6 tabular-nums">{summary.join("。") + "。"}</p>}
           {score && !inactive && <RadarEvidence row={score} />}
+          <TradeReplayControl key={asset.id} instrument={asset.id} symbol={asset.symbol} depthPending={!!score?.spot &&
+            (score.spot.depth_hours < score.spot.minimum_hours || !score.spot.depth_ready)} />
           {radar.error && <p role="alert">{radar.error}</p>}
           <details className="text-xs" open={!!inactive}>
           <summary className="cursor-pointer">{inactive ?? "监控状态与报价精度"}</summary>

@@ -9,10 +9,69 @@ import (
 	"testing"
 	"time"
 
+	"talon/internal/ingest"
 	"talon/internal/market"
 	"talon/internal/news"
 	"talon/internal/storage"
 )
+
+func TestMarketSourceSwitchPersistsAndCancelsOnlyItsMarket(t *testing.T) {
+	ctx := t.Context()
+	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "talon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	settings, err := store.MarketIngestionSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := ingest.NewMarketControl(true, settings)
+	spot, stopSpot, _ := control.Session(ctx, market.Spot)
+	defer stopSpot()
+	perpetual, stopPerpetual, _ := control.Session(ctx, market.Perpetual)
+	defer stopPerpetual()
+	mux := http.NewServeMux()
+	registerSources(mux, store, market.NewQuotes(), true, control)
+	set := func(body string) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/api/v1/sources/markets/USDT_PERP", strings.NewReader(body)))
+		if recorder.Code != 200 {
+			t.Fatalf("switch returned %d: %s", recorder.Code, recorder.Body)
+		}
+	}
+	set(`{"enabled":false}`)
+	select {
+	case <-perpetual.Done():
+	case <-time.After(time.Second):
+		t.Fatal("perpetual collector still running")
+	}
+	if spot.Err() != nil || !control.Enabled(market.Spot) || control.Enabled(market.Perpetual) {
+		t.Fatal("markets did not pause independently")
+	}
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/sources", nil))
+	var result struct {
+		Markets map[market.Kind]marketSourceHealth
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if disabled := result.Markets[market.Perpetual]; disabled.Enabled || disabled.Stream != "paused" {
+		t.Fatalf("paused state not reported: %+v", disabled)
+	}
+	settings, err = store.MarketIngestionSettings(ctx)
+	if err != nil || !settings[market.Spot] || settings[market.Perpetual] {
+		t.Fatalf("settings not persisted: %+v %v", settings, err)
+	}
+	set(`{"enabled":true}`)
+	resumed, stopResumed, enabled := control.Session(ctx, market.Perpetual)
+	defer stopResumed()
+	if !enabled || resumed.Err() != nil || perpetual.Err() == nil {
+		t.Fatal("perpetual did not start a new session")
+	}
+}
 
 func TestSourcesCombinesPublicHealthWithoutExposingRawErrors(t *testing.T) {
 	ctx := t.Context()

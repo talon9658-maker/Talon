@@ -52,13 +52,13 @@ function AlertRow({ item, busy }: Readonly<{ item: AlertItem, busy: boolean }>) 
   </article>
 }
 
-export function AlertList({ pendingOnly }: Readonly<{ pendingOnly?: boolean }>) {
-  const { pending, rows, strategies, anomalies, acknowledgeRecovered } = useWorkspace()
+function AlertList() {
+  const { rows, strategies, anomalies, acknowledgeRecovered } = useWorkspace()
   const [filter, setFilter] = useState("全部")
   const [severity, setSeverity] = useState("全部级别")
   const [mode, setMode] = useState("按时间")
   const batch = useAction()
-  const items = (pendingOnly ? pending : rows).filter(item =>
+  const items = rows.filter(item =>
     (severity === "全部级别" || item.severity === severity) &&
     (filter === "全部" || (filter === "已恢复" ? item.condition_state === "recovered" : alertStatus(item) === filter)))
   const recovered = items.filter(item => item.condition_state === "recovered" && alertStatus(item) === "待确认")
@@ -71,7 +71,7 @@ export function AlertList({ pendingOnly }: Readonly<{ pendingOnly?: boolean }>) 
     if (group) group.push(item)
     else groups.set(key, [item])
   }
-  const page = useListPage(pendingOnly ? "待确认提醒" : "提醒记录", Array.from(groups), [filter, severity, mode].join())
+  const page = useListPage("提醒记录", Array.from(groups), [filter, severity, mode].join())
   function confirmBatch() {
     if (!window.confirm("确认筛选结果中已恢复的 " + recovered.length + " 条提醒？包含其他分页。")) return
     void batch.run(async () => {
@@ -80,7 +80,7 @@ export function AlertList({ pendingOnly }: Readonly<{ pendingOnly?: boolean }>) 
     })
   }
   return <div className="divide-y">
-    {!pendingOnly && <div className="flex flex-wrap items-center gap-2 pb-3">
+    <div className="flex flex-wrap items-center gap-2 pb-3">
       <Options label="提醒状态" options={["全部", "待确认", "已恢复", "已确认"]} value={filter} onChange={setFilter} />
       <Options label="优先级" options={["全部级别", "P1", "P2"]} value={severity} onChange={setSeverity} />
       <Options label="分组" options={["按时间", "合并同类"]} value={mode} onChange={setMode} />
@@ -88,7 +88,7 @@ export function AlertList({ pendingOnly }: Readonly<{ pendingOnly?: boolean }>) 
         <Check />{batch.busy ? "确认中…" : "确认已恢复项（" + recovered.length + "）"}
       </Button>
       <span role="status" className="text-xs">{batch.notice}</span>
-    </div>}
+    </div>
     <LoadState source={strategies} />
     <LoadState source={anomalies} />
     {page.rows.map(([key, group]) => group.length === 1 ? <AlertRow key={key} item={group[0]} busy={batch.busy} /> :
@@ -96,7 +96,7 @@ export function AlertList({ pendingOnly }: Readonly<{ pendingOnly?: boolean }>) 
         {group.map(item => <AlertRow key={item.id} item={item} busy={batch.busy} />)}
       </details>)}
     {page.controls}
-    {strategies.data && anomalies.data && !items.length && <p className="text-muted-foreground">暂无{pendingOnly && "待确认"}提醒</p>}
+    {strategies.data && anomalies.data && !items.length && <p className="text-muted-foreground">暂无符合条件的提醒</p>}
   </div>
 }
 
@@ -104,10 +104,10 @@ export function Alerts() {
   const { pending, rows, strategies, anomalies } = useWorkspace()
   const loaded = strategies.data && anomalies.data
   return <>
-    <Heading title="告警中心" note="策略与异动提醒" />
+    <Heading title="告警中心" note="处理已触发的规则和市场异动提醒，查看触发证据与处理状态。" />
     <Metrics items={[
       ["待确认", loaded ? pending.length : "—"], ["高优先级", loaded ? pending.filter((item) => item.severity === "P1").length : "—"],
-      ["已恢复", loaded ? rows.filter((item) => item.condition_state === "recovered").length : "—"], ["策略提醒", strategies.data?.length ?? "—"],
+      ["已恢复", loaded ? rows.filter((item) => item.condition_state === "recovered").length : "—"], ["规则提醒", strategies.data?.length ?? "—"],
     ]} />
     <Panel title="提醒记录"><AlertList /></Panel>
     <NotificationChannels />

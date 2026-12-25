@@ -16,47 +16,66 @@ import (
 	"talon/internal/storage"
 )
 
-func Run(ctx context.Context, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, logger *slog.Logger) {
+func Run(ctx context.Context, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, logger *slog.Logger, control *MarketControl) {
 	var workers sync.WaitGroup
 	workers.Go(func() { runPriceScan(ctx, store, quotes, logger) })
 	for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
-		endpoint := binance.PublicEndpoint(kind)
-		streamClient := binance.Client{HTTP: &http.Client{Timeout: 12 * time.Second}, Endpoint: endpoint}
-		barClient := binance.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Endpoint: endpoint}
-		if kind == market.Spot {
-			transport := http.DefaultTransport.(*http.Transport).Clone()
-			transport.TLSHandshakeTimeout = 15 * time.Second
-			defer transport.CloseIdleConnections()
-			streamClient.HTTP = &http.Client{Transport: transport, Timeout: 20 * time.Second}
-			barClient = streamClient
-		}
 		workers.Go(func() {
-			runMarket(ctx, kind, streamClient, store, quotes, logger)
+			for control.wait(ctx, kind) {
+				session, cancel, enabled := control.Session(ctx, kind)
+				if !enabled {
+					continue
+				}
+				quotes.CatalogStatus(kind, "connecting", "", time.Time{})
+				quotes.StreamStatus(kind, "connecting", "")
+				runMarketCollectors(session, kind, store, quotes, depth, logger)
+				cancel()
+				quotes.CatalogStatus(kind, "paused", "", time.Time{})
+				quotes.StreamStatus(kind, "paused", "")
+			}
+		})
+	}
+	workers.Wait()
+}
+
+func runMarketCollectors(ctx context.Context, kind market.Kind, store *storage.Store, quotes *market.Quotes, depth *market.DepthCache, logger *slog.Logger) {
+	var workers sync.WaitGroup
+	endpoint := binance.PublicEndpoint(kind)
+	streamClient := binance.Client{HTTP: &http.Client{Timeout: 12 * time.Second}, Endpoint: endpoint}
+	barClient := binance.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Endpoint: endpoint}
+	if kind == market.Spot {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSHandshakeTimeout = 15 * time.Second
+		defer transport.CloseIdleConnections()
+		streamClient.HTTP = &http.Client{Transport: transport, Timeout: 20 * time.Second}
+		barClient = streamClient
+	}
+	workers.Go(func() {
+		runMarket(ctx, kind, streamClient, store, quotes, logger)
+	})
+	workers.Go(func() {
+		runDepth(ctx, kind, binance.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, depth, logger)
+	})
+	workers.Go(func() {
+		runTrades(ctx, kind, streamClient, store, logger)
+	})
+	workers.Go(func() {
+		runWatchedBars(ctx, kind, barClient, store, logger)
+	})
+	workers.Go(func() {
+		runStrategyBars(ctx, kind, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
+	})
+	if kind == market.Perpetual {
+		workers.Go(func() {
+			runOIHistory(ctx, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
 		})
 		workers.Go(func() {
-			runDepth(ctx, kind, binance.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, depth, logger)
+			runRatios(ctx, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
 		})
 		workers.Go(func() {
-			runTrades(ctx, kind, streamClient, store, logger)
+			client := binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}
+			runDerivatives(ctx, client, store, logger)
 		})
-		workers.Go(func() {
-			runWatchedBars(ctx, kind, barClient, store, logger)
-		})
-		workers.Go(func() {
-			runStrategyBars(ctx, kind, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
-		})
-		if kind == market.Perpetual {
-			workers.Go(func() {
-				runOIHistory(ctx, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
-			})
-			workers.Go(func() {
-				runRatios(ctx, binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}, store, logger)
-			})
-			workers.Go(func() {
-				client := binance.Client{HTTP: &http.Client{Timeout: 5 * time.Second}, Endpoint: binance.PublicEndpoint(kind)}
-				runDerivatives(ctx, client, store, logger)
-			})
-		}
 	}
 	workers.Wait()
 }
@@ -106,7 +125,7 @@ func refreshCatalog(ctx context.Context, kind market.Kind, client binance.Client
 			return
 		}
 		if err != nil {
-			quotes.CatalogStatus(kind, failureStatus(err), reason(err), now)
+			quotes.CatalogStatus(kind, marketConnectionStatus(err), reason(err), now)
 			diagnostics.observe(ctx, store, logger, kind, "catalog", failureStatus(err), quoteFailureCode(err), now)
 			logger.Warn("刷新 Binance 目录失败", "kind", kind, "error", err, "retry_in", delay)
 		} else {
@@ -181,9 +200,10 @@ func runStream(ctx context.Context, kind market.Kind, client binance.Client, sto
 				case <-recovered:
 					backoff = time.Second
 				case <-poll.C:
-				watchOffset = refreshWatchedQuotes(ctx, kind, client, store, quotes, logger, watchOffset)
+					watchOffset = refreshWatchedQuotes(ctx, kind, client, store, quotes, logger, watchOffset)
 				case <-ctx.Done():
 					poll.Stop()
+					<-streamResult
 					return
 				}
 			}
@@ -192,7 +212,7 @@ func runStream(ctx context.Context, kind market.Kind, client binance.Client, sto
 		if ctx.Err() != nil {
 			return
 		}
-		quotes.StreamStatus(kind, failureStatus(streamErr), reason(streamErr))
+		quotes.StreamStatus(kind, marketConnectionStatus(streamErr), reason(streamErr))
 		diagnostics.observe(ctx, store, logger, kind, "stream", failureStatus(streamErr), quoteFailureCode(streamErr), time.Now())
 		logger.Warn("Binance 行情流已断开", "kind", kind, "error", streamErr)
 		if !wait(ctx, retryDelay(streamErr, backoff+time.Duration(rand.Int64N(int64(backoff/2))))) {
@@ -219,6 +239,14 @@ func refreshWatchedQuotes(ctx context.Context, kind market.Kind, client binance.
 	}
 	quotes.ApplySnapshot(kind, rows, time.Now())
 	return (offset + len(symbols)) % total
+}
+
+func marketConnectionStatus(err error) string {
+	var networkError net.Error
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkError) && networkError.Timeout() {
+		return "timeout"
+	}
+	return failureStatus(err)
 }
 
 func failureStatus(err error) string {

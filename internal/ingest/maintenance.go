@@ -35,7 +35,7 @@ func RunStorageSampling(ctx context.Context, store *storage.Store, logger *slog.
 	for ctx.Err() == nil {
 		operation, cancel := context.WithTimeout(ctx, 10*time.Second)
 		now := time.Now()
-		err := errors.Join(store.SampleStorageUse(operation, now), store.PruneAnomalyFollowups(operation, now), store.PruneTradeAmountHistory(operation, now), store.PruneQuoteQuality(operation, now))
+		err := errors.Join(store.SampleStorageUse(operation, now), store.PruneAnomalyFollowups(operation, now), store.PruneTradeAmountHistory(operation, now), store.PruneTradeReplayHours(operation, now), store.PruneQuoteQuality(operation, now))
 		cancel()
 		if err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
 			logger.Warn("统计数据目录增长或回收过期摘要失败", "error", err)

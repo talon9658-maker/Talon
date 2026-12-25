@@ -190,8 +190,9 @@
         <button class="nav-item" data-view="news" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" stroke-linejoin="round"/></svg><span>新闻中心</span></button>
         <button class="nav-item" data-view="calendar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-11 4h2m3 0h2" stroke-linecap="round"/></svg><span>事件日历</span></button>
       </div>
-      <div class="nav-group"><p class="nav-label">策略与研究</p>
-        <button class="nav-item" data-view="strategy" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 17h4l3-10 4 13 3-8h2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>策略中心</span></button>
+      <div class="nav-group"><p class="nav-label">分析与预警</p>
+        <button class="nav-item" data-view="indicators" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4" stroke-linecap="round"/></svg><span>指标配置</span></button>
+        <button class="nav-item" data-view="strategy" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 17h4l3-10 4 13 3-8h2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>预警中心</span></button>
         <button class="nav-item" data-view="alerts" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>告警中心</span></button>
         <button class="nav-item" data-view="research" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19V5m0 14h16M8 15l3-4 3 2 5-7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>研究中心</span></button>
       </div>
@@ -269,13 +270,17 @@
           <article class="calendar-item"><div class="calendar-time"><strong>明天</strong><span>15:00</span></div><div><strong>Solana 生态项目发布</strong><p>生态新闻 · 等待来源确认与资产映射</p></div><span class="badge amber">待核验</span></article>
         </div></section><aside class="panel desk-side desk-panel"><h2>提醒偏好</h2><p>保存到当前浏览器，仅用于本页演示。</p><div class="reminder-options"><label class="coin-option"><input type="checkbox" checked data-reminder="macro"><strong>高关注宏观事件</strong></label><label class="coin-option"><input type="checkbox" checked data-reminder="watch"><strong>关注资产相关事件</strong></label><label class="coin-option"><input type="checkbox" data-reminder="low"><strong>低覆盖事件</strong></label></div><button class="button calendar-save" type="button">保存偏好</button></aside></div>
       </section>
+      <section class="dashboard-view" id="indicatorsView" hidden>
+        <div class="view-heading"><div><h1>指标配置</h1><p>选择币种分析 K 线图表显示的指标</p></div><button type="button" class="button" data-view="asset">打开币种分析</button></div>
+        <section class="panel desk-panel"><h2>K 线显示指标</h2><p class="panel-caption">默认组合示意 · 正式版最多选择 4 项</p><div class="evidence"><div class="evidence-row"><span>已选指标</span><strong>MA20、EMA20、布林带</strong></div></div></section>
+      </section>
       <section class="dashboard-view" id="strategyView" hidden>
-        <div class="view-heading"><div><h1>策略与告警</h1><p>查看已启用的演示规则和待确认提醒</p></div><button class="button strategy-add" type="button">添加示例规则</button></div>
-        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>监控规则</h2><p class="panel-caption">开关仅改变本页演示状态</p></div><span class="badge green" id="strategyCount">启用 2 / 3</span></div><div class="strategy-list" id="strategyList">
-          <article class="strategy-card"><div><h3>BTC 成交额放大且价格上行</h3><p>成交额倍数 ≥ 1.6 · 价格变化 ≥ 1%</p><small>最近触发 12:38 · 关联 2 条证据</small></div><label class="switch"><input type="checkbox" checked aria-label="启用 BTC 成交额策略"><i></i></label></article>
-          <article class="strategy-card"><div><h3>永续持仓快速变化</h3><p>持仓变化 ≥ 3% · 观察窗口 1 小时</p><small>最近触发 12:31 · ETHUSDT</small></div><label class="switch"><input type="checkbox" checked aria-label="启用持仓变化策略"><i></i></label></article>
-          <article class="strategy-card"><div><h3>新闻与价格方向不一致</h3><p>新闻重要度 ≥ 0.7 · 价格方向相反</p><small>未触发 · 等待完整来源覆盖</small></div><label class="switch"><input type="checkbox" aria-label="启用新闻背离策略"><i></i></label></article>
-        </div></section><aside class="panel desk-side desk-panel"><div class="panel-head"><div><h2>待确认提醒</h2><p class="panel-caption">点击确认可更新本页状态</p></div><span class="badge amber" id="alertCount">2 条</span></div><div class="alert-list" id="alertList"><article class="alert-item"><div><strong>BTCUSDT</strong><p>成交额放大规则触发 · 12:38</p></div><button type="button" class="alert-ack">确认</button></article><article class="alert-item"><div><strong>ETHUSDT</strong><p>持仓变化达到观察阈值 · 12:31</p></div><button type="button" class="alert-ack">确认</button></article></div></aside></div>
+        <div class="view-heading"><div><h1>预警中心</h1><p>配置和启停演示规则</p></div><button class="button strategy-add" type="button">添加示例预警</button></div>
+        <div class="desk-grid"><section class="panel desk-main desk-panel"><div class="panel-head"><div><h2>预警规则</h2><p class="panel-caption">开关仅改变本页演示状态</p></div><span class="badge green" id="strategyCount">启用 2 / 3</span></div><div class="strategy-list" id="strategyList">
+          <article class="strategy-card"><div><h3>BTC 成交额放大且价格上行</h3><p>成交额倍数 ≥ 1.6 · 价格变化 ≥ 1%</p><small>最近触发 12:38 · 关联 2 条证据</small></div><label class="switch"><input type="checkbox" checked aria-label="启用 BTC 成交额预警"><i></i></label></article>
+          <article class="strategy-card"><div><h3>永续持仓快速变化</h3><p>持仓变化 ≥ 3% · 观察窗口 1 小时</p><small>最近触发 12:31 · ETHUSDT</small></div><label class="switch"><input type="checkbox" checked aria-label="启用持仓变化预警"><i></i></label></article>
+          <article class="strategy-card"><div><h3>新闻与价格方向不一致</h3><p>新闻重要度 ≥ 0.7 · 价格方向相反</p><small>未触发 · 等待完整来源覆盖</small></div><label class="switch"><input type="checkbox" aria-label="启用新闻背离预警"><i></i></label></article>
+        </div></section><aside class="panel desk-side desk-panel"><button type="button" class="button" data-view="alerts">查看告警</button></aside></div>
       </section>
       <section class="dashboard-view" id="alertsView" hidden>
         <div class="view-heading"><div><h1>告警中心</h1><p>优先处理仍待确认的样例提醒</p></div><span class="sample-tag">演示队列</span></div>
@@ -400,7 +405,7 @@
       event.currentTarget.setAttribute('aria-label', document.body.classList.contains('sidebar-collapsed') ? '展开侧栏' : '收起侧栏');
     });
     document.getElementById('mobileMenu').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('mobile-open'));
-    const viewLabels = { market: '行情分析', markets: '市场监控', radar: '市场雷达', asset: '币种分析', news: '新闻中心', calendar: '事件日历', strategy: '策略中心', alerts: '告警中心', research: '研究中心', data: '数据中心', system: '系统管理' };
+    const viewLabels = { market: '行情分析', markets: '市场监控', radar: '市场雷达', asset: '币种分析', news: '新闻中心', calendar: '事件日历', indicators: '指标配置', strategy: '预警中心', alerts: '告警中心', research: '研究中心', data: '数据中心', system: '系统管理' };
     function showView(view) {
       document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-current', String(button.dataset.view === view ? 'page' : 'false')));
       document.querySelectorAll('.dashboard-view').forEach(section => { section.hidden = section.id !== view + 'View'; });
@@ -542,24 +547,11 @@
     function acknowledgeAlert(event) {
       const button = event.target.closest('.alert-ack');
       if (!button) return;
-      const alertItem = button.closest('.alert-item');
-      const alertKey = alertItem.querySelector('strong').textContent.split(' · ')[0];
-      document.querySelectorAll('.alert-item').forEach(item => {
-        const itemKey = item.querySelector('strong').textContent.split(' · ')[0];
-        if (itemKey === alertKey) {
-          const matchingButton = item.querySelector('.alert-ack');
-          if (matchingButton) {
-            matchingButton.textContent = '已确认';
-            matchingButton.disabled = true;
-          }
-        }
-      });
-      const remainingKeys = new Set([...document.querySelectorAll('.alert-item .alert-ack:not(:disabled)')].map(item => item.closest('.alert-item').querySelector('strong').textContent.split(' · ')[0]));
-      const remaining = remainingKeys.size;
-      document.getElementById('alertCount').textContent = remaining ? remaining + ' 条' : '已清空';
+      button.textContent = '已确认';
+      button.disabled = true;
+      const remaining = event.currentTarget.querySelectorAll('.alert-ack:not(:disabled)').length;
       document.getElementById('alertsPending').textContent = remaining + ' 条';
     }
-    document.getElementById('alertList').addEventListener('click', acknowledgeAlert);
     document.getElementById('fullAlertList').addEventListener('click', acknowledgeAlert);
 
     document.querySelector('.calendar-save').addEventListener('click', () => {

@@ -130,17 +130,9 @@ func (accumulator *TradeAccumulator) Push(trade Trade, received int64) (*TradeMi
 		accumulator.rollAmountHour(newHour, trade.ObservedAt, minuteContinuous)
 	}
 	if accumulator.width == nil {
-		tick, err := tradeDecimal(accumulator.tick)
-		if err != nil {
+		if err := accumulator.setBinWidth(price); err != nil {
 			return nil, err
 		}
-		unit := new(big.Rat).Quo(price, tick)
-		unit.Quo(unit, big.NewRat(1000, 1))
-		units := new(big.Int).Quo(unit.Num(), unit.Denom())
-		if units.Sign() == 0 {
-			units.SetInt64(1)
-		}
-		accumulator.width = new(big.Rat).Mul(tick, new(big.Rat).SetInt(units))
 	}
 	if accumulator.current == nil || accumulator.current.openAt != open {
 		if accumulator.current != nil {
@@ -198,6 +190,21 @@ func (accumulator *TradeAccumulator) Push(trade Trade, received int64) (*TradeMi
 		active.bins[bin.Int64()] = new(big.Rat).Set(quantity)
 	}
 	return closed, nil
+}
+
+func (accumulator *TradeAccumulator) setBinWidth(price *big.Rat) error {
+	tick, err := tradeDecimal(accumulator.tick)
+	if err != nil {
+		return err
+	}
+	unit := new(big.Rat).Quo(price, tick)
+	unit.Quo(unit, big.NewRat(1000, 1))
+	units := new(big.Int).Quo(unit.Num(), unit.Denom())
+	if units.Sign() == 0 {
+		units.SetInt64(1)
+	}
+	accumulator.width = new(big.Rat).Mul(tick, new(big.Rat).SetInt(units))
+	return nil
 }
 
 func tradeDecimal(text string) (*big.Rat, error) {

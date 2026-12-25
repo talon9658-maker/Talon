@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"talon/internal/exchange/binance"
+	"talon/internal/ingest"
 	"talon/internal/market"
 	"talon/internal/storage"
 )
 
-func registerBars(mux *http.ServeMux, store *storage.Store, marketEnabled bool, client *http.Client) {
+func registerBars(mux *http.ServeMux, store *storage.Store, marketEnabled bool, client *http.Client, controls ...*ingest.MarketControl) {
+	control := optionalMarketControl(controls)
 	backfills := make(chan struct{}, 1)
 	retryByMarket := make(map[market.Kind]time.Time)
 	handler := func(writer http.ResponseWriter, request *http.Request) {
@@ -73,6 +75,13 @@ func registerBars(mux *http.ServeMux, store *storage.Store, marketEnabled bool, 
 				apiError(writer, 503, "market_paused", "外部采集已暂停")
 				return
 			}
+			operation, stop, enabled := control.Session(ctx, kind)
+			if !enabled {
+				apiError(writer, 503, "market_paused", "该市场采集已暂停")
+				return
+			}
+			defer stop()
+			ctx = operation
 			allowed, err := store.OptionalHistoryAllowed(ctx)
 			if err != nil || !allowed {
 				apiError(writer, 507, "history_paused", "存储空间接近预算，已暂停历史补采")

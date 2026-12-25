@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"talon/internal/exchange/binance"
+	"talon/internal/ingest"
 	"talon/internal/market"
 	"talon/internal/storage"
 )
@@ -23,7 +24,8 @@ const asyncBackfillPage = 500
 
 var backfillRequestKey = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
-func registerBarBackfillJobs(mux *http.ServeMux, store *storage.Store, marketEnabled bool) {
+func registerBarBackfillJobs(mux *http.ServeMux, store *storage.Store, marketEnabled bool, controls ...*ingest.MarketControl) {
+	control := optionalMarketControl(controls)
 	mux.HandleFunc("POST /api/v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		if !marketEnabled {
 			apiError(w, 503, "market_paused", "外部采集已暂停")
@@ -51,8 +53,13 @@ func registerBarBackfillJobs(mux *http.ServeMux, store *storage.Store, marketEna
 			apiError(w, 422, "invalid_backfill_range", "仅接受已闭合 K 线区间，每个任务最多 10080 桶")
 			return
 		}
-		if _, _, err := store.InstrumentTarget(r.Context(), id); err != nil {
+		kind, _, err := store.InstrumentTarget(r.Context(), id)
+		if err != nil {
 			writeBackfillJobError(w, err)
+			return
+		}
+		if !control.Enabled(kind) {
+			apiError(w, 503, "market_paused", "该市场采集已暂停")
 			return
 		}
 		job, err := store.EnqueueBarBackfill(r.Context(), key, storage.BarBackfillRange{InstrumentID: id, Interval: input.Interval, From: input.From, To: input.To}, now)
@@ -100,7 +107,7 @@ func writeBackfillJobError(w http.ResponseWriter, err error) {
 	}
 }
 
-func runBarBackfillJobs(ctx context.Context, store *storage.Store, logger *slog.Logger) {
+func runBarBackfillJobs(ctx context.Context, store *storage.Store, logger *slog.Logger, control *ingest.MarketControl) {
 	client := &http.Client{Timeout: 10 * time.Second}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -113,7 +120,7 @@ func runBarBackfillJobs(ctx context.Context, store *storage.Store, logger *slog.
 		}
 		if recovered {
 			operation, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err = processBarBackfillJob(operation, store, client, time.Now(), store.OptionalHistoryAllowed)
+			err = processBarBackfillJob(operation, store, client, time.Now(), store.OptionalHistoryAllowed, control)
 			cancel()
 		}
 		if err != nil && ctx.Err() == nil && !errors.Is(err, storage.ErrNotFound) {
@@ -128,12 +135,31 @@ func runBarBackfillJobs(ctx context.Context, store *storage.Store, logger *slog.
 	}
 }
 
-func processBarBackfillJob(ctx context.Context, store *storage.Store, client *http.Client, now time.Time, allowed func(context.Context) (bool, error)) error {
+func processBarBackfillJob(ctx context.Context, store *storage.Store, client *http.Client, now time.Time, allowed func(context.Context) (bool, error), controls ...*ingest.MarketControl) error {
+	control := optionalMarketControl(controls)
+	var paused []market.Kind
+	for _, kind := range []market.Kind{market.Spot, market.Perpetual} {
+		if !control.Enabled(kind) {
+			paused = append(paused, kind)
+		}
+	}
 	stamp := now.UnixMilli()
-	job, err := store.ClaimBarBackfill(ctx, stamp)
+	job, err := store.ClaimBarBackfill(ctx, stamp, paused...)
 	if err != nil {
 		return err
 	}
+	instrument, _ := strconv.ParseInt(job.InstrumentID, 10, 64)
+	kind, symbol, err := store.InstrumentTarget(ctx, instrument)
+	if err != nil {
+		return store.DeferBarBackfill(ctx, job, "instrument_unavailable", stamp, 0, true)
+	}
+	operation, stop, enabled := control.Session(ctx, kind)
+	if !enabled {
+		return store.DeferBarBackfill(ctx, job, "market_paused", stamp, stamp, false)
+	}
+	defer stop()
+	parent := ctx
+	ctx = operation
 	deferSpace := func(err error) error {
 		code := "history_paused"
 		if err != nil {
@@ -144,7 +170,6 @@ func processBarBackfillJob(ctx context.Context, store *storage.Store, client *ht
 	if ok, err := allowed(ctx); err != nil || !ok {
 		return deferSpace(err)
 	}
-	instrument, _ := strconv.ParseInt(job.InstrumentID, 10, 64)
 	step := market.Interval(job.Interval).Milliseconds()
 	end := min(job.To, job.Next+asyncBackfillPage*step)
 	readPage := func() ([]market.Gap, error) {
@@ -156,15 +181,14 @@ func processBarBackfillJob(ctx context.Context, store *storage.Store, client *ht
 		return store.DeferBarBackfill(ctx, job, "bar_read_failed", stamp, 0, true)
 	}
 	if len(gaps) > 0 {
-		kind, symbol, err := store.InstrumentTarget(ctx, instrument)
-		if err != nil {
-			return store.DeferBarBackfill(ctx, job, "instrument_unavailable", stamp, 0, true)
-		}
 		source := binance.Client{HTTP: client, Endpoint: binance.PublicEndpoint(kind)}
 		left, right := gaps[0].From, gaps[len(gaps)-1].To
 		rows, err := source.Bars(ctx, symbol, job.Interval, left, right, int((right-left)/step))
 		if err != nil {
 			if ctx.Err() != nil {
+				if parent.Err() == nil {
+					return store.DeferBarBackfill(parent, job, "market_paused", stamp, stamp, false)
+				}
 				return ctx.Err()
 			}
 			delay := time.Minute
