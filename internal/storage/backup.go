@@ -29,6 +29,7 @@ type BackupManifest struct {
 	CreatedAt int64        `json:"created_at"`
 	Automatic bool         `json:"automatic,omitempty"`
 	Scope     string       `json:"scope,omitempty"`
+	Backend   string       `json:"backend,omitempty"`
 	Purpose   string       `json:"purpose,omitempty"`
 	Schema    string       `json:"schema,omitempty"`
 	Files     []BackupFile `json:"files"`
@@ -75,7 +76,7 @@ func (store *Store) createBackupSnapshot(ctx context.Context, now time.Time, aut
 	if free < uint64(budget) {
 		budget = int64(free)
 	}
-	if usage.SQLite > budget {
+	if store.postgresDSN == "" && usage.SQLite > budget {
 		return "", manifest, errors.New("SQLite snapshot would exceed the backup budget")
 	}
 	name := fmt.Sprintf("talon-%s-%s", now.UTC().Format("20060102T150405Z"), rand.Text())
@@ -84,6 +85,10 @@ func (store *Store) createBackupSnapshot(ctx context.Context, now time.Time, aut
 		return "", manifest, err
 	}
 	defer root.RemoveAll(stage)
+	if store.postgresDSN != "" {
+		manifest.Backend = "postgres"
+		return store.createPostgresBackup(ctx, root, stage, name, manifest, budget)
+	}
 	dest := filepath.Join(store.dataDir, stage, "talon.db")
 	if _, err := store.db.ExecContext(ctx, `VACUUM INTO ?`, dest); err != nil {
 		return "", manifest, err
@@ -200,7 +205,12 @@ func readBackupManifest(root *os.Root) (BackupManifest, error) {
 	return manifest, nil
 }
 
-func backupPartitions(ctx context.Context, db *sql.DB) ([]BackupFile, error) {
+type backupCatalog interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func backupPartitions(ctx context.Context, db backupCatalog) ([]BackupFile, error) {
 	rows, err := db.QueryContext(ctx, `SELECT path,bytes,sha256 FROM bar_partition ORDER BY id`)
 	if err != nil {
 		var introduced bool
@@ -330,6 +340,9 @@ func RestoreBackup(ctx context.Context, source, destination string) error {
 	manifest, err := readBackupManifest(root)
 	if err != nil {
 		return err
+	}
+	if manifest.Backend != "" {
+		return errors.New("PostgreSQL backups must be restored with pg_restore")
 	}
 	byName := map[string]BackupFile{}
 	var bytes int64

@@ -32,6 +32,7 @@ var (
 type Store struct {
 	db              *sql.DB
 	dataDir         string
+	postgresDSN     string
 	archiveMu       sync.RWMutex
 	previewMu       sync.Mutex
 	compactionAfter [len(archiveRetention)]int64

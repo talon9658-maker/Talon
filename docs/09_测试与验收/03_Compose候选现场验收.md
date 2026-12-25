@@ -5,7 +5,7 @@
 ## 独立主机与数据保留
 
 1. 核对交付 ZIP 的 SHA-256；解压后确认 `image.json`、`.env.example`、`talon-image.tar` 和 `compose.yaml` 同属该包。运行 `docker load -i .\talon-image.tar` 后，核对镜像标签与 `image.json`；用 `docker image inspect <镜像标签> --format '{{.Id}}'` 记录宿主看到的镜像标识。不要复制既有实例的 `.env`。
-2. 在解压目录复制 `.env.example` 为 `.env`，选择空闲回环端口，首次验收设 `TALON_OFFLINE=true`，留空外部通知字段。用独立项目名执行 `docker compose -p talon-acceptance up -d --no-build --wait`，记录浏览器是否打开、`/api/v1/health` 的版本及 `ready`、`docker compose -p talon-acceptance ps` 状态。验证宿主未安装或运行 Go、Node、Python 或额外数据库也能启动。
+2. 在解压目录复制 `.env.example` 为 `.env`，选择空闲的工作台和数据库回环端口，按 `DOCKER.md` 初始化数据库凭据。首次验收设置 `TALON_OFFLINE=true`，留空外部通知字段。用独立项目名执行 `docker compose -p talon-acceptance up -d --no-build --wait`，记录浏览器是否打开、`/api/v1/health` 的版本及 `ready`、`docker compose -p talon-acceptance ps` 状态。验证 Docker 内的 PostgreSQL 已就绪，宿主无需安装 Go、Node 或 Python。
 3. 新建一条明确标为测试的手工新闻，记下事件 ID。执行 `docker compose -p talon-acceptance up -d --no-build --force-recreate --wait`，核对同一事件仍在。使用 `docker compose -p talon-acceptance stop` 停止；不要用 `down -v`。升级与回退流程见包内 `DOCKER.md`。
 
 ## 真源与授权通知

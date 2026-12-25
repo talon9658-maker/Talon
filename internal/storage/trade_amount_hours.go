@@ -32,7 +32,7 @@ func (store *Store) SamplingProgress(ctx context.Context, id, asOf int64, spot *
 	}
 	spot.SampledAt = asOf
 	return store.db.QueryRowContext(ctx, `SELECT coalesce(max(open_at),0),coalesce(max(CASE WHEN status='GAP' THEN open_at END),0),
-  coalesce(sum(CASE WHEN instr(payload,'"recovered":')>0 THEN json_extract(payload,'$.recovered') END),0)
+  coalesce(sum(CASE WHEN instr(payload,'"recovered":')>0 THEN CAST(json_extract(payload,'$.recovered') AS BIGINT) END),0)
   FROM trade_minute WHERE instrument_id=? AND open_at>=? AND available_at<=?`, id, asOf-72*step, asOf).Scan(&spot.LastMinute, &spot.LastGap, &spot.RecoveredTrades)
 }
 

@@ -4,11 +4,16 @@
 
 ## 从交付包启动
 
-核对 ZIP 的 SHA-256，解压并进入包含 `compose.yaml` 的目录，然后执行：
+核对 ZIP 的 SHA-256，解压并进入包含 `compose.yaml` 的目录。导入交付包中的 TALON 和 PostgreSQL 镜像，然后复制环境配置。
 
 ```powershell
 docker load -i .\talon-image.tar
 Copy-Item .env.example .env
+```
+
+生成新实例的数据库凭据，然后启动。 [初始化数据库凭据](#初始化数据库凭据)
+
+```powershell
 docker compose up -d --no-build --wait
 docker compose ps
 ```
@@ -29,7 +34,28 @@ docker compose ps
 
 Docker 构建无法直连官方依赖源时，在 `.env` 中设置 `TALON_GOPROXY`（如 `https://goproxy.cn,direct`）和 `TALON_NPM_REGISTRY`（如 `https://registry.npmmirror.com`）即可切换镜像源，无需修改 Dockerfile。若使用会替换 HTTPS 证书的加速器（如 Steam++），容器内会报 `x509: certificate signed by unknown authority`，需先关闭其系统代理或改用不会改写证书的代理。
 
-新镜像先执行 `-check-upgrade`。库已兼容时直接更新服务。需要迁移时，脚本先停服，调用 `-upgrade-from` 建立完整恢复点，再在原卷内的全新目录升级。容器健康且宿主端口的 `/api/v1/health` 返回预期版本后，脚本写回 `.env` 的版本和升级后的目录。原服务正在运行时，迁移或切换失败会尝试恢复原镜像及目录。若中途手动中断，请先核对 `docker compose ps -a` 与 `.env`。
+部署脚本先确认 PostgreSQL 已就绪，再检查新镜像与当前数据库结构是否兼容。容器健康且宿主端口的 `/api/v1/health` 返回预期版本后，脚本写回 `.env` 中的版本。切换失败时，脚本尝试恢复原镜像和数据目录。
+
+## 初始化数据库凭据
+
+首次部署空库时，在项目或交付包根目录使用 PowerShell 7 生成凭据。默认目录是 `data/postgres`。使用独立环境时，将 `$secretDir` 和该环境的 `TALON_POSTGRES_SECRETS_DIR` 设置为同一新目录。
+
+```powershell
+$secretDir = 'data/postgres'
+New-Item -ItemType Directory -Path $secretDir -Force | Out-Null
+foreach ($role in 'admin', 'app', 'reader') {
+    $file = Join-Path $secretDir "$role.password"
+    if (!(Test-Path -LiteralPath $file)) {
+        $password = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).ToLowerInvariant()
+        Set-Content -LiteralPath $file -Value $password -NoNewline
+    }
+}
+$appPassword = (Get-Content -Raw -LiteralPath (Join-Path $secretDir 'app.password')).Trim()
+$dsn = 'postgres://talon_app:' + $appPassword + '@postgres:5432/talon?sslmode=disable'
+Set-Content -LiteralPath (Join-Path $secretDir 'app.dsn') -Value $dsn -NoNewline
+```
+
+首次启动空 PostgreSQL 卷时，容器使用这些凭据建立结构和账号。基于源码安装还需要本地 `postgres:17-alpine` 镜像，例如执行 `docker pull postgres:17-alpine`。现有卷沿用已经建立的数据库和账号。
 
 ## 隔离开发环境
 
@@ -39,7 +65,7 @@ Docker 构建无法直连官方依赖源时，在 `.env` 中设置 `TALON_GOPROX
 Copy-Item .env.example .env.dev
 ```
 
-在 `.env.dev` 中设置 `TALON_PORT=18761`、`TALON_OFFLINE=true`，然后执行：
+在 `.env.dev` 中设置空闲的 `TALON_PORT=28760`、`TALON_POSTGRES_PORT=25432`、`TALON_POSTGRES_SECRETS_DIR=./data/postgres-dev` 和 `TALON_OFFLINE=true`。生成独立凭据后执行以下命令。
 
 ```powershell
 docker compose --env-file .env.dev --project-name talon-dev up -d --build --wait
@@ -59,6 +85,9 @@ docker compose --env-file .env.dev --project-name talon-dev up -d --no-build --w
 | `.env` 项 | 用途 |
 |---|---|
 | `TALON_PORT=18760` | 宿主端口；若端口占用，改为 18761 或其他空闲端口，用新的 `127.0.0.1` 地址访问 |
+| `TALON_POSTGRES_PORT=15432` | PostgreSQL 的宿主回环端口，供 Navicat 使用 |
+| `TALON_POSTGRES_SECRETS_DIR=./data/postgres` | 数据库凭据目录 |
+| `COMPOSE_PROFILES=tailscale`、`TALON_TUNNEL_PORT=18761` | 启用 Tailscale 的本机代理并选择回环端口 |
 | `TALON_OFFLINE=false` | 改为 `true` 暂停外部市场和新闻请求以及外部通知；本地缓存仍可使用 |
 | `TALON_GO_MEMORY_LIMIT=512MiB` | Go 运行时软目标，不是容器硬内存限额 |
 | `TALON_DATA_DIR_NAME=workspace` | 命名卷中的工作目录，使用简单目录名；恢复或升级后可切换到新目录 |
@@ -75,23 +104,13 @@ docker compose stop
 
 包含迁移 036 的版本在系统页提供「行情源质量事件」；迁移 037 扩展到主动成交和盘口，区分市场连接、标的缺口和本地处理失败。重试不重复报，连接打开或移出监控都不算数据恢复。查看明细不会触发外部请求或补采。当前候选状态与切换流程见仓库 `docs/08_研发实施/10_Docker_Compose候选交付.md`。
 
-## 在 Navicat 查看 SQLite 数据
+## 在 Navicat 查看数据
 
-TALON 的数据库是嵌入式 SQLite。Navicat 通过本地数据库文件连接，SQLite 没有可映射的数据库服务端口。在源码仓库中用 PowerShell 7 执行：
-
-```powershell
-.\scripts\export-navicat.ps1
-```
-
-脚本从正在运行的 Compose 服务读取活动数据卷，生成并校验一致性快照，输出 `data/navicat/talon.db` 的完整路径。在 Navicat 选择「新建连接 → SQLite」，选择现有数据库文件并打开该路径。要查看更新数据，先关闭该连接，再运行导出脚本并重新打开。导出使用 Dockerfile 中的 Node 构建镜像，镜像缺失时由 Docker 拉取。
-
-快照包含导出时已写入 SQLite 的数据表。已归档的 Parquet 文件仍保存在 Docker 数据卷中，完整导出使用下一节的完整备份。
-
-通过 Navicat 在线查询已提交数据的迁移设计见 [PostgreSQL 17 迁移方案](06_PostgreSQL迁移方案.md)。
+已切换到 PostgreSQL 的实例，通过 `127.0.0.1:15432` 连接 `talon` 数据库。日常查询使用只读账号 `talon_reader`，密码文件为 `data/postgres/reader.password`。数据中心仍支持查询 Parquet 中的历史行情。 [PostgreSQL 17 迁移与运维](06_PostgreSQL迁移方案.md)
 
 ## 数据目录、备份与升级
 
-SQLite、Parquet 与本地备份保存在 Docker 命名卷中，默认容器路径 `/data/workspace`。普通 `docker compose down` 保留命名卷，重建容器后数据仍在。**不要使用 `docker compose down -v` 或清理该卷**，除非确认已有可恢复的异地备份且确实要删除数据。不要把 SQLite 活动目录直接放到 Windows/同步盘的 bind mount。保持 Compose 项目名不变，否则新项目会创建另一份卷。
+Parquet 与本地备份保存在 TALON 的 `talon_data` 命名卷中，默认容器路径 `/data/workspace`。PostgreSQL 数据保存在独立的 `talon_postgres` 命名卷。SQLite 实例的数据库文件与 Parquet 共用 `talon_data`。普通 `docker compose down` 会保留命名卷，保持 Compose 项目名即可在重建容器时沿用原卷。
 
 在「系统管理」可创建核心备份。需要连同 Parquet 一起保存时，通过接口创建完整备份。默认端口下，在 PowerShell 运行以下命令，修改过端口时使用实际地址。
 
@@ -107,17 +126,4 @@ Invoke-RestMethod "$talonApi/system/backups?scope=full" -Method Post -WebSession
 docker compose cp talon:/data/workspace/backups/<备份目录名> .\backup-export
 ```
 
-容器恢复到新目录，先停止主实例：
-
-```powershell
-docker compose stop talon
-docker compose run --rm --no-deps talon -offline -restore-from=/data/workspace/backups/<备份目录名> -data-dir=/data/recovered
-```
-
-编辑 `.env` 设置 `TALON_DATA_DIR_NAME=recovered`，先离线启动并核验自选、策略及历史。迁移旧 schema 时，载入新镜像并设置 `TALON_VERSION`，保持旧容器停止，再运行：
-
-```powershell
-docker compose run --rm --no-deps talon -upgrade-from=/data/workspace -data-dir=/data/next
-```
-
-记下升级前完整恢复点，切换 `TALON_DATA_DIR_NAME=next` 后再启动新版。若需回退，关闭新版，切回旧镜像，用旧版 `-restore-from` 将该恢复点还原至第三个新目录；不要让旧镜像直接打开新版数据库。备份有校验和但不是发布签名，重要数据应保留独立于 Docker 卷的副本。
+PostgreSQL 的备份使用 `pg_restore` 恢复到空库，随后按清单还原 Parquet 归档。 [恢复步骤](06_PostgreSQL迁移方案.md#当前运维)

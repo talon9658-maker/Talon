@@ -1,6 +1,6 @@
 # TALON
 
-数字资产市场情报与智能监控平台。Go 后端内嵌 React 工作台，使用 SQLite 存储状态、Parquet 保存闭合历史。不需要常驻 Python 或独立数据库。支持行情、自选、异动、集中度、新闻与日历、策略和告警；实际来源状态以工作台为准。
+数字资产市场情报与智能监控平台。Go 后端内嵌 React 工作台，Compose 使用 PostgreSQL 存储业务数据和近期样本，Parquet 保存历史 K 线。支持行情、自选、异动、集中度、新闻与日历、预警规则和告警。
 
 ## Windows Docker Desktop 部署
 
@@ -12,15 +12,7 @@
 
 脚本构建镜像、检查数据库版本并更新当前 Compose 服务。通过健康检查后，访问 [本机工作台](http://127.0.0.1:18760/)。本机构建、数据库迁移与回退见 [Compose 部署说明](docs/10_部署与运维/04_Windows_Docker_Compose部署.md)。
 
-使用 Compose 离线交付包时，在新的解压目录执行：
-
-```powershell
-docker load -i .\talon-image.tar
-Copy-Item .env.example .env
-docker compose up -d --no-build --wait
-```
-
-打开 [本机工作台](http://127.0.0.1:18760/)。复制配置只适用于新的解压目录，不要覆盖已有实例的 `.env`。源码构建、备份、并行目录迁移和回退见 [Windows Compose 部署](docs/10_部署与运维/04_Windows_Docker_Compose部署.md)；候选包与验证证据见 [Compose 候选交付](docs/08_研发实施/10_Docker_Compose候选交付.md)。停止服务不会删数据；不要对日常数据执行 `docker compose down -v`。
+首次安装或使用离线交付包时，按部署文档创建数据库凭据并启动。 [Windows Compose 部署](docs/10_部署与运维/04_Windows_Docker_Compose部署.md) · [Compose 候选交付](docs/08_研发实施/10_Docker_Compose候选交付.md)
 
 ## 工作台
 
@@ -56,7 +48,7 @@ docker compose up -d --no-build --wait
 |---|---|
 | `cmd/talon` | Go 应用入口与退出信号 |
 | `internal/app` | 启动、HTTP、WebSocket 和健康检查 |
-| `internal/storage` | SQLite 迁移、交易目录版本和自选 |
+| `internal/storage` | 数据库结构、业务存储和 Parquet 归档 |
 | `internal/exchange/binance`、`internal/ingest` | 市场数据规范化、刷新与重连 |
 | `internal/market` | 市场类型、行情快照与数据质量 |
 | `web` | Next.js 静态导出、React、TypeScript、shadcn/ui（Base UI）、Tailwind CSS、Motion、Recharts 和静态资源嵌入入口 |

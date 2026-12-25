@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io/fs"
 	"net/http"
 	"net/http/httputil"
@@ -44,6 +45,9 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 	registerNotifications(mux, store, channels)
 	registerSystem(mux, store, quotes, &feed)
 	mux.HandleFunc("GET /api/v1/health", func(writer http.ResponseWriter, request *http.Request) {
+		ctx, cancel := context.WithTimeout(request.Context(), 3*time.Second)
+		defer cancel()
+		database, err := store.DatabaseHealth(ctx)
 		sources := quotes.Sources()
 		now := time.Now().UnixMilli()
 		spot, perp := market.FreshQuote(sources[market.Spot], now), market.FreshQuote(sources[market.Perpetual], now)
@@ -54,13 +58,14 @@ func newHandler(address string, assets fs.FS, store *storage.Store, quotes *mark
 			marketStatus = "partial"
 		}
 		status := struct {
-			Version string                             `json:"version"`
-			Live    bool                               `json:"live"`
-			Ready   bool                               `json:"ready"`
-			AsOf    int64                              `json:"as_of"`
-			Market  string                             `json:"market"`
-			Sources map[market.Kind]market.SourceState `json:"sources"`
-		}{version, true, true, now, marketStatus, sources}
+			Version  string                             `json:"version"`
+			Live     bool                               `json:"live"`
+			Ready    bool                               `json:"ready"`
+			AsOf     int64                              `json:"as_of"`
+			Market   string                             `json:"market"`
+			Database string                             `json:"database"`
+			Sources  map[market.Kind]market.SourceState `json:"sources"`
+		}{version, true, err == nil, now, marketStatus, database, sources}
 		writeJSON(writer, http.StatusOK, status)
 	})
 	mux.Handle("GET /", workbenchHandler(assets, devWeb))

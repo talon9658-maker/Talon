@@ -199,7 +199,7 @@ func (store *Store) DeliverStrategyAlerts(ctx context.Context, now int64) error 
 				SELECT id,signal_id,severity FROM strategy_outbox
 				WHERE delivered_at IS NULL AND suppressed_at IS NULL AND expires_at>=?1 ORDER BY id LIMIT 200
 			) pending GROUP BY pending.signal_id
-			ON CONFLICT(signal_id) DO UPDATE SET severity=excluded.severity,upgraded_at=?1,revision=revision+1
+			ON CONFLICT(signal_id) DO UPDATE SET severity=excluded.severity,upgraded_at=?1,revision=strategy_alert.revision+1
 			WHERE excluded.severity<strategy_alert.severity`, now)
 		if err != nil {
 			return err

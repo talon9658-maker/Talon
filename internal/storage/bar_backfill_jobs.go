@@ -119,13 +119,13 @@ func (store *Store) ClaimBarBackfill(ctx context.Context, now int64, paused ...m
 		WHERE id=(SELECT j.id FROM bar_backfill_job j JOIN instrument i ON i.id=j.instrument_id
 			LEFT JOIN bar_backfill_source_retry source ON source.kind=i.kind
 			WHERE j.state='queued' AND j.retry_at<=?1 AND COALESCE(source.retry_at,0)<=?1
-			AND NOT (i.kind='SPOT' AND ?2 OR i.kind='USDT_PERP' AND ?3) ORDER BY j.updated_at,j.id LIMIT 1)
+			AND NOT (i.kind='SPOT' AND ?2<>0 OR i.kind='USDT_PERP' AND ?3<>0) ORDER BY j.updated_at,j.id LIMIT 1)
 		RETURNING `+backfillJobColumns, now, spotPaused, perpPaused))
 }
 
 func (store *Store) DeferBarBackfillSource(ctx context.Context, kind market.Kind, until int64) error {
 	_, err := store.db.ExecContext(ctx, `INSERT INTO bar_backfill_source_retry VALUES(?,?)
-		ON CONFLICT(kind) DO UPDATE SET retry_at=max(retry_at,excluded.retry_at)`, kind, until)
+		ON CONFLICT(kind) DO UPDATE SET retry_at=CASE WHEN bar_backfill_source_retry.retry_at>excluded.retry_at THEN bar_backfill_source_retry.retry_at ELSE excluded.retry_at END`, kind, until)
 	return err
 }
 

@@ -44,12 +44,12 @@ func (store *Store) saveBars(ctx context.Context, id, step int64, bars []market.
 		left = min(left, bar.OpenAt)
 		right = max(right, bar.OpenAt)
 	}
-	var ranges int
+	var ranges bool
 	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bar_partition p JOIN bar_partition_instrument i ON p.id=i.partition_id
 		WHERE i.instrument_id=? AND p.interval_ms=? AND p.from_at<? AND p.to_at>?)`, id, step, right+step, left).Scan(&ranges); err != nil {
 		return err
 	}
-	if ranges > 0 {
+	if ranges {
 		archived, err := store.archivedBars(ctx, id, step, left, right+step, 1<<63-1)
 		if err != nil {
 			return err
@@ -134,7 +134,7 @@ func (store *Store) TrackingTargets(ctx context.Context, kind market.Kind, now i
 		SELECT id,symbol,1 AS priority,oldest FROM pending UNION ALL
 		SELECT btc.id,btc.symbol,0,MIN(p.oldest) FROM pending p JOIN instrument btc ON btc.venue_id=p.venue_id
 		AND btc.kind=? AND btc.symbol='BTCUSDT' AND btc.status='TRADING' GROUP BY btc.id
-	) SELECT id,symbol FROM targets GROUP BY id ORDER BY MIN(priority),MIN(oldest),id`, kind, now, now-60000, limit, kind)
+	) SELECT id,symbol FROM targets GROUP BY id,symbol ORDER BY MIN(priority),MIN(oldest),id`, kind, now, now-60000, limit, kind)
 	if err != nil {
 		return nil, err
 	}

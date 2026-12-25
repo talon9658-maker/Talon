@@ -32,6 +32,8 @@ type Server struct {
 	quotes        *market.Quotes
 	depth         *market.DepthCache
 	marketEnabled bool
+	readOnly      bool
+	pauseDelivery bool
 	marketControl *ingest.MarketControl
 	channels      []notify.Channel
 }
@@ -40,7 +42,7 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 	if err := config.validate(); err != nil {
 		return nil, err
 	}
-	channels, err := notificationChannels(config.MarketEnabled)
+	channels, err := notificationChannels(config.MarketEnabled && !config.ReadOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -63,9 +65,14 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	store, err := storage.OpenCurrent(ctx, filepath.Join(config.DataDir, "talon.db"))
+	var store *storage.Store
+	if config.PostgresDSN != "" {
+		store, err = storage.OpenPostgres(ctx, config.DataDir, config.PostgresDSN)
+	} else {
+		store, err = storage.OpenCurrent(ctx, filepath.Join(config.DataDir, "talon.db"))
+	}
 	if err != nil {
-		if errors.Is(err, storage.ErrUpgradeRequired) {
+		if config.PostgresDSN == "" && errors.Is(err, storage.ErrUpgradeRequired) {
 			err = fmt.Errorf("请用 -upgrade-from %q -data-dir <全新目录> 先创建旧版恢复点并升级: %w", config.DataDir, err)
 		}
 		return nil, errors.Join(fmt.Errorf("打开应用数据库: %w", err), listener.Close(), lock.Close())
@@ -75,7 +82,8 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, errors.Join(err, store.Close(), listener.Close(), lock.Close())
 	}
-	marketControl := ingest.NewMarketControl(config.MarketEnabled, settings)
+	marketEnabled := config.MarketEnabled && !config.ReadOnly
+	marketControl := ingest.NewMarketControl(marketEnabled, settings)
 	depth := market.NewDepthCache()
 	store.AttachDepthCache(depth)
 	store.ConfigureExternalTargets(externalTargets(channels))
@@ -89,6 +97,17 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 			quotes.StreamStatus(kind, "paused", "")
 		}
 	}
+	handler := newHandler(httpAddress, assets, store, quotes, depth, marketEnabled, channels, config.DevWeb, marketControl)
+	if config.ReadOnly {
+		next := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				apiError(w, http.StatusServiceUnavailable, "migration_preview", "数据库迁移验证中，当前为只读模式")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 	return &Server{
 		assets:        assets,
 		listener:      listener,
@@ -98,11 +117,13 @@ func Start(config Config, assets fs.FS, logger *slog.Logger) (*Server, error) {
 		store:         store,
 		quotes:        quotes,
 		depth:         depth,
-		marketEnabled: config.MarketEnabled,
+		marketEnabled: marketEnabled,
+		readOnly:      config.ReadOnly,
+		pauseDelivery: config.PauseDelivery,
 		marketControl: marketControl,
 		channels:      channels,
 		server: &http.Server{
-			Handler:           newHandler(httpAddress, assets, store, quotes, depth, config.MarketEnabled, channels, config.DevWeb, marketControl),
+			Handler:           handler,
 			ReadHeaderTimeout: 5 * time.Second,
 			WriteTimeout:      15 * time.Second,
 			IdleTimeout:       60 * time.Second,
@@ -142,6 +163,9 @@ func (instance *Server) Run(ctx context.Context) (err error) {
 	workersDone := make(chan struct{})
 	go func() {
 		defer close(workersDone)
+		if instance.readOnly {
+			return
+		}
 		var workers sync.WaitGroup
 		workers.Go(func() { ingest.RunArchive(workerCtx, instance.store, instance.logger) })
 		workers.Go(func() { ingest.RunBackupRotation(workerCtx, instance.store, instance.logger) })
@@ -154,7 +178,9 @@ func (instance *Server) Run(ctx context.Context) (err error) {
 			workers.Go(func() { runBarBackfillJobs(workerCtx, instance.store, instance.logger, instance.marketControl) })
 			workers.Go(func() { runTradeReplayJobs(workerCtx, instance.store, instance.logger, instance.marketControl) })
 			workers.Go(func() { ingest.RunAnomalyFollowups(workerCtx, instance.store, instance.logger) })
-			workers.Go(func() { runNotifications(workerCtx, instance.store, instance.channels, instance.logger) })
+			if !instance.pauseDelivery {
+				workers.Go(func() { runNotifications(workerCtx, instance.store, instance.channels, instance.logger) })
+			}
 			workers.Go(func() {
 				ingest.Run(workerCtx, instance.store, instance.quotes, instance.depth, instance.logger, instance.marketControl)
 			})

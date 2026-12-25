@@ -180,7 +180,8 @@ func (store *Store) NewsAnomalies(ctx context.Context, eventID, asOf int64) (New
 		LEAD(a.available_at) OVER (PARTITION BY a.source,a.external_id ORDER BY a.available_at) AS superseded_at
 		FROM news_article a WHERE a.event_id=?1 AND a.available_at<=?2
 	) SELECT e.id,e.asset_id,i.id,i.symbol,i.kind,e.direction,m.kind,m.observed_at,e.start_at,asset.ticker,a.source,a.title,a.published_at
-	FROM revisions a JOIN anomaly_episode e ON e.start_at BETWEEN MAX(a.published_at,a.available_at) AND MIN(a.published_at+?3,?2)
+	FROM revisions a JOIN anomaly_episode e ON e.start_at BETWEEN CASE WHEN a.published_at>a.available_at THEN a.published_at ELSE a.available_at END
+		AND CASE WHEN a.published_at+?3<?2 THEN a.published_at+?3 ELSE ?2 END
 	JOIN anomaly_event m ON m.id=(SELECT mm.id FROM anomaly_episode_member em JOIN anomaly_event mm ON mm.id=em.event_id
 		WHERE em.episode_id=e.id AND mm.phase='triggered' AND mm.available_at<=e.start_at ORDER BY mm.available_at,mm.id LIMIT 1)
 	JOIN instrument i ON i.id=m.instrument_id JOIN asset ON asset.id=e.asset_id

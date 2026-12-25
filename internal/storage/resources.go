@@ -13,6 +13,7 @@ import (
 type DiskUsage struct {
 	Total         int64  `json:"total_bytes"`
 	SQLite        int64  `json:"sqlite_bytes"`
+	Postgres      int64  `json:"postgres_bytes,omitempty"`
 	Archive       int64  `json:"archive_bytes"`
 	Backups       int64  `json:"backup_bytes"`
 	Available     uint64 `json:"available_bytes"`
@@ -68,6 +69,10 @@ func (store *Store) StorageUse(ctx context.Context) (DiskUsage, error) {
 		}
 		return nil
 	})
+	if err == nil && store.postgresDSN != "" {
+		err = store.db.QueryRowContext(ctx, "SELECT pg_database_size(current_database())").Scan(&result.Postgres)
+		result.Total += result.Postgres
+	}
 	result.applyPressure()
 	return result, err
 }

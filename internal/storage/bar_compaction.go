@@ -62,7 +62,7 @@ func (store *Store) LatestArchiveCompaction(ctx context.Context, sourceInterval 
 		query += ` WHERE source_interval_ms=?`
 		args = append(args, sourceInterval)
 	}
-	err := store.db.QueryRowContext(ctx, query+` ORDER BY rowid DESC LIMIT 1`, args...).
+	err := store.db.QueryRowContext(ctx, query+` ORDER BY completed_at DESC,old_path DESC LIMIT 1`, args...).
 		Scan(&status.SourceInterval, &status.TargetInterval, &status.RemovedRows, &status.SavedBytes, &status.From, &status.To, &status.CompletedAt, &status.PendingCleanup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

@@ -53,7 +53,7 @@ func (store *Store) SetNotificationChannel(ctx context.Context, channel string, 
 			return nil
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO notification_channel_state(channel,enabled,revision,updated_at) VALUES(?,?,1,?)
-			ON CONFLICT(channel) DO UPDATE SET enabled=excluded.enabled,revision=revision+1,updated_at=excluded.updated_at`, channel, enabled, now)
+			ON CONFLICT(channel) DO UPDATE SET enabled=excluded.enabled,revision=notification_channel_state.revision+1,updated_at=excluded.updated_at`, channel, enabled, now)
 		if err != nil {
 			return err
 		}

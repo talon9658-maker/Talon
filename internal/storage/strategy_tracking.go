@@ -111,8 +111,9 @@ func (store *Store) DeferTrack(ctx context.Context, task TrackTask, now int64) e
 		_, err := tx.ExecContext(ctx, `INSERT INTO strategy_track_retry(signal_id,horizon_ms,attempts,retry_at)
 		SELECT signal_id,horizon_ms,1,?3+60000 FROM strategy_track WHERE (signal_id,horizon_ms)=(?1,?2)
 		AND NOT EXISTS(SELECT 1 FROM strategy_track_result WHERE (signal_id,horizon_ms)=(?1,?2))
-		ON CONFLICT(signal_id,horizon_ms) DO UPDATE SET attempts=min(attempts+1,16),retry_at=?3+min(3600000,60000 << attempts)
-		WHERE retry_at<=?3`, task.Signal, task.Horizon, now)
+		ON CONFLICT(signal_id,horizon_ms) DO UPDATE SET attempts=CASE WHEN strategy_track_retry.attempts<16 THEN strategy_track_retry.attempts+1 ELSE 16 END,
+			retry_at=?3+CASE WHEN strategy_track_retry.attempts>=6 THEN 3600000 ELSE 60000 << CAST(strategy_track_retry.attempts AS INT) END
+		WHERE strategy_track_retry.retry_at<=?3`, task.Signal, task.Horizon, now)
 		return err
 	})
 }

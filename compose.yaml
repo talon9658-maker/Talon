@@ -1,5 +1,8 @@
 services:
   talon:
+    depends_on:
+      postgres:
+        condition: service_healthy
     image: "talon-local:${TALON_VERSION:-dev}"
     pull_policy: never
     build:
@@ -13,7 +16,10 @@ services:
       - "-container-host=127.0.0.1:${TALON_PORT:-18760}"
       - "-data-dir=/data/${TALON_DATA_DIR_NAME:-workspace}"
       - "-offline=${TALON_OFFLINE:-false}"
+      - "-migration-preview=${TALON_MIGRATION_PREVIEW:-false}"
+      - "-pause-delivery=${TALON_PAUSE_DELIVERY:-false}"
     environment:
+      TALON_POSTGRES_DSN_FILE: /run/secrets/talon_postgres_dsn
       GOMEMLIMIT: "${TALON_GO_MEMORY_LIMIT:-512MiB}"
       TALON_FEISHU_WEBHOOK: "${TALON_FEISHU_WEBHOOK:-}"
       TALON_ALERT_WEBHOOK: "${TALON_ALERT_WEBHOOK:-}"
@@ -25,6 +31,8 @@ services:
       - "127.0.0.1:${TALON_PORT:-18760}:18760"
     volumes:
       - talon_data:/data
+    secrets:
+      - talon_postgres_dsn
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
@@ -47,5 +55,74 @@ services:
         max-size: 10m
         max-file: "3"
 
+  postgres:
+    image: postgres:17-alpine
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: talon
+      POSTGRES_USER: talon_migrator
+      POSTGRES_PASSWORD_FILE: /run/secrets/talon_postgres_admin
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8 --auth-host=scram-sha-256"
+    secrets:
+      - talon_postgres_admin
+      - talon_postgres_app_password
+      - talon_postgres_reader_password
+    volumes:
+      - talon_postgres:/var/lib/postgresql/data
+      - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/10-talon.sh:ro
+      - ./internal/storage/postgres_migrations:/etc/talon/postgres_migrations:ro
+    ports:
+      - "127.0.0.1:${TALON_POSTGRES_PORT:-15432}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "talon_migrator", "-d", "talon"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  tunnel-proxy:
+    profiles: [tailscale]
+    image: caddy:2-alpine
+    depends_on:
+      talon:
+        condition: service_healthy
+    environment:
+      TALON_PORT: "${TALON_PORT:-18760}"
+    ports:
+      - "127.0.0.1:${TALON_TUNNEL_PORT:-18761}:8080"
+    volumes:
+      - ./deploy/tailscale/Caddyfile:/etc/caddy/Caddyfile:ro
+    read_only: true
+    tmpfs:
+      - /data:size=8m
+      - /config:size=8m
+      - /tmp:size=8m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+secrets:
+  talon_postgres_admin:
+    file: ${TALON_POSTGRES_SECRETS_DIR:-./data/postgres}/admin.password
+  talon_postgres_dsn:
+    file: ${TALON_POSTGRES_SECRETS_DIR:-./data/postgres}/app.dsn
+  talon_postgres_app_password:
+    file: ${TALON_POSTGRES_SECRETS_DIR:-./data/postgres}/app.password
+  talon_postgres_reader_password:
+    file: ${TALON_POSTGRES_SECRETS_DIR:-./data/postgres}/reader.password
+
 volumes:
   talon_data:
+  talon_postgres:

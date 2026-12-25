@@ -147,11 +147,15 @@ func verifyLocalBackup(ctx context.Context, root *os.Root, entry localBackup) er
 	}
 	defer directory.Close()
 	var hasDB bool
+	databaseFile := "talon.db"
+	if entry.manifest.Backend == "postgres" {
+		databaseFile = "talon.pgdump"
+	}
 	for _, file := range entry.manifest.Files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if file.Name == "talon.db" {
+		if file.Name == databaseFile {
 			hasDB = true
 		} else if !validArchiveName(file.Name) {
 			return errors.New("invalid backup member")

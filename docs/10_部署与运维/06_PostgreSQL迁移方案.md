@@ -1,6 +1,19 @@
 # TALON PostgreSQL 17 迁移方案
 
-本文为实施方案。当前生产实例使用 SQLite 和 Parquet。迁移的目标是让 TALON 使用 PostgreSQL 保存业务数据和近期样本，并让 Navicat 查到最新入库数据。首期沿用现有 Parquet 归档和应用查询接口。
+TALON 已于 2026-12-25 切换到 PostgreSQL 17.12。业务数据和近期样本保存在 PostgreSQL，历史 K 线继续通过原有 Parquet 归档查询。
+
+## 生产切换记录
+
+- 切换窗口约 58 秒。最终快照来自 SQLite 结构版本 056。迁移工具在独立副本上应用对应的 SQLite 升级，再导入 PostgreSQL，保留原主键、可用时间及任务状态。
+- 逐表核对 68 张表的 474,687 条记录和完整行摘要，校验 3,628 个 Parquet 分区。最终恢复点和对账报告保存在本机 `data/postgres/migrations/20261225-093504-478/`。`sqlite/` 是停写恢复点，`reconciliation.json` 是逐表对账和分区校验结果，`postgres-first/` 是切换后的完整备份。
+- 在相同统计时点核对 HOMEUSDT，大单流 711 小时、成交分布 719 小时、盘口 91 小时，两库样本一致。跨近期库与 Parquet 边界抽查的 20 根 K 线完全一致。
+- 现货采集已接续。永续保留原来的关闭设置，外部通知处理恢复到切换前配置。
+
+## 当前运维
+
+- 在 Navicat 新建 PostgreSQL 连接，主机 `127.0.0.1`，端口 `15432`，数据库 `talon`，用户名 `talon_reader`。密码在本机 `data/postgres/reader.password`。已通过宿主端口认证、查询及写权限拒绝测试。
+- PostgreSQL 和 TALON 均由 `compose.yaml` 定义。后续使用 `./scripts/deploy.ps1 -Version <新版本>` 部署。部署脚本通过应用账号检查 PostgreSQL 迁移历史。新增 PostgreSQL 结构版本需先由管理账号执行对应迁移，再部署应用。
+- 从数据中心创建完整备份时，TALON 导出 `talon.pgdump`、归档文件和 `manifest.json`。每日自动核心备份保留数据库，省略归档文件及相应索引记录。应用镜像随本地 `postgres:17-alpine` 提供 17 版 `pg_dump`。已在独立库使用 `pg_restore --single-transaction --exit-on-error --no-owner --no-privileges` 演练恢复。恢复完整备份时，先校验清单并把 Parquet 放入对应实例的新数据目录，随后用管理角色将 dump 导入空库，再配置应用和查询账号的授权。
 
 ## 目标部署
 
@@ -8,7 +21,7 @@
 | --- | --- |
 | 镜像 | 复用本机已有的 `postgres:17-alpine`，已确认是 `linux/amd64`。Compose 设 `pull_policy: never`，试迁时记录实际镜像 ID 以便复现。 |
 | 卷 | 为 PostgreSQL 新建独立命名卷，挂载到 `/var/lib/postgresql/data`。TALON 独立持有归档目录。原 SQLite 实例的数据卷保留用于回退。 |
-| 应用连接 | TALON 在 Compose 内部通过 `postgres:5432` 连接 `talon` 数据库。连接池初始设为 4 个连接，试迁时根据排队、写入延迟和资源占用调节。 |
+| 应用连接 | TALON 在 Compose 内部通过 `postgres:5432` 连接 `talon` 数据库。首期应用使用单连接，保持现有任务认领和读改写事务的串行语义。备份和 Navicat 使用独立连接。 |
 | Navicat | 使用 PostgreSQL 连接类型，主机 `127.0.0.1`、端口 `15432`、数据库 `talon`、用户名 `talon_reader`。如果宿主端口已占用，部署时选择其他回环端口。 |
 | 账号 | 初始化和结构迁移使用独立管理身份。应用账号具备业务表读写和序列使用权限。`talon_reader` 只获取获准表或视图的查询权限，后续结构迁移同步维护授权。密码用本地未跟踪的秘密文件或运行环境注入。 |
 

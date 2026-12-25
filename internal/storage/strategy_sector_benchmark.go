@@ -197,8 +197,8 @@ func (store *Store) sectorPeerReturns(ctx context.Context, task TrackTask, asOf 
 		return nil, err
 	}
 	rows, err := store.db.QueryContext(ctx, `SELECT p.value,
-		(SELECT json_array(b.close_value,b.available_at) FROM bar_revision b WHERE b.instrument_id=p.value AND b.interval_ms=60000 AND b.open_at=?2 AND b.available_at<=?3 ORDER BY b.available_at DESC LIMIT 1),
-		(SELECT json_array(b.close_value,b.available_at) FROM bar_revision b WHERE b.instrument_id=p.value AND b.interval_ms=60000 AND b.open_at=?4 AND b.available_at<=?5 ORDER BY b.available_at DESC LIMIT 1)
+		(SELECT json_array(b.close_value,b.available_at) FROM bar_revision b WHERE b.instrument_id=CAST(p.value AS BIGINT) AND b.interval_ms=60000 AND b.open_at=?2 AND b.available_at<=?3 ORDER BY b.available_at DESC LIMIT 1),
+		(SELECT json_array(b.close_value,b.available_at) FROM bar_revision b WHERE b.instrument_id=CAST(p.value AS BIGINT) AND b.interval_ms=60000 AND b.open_at=?4 AND b.available_at<=?5 ORDER BY b.available_at DESC LIMIT 1)
 		FROM json_each(?1) p`, string(keys), anchors[0].open, anchors[0].visible, anchors[1].open, anchors[1].visible)
 	if err != nil {
 		return nil, err
@@ -256,7 +256,7 @@ type sectorEndpoints struct {
 func (store *Store) loadSectorArchivedCloses(ctx context.Context, keys string, anchors [2]sectorAnchor, endpoints map[int64]*sectorEndpoints) error {
 	rows, err := store.db.QueryContext(ctx, `SELECT p.path,p.sha256,p.rows,p.bytes,p.schema_version,i.instrument_id
 		FROM bar_partition p JOIN bar_partition_instrument i ON i.partition_id=p.id
-		WHERE i.instrument_id IN (SELECT value FROM json_each(?1)) AND p.interval_ms=60000
+		WHERE i.instrument_id IN (SELECT CAST(value AS BIGINT) FROM json_each(?1)) AND p.interval_ms=60000
 		AND (p.from_at<=?2 AND p.to_at>?2 OR p.from_at<=?3 AND p.to_at>?3)
 		ORDER BY p.id,i.instrument_id LIMIT ?4`, keys, anchors[0].open, anchors[1].open, sectorTrackPeerLimit*sectorTrackPartitionLimit+1)
 	if err != nil {

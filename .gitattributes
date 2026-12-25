@@ -1,3 +1,5 @@
 /internal/storage/migrations/*.sql text eol=lf
+/internal/storage/postgres_migrations/*.sql text eol=lf
+/deploy/postgres/init.sh text eol=lf
 /.githooks/* text eol=lf
 /scripts/pre-commit.mjs text eol=lf

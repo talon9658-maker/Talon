@@ -143,7 +143,7 @@ func (store *Store) FilteredInstruments(ctx context.Context, filter CatalogFilte
 		if err != nil {
 			return nil, err
 		}
-		query += ` AND i.id IN (SELECT value FROM json_each(?6))`
+		query += ` AND i.id IN (SELECT CAST(value AS BIGINT) FROM json_each(?6))`
 		params = append(params, string(ids))
 	}
 	rows, err := store.db.QueryContext(ctx, query+` ORDER BY i.id LIMIT ?5`, params...)

@@ -34,12 +34,30 @@ func run() error {
 		return app.ProbeHealth(ctx, config)
 	}
 	if config.CheckUpgrade {
+		if config.PostgresDSN != "" {
+			store, err := storage.OpenPostgres(ctx, config.DataDir, config.PostgresDSN)
+			if err != nil {
+				return err
+			}
+			fmt.Println("current")
+			return store.Close()
+		}
 		status, err := storage.UpgradeStatus(ctx, config.DataDir)
 		if err != nil {
 			return err
 		}
 		fmt.Println(status)
 		return nil
+	}
+	if config.SnapshotTo != "" {
+		return app.SnapshotSQLite(ctx, config.DataDir, config.SnapshotTo)
+	}
+	if config.ImportFrom != "" {
+		report, err := storage.ImportSQLiteToPostgres(ctx, config.ImportFrom, config.DataDir, config.PostgresDSN)
+		if err != nil {
+			return err
+		}
+		return storage.WritePostgresImportReport(os.Stdout, report)
 	}
 	if config.UpgradeFrom != "" {
 		backup, err := app.UpgradeData(ctx, config.UpgradeFrom, config.DataDir)

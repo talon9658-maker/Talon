@@ -20,7 +20,7 @@ function Invoke-Compose {
 }
 
 function Build-TalonImage {
-    $images = Select-String -LiteralPath 'Dockerfile' -Pattern '^ARG (?:GO_IMAGE|NODE_IMAGE)=(\S+)'
+    $images = Select-String -LiteralPath 'Dockerfile' -Pattern '^ARG (?:GO_IMAGE|NODE_IMAGE|POSTGRES_IMAGE)=(\S+)'
     foreach ($entry in $images) {
         $image = $entry.Matches[0].Groups[1].Value
         docker image inspect $image --format '{{.Id}}' 2>$null | Out-Null
@@ -50,7 +50,7 @@ function Set-Setting([string]$Text, [string]$Key, [string]$Value) {
 function Start-Talon {
     Invoke-Compose up -d --no-build --wait --wait-timeout 90 talon
     $health = Invoke-RestMethod -Uri "$url/api/v1/health" -TimeoutSec 10 -NoProxy
-    if (!$health.ready -or !$health.live -or $health.version -cne $env:TALON_VERSION) {
+    if (!$health.ready -or !$health.live -or $health.database -ne 'postgres' -or $health.version -cne $env:TALON_VERSION) {
         throw "Unexpected health response from $url"
     }
     Write-Host "TALON $($health.version) ready at $url (market: $($health.market))"
@@ -100,26 +100,14 @@ try {
     if ($Build -eq 'Local') {
         & (Join-Path $PSScriptRoot 'build-docker-local.ps1') -Version $Version -SkipInstall:$SkipInstall
     }
+    Invoke-Compose up -d --wait --wait-timeout 90 postgres
     $status = Invoke-Compose run --rm --no-deps -T talon -check-upgrade $directoryArg
-    if ($status -notin 'current','new','upgrade' -or ($container -and $status -eq 'new')) {
+    if ($status -ne 'current') {
         throw "Unexpected database status for $directory ($status)"
     }
     Write-Host "Database $directory ($status)"
-    $stopped = $false
-    $switching = $false
+    $updated = Set-Setting $original 'TALON_VERSION' $Version
     try {
-        if ($status -eq 'upgrade') {
-            $next = 'workspace-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')
-            if ($running) {
-                $stopped = $true
-                Invoke-Compose stop talon
-            }
-            Invoke-Compose run --rm --no-deps -T talon "-upgrade-from=/data/$directory" "-data-dir=/data/$next"
-            $env:TALON_DATA_DIR_NAME = $next
-        }
-        $updated = Set-Setting $original 'TALON_VERSION' $Version
-        if ($status -eq 'upgrade') { $updated = Set-Setting $updated 'TALON_DATA_DIR_NAME' $next }
-        $switching = $true
         Start-Talon
         # Commit the settings only after both Docker and the published HTTP endpoint are ready.
         $latest = if (Test-Path -LiteralPath $envPath) { [IO.File]::ReadAllText($envPath) } else { '' }
@@ -133,9 +121,9 @@ try {
         }
     } catch {
         $failure = $_
-        if ($switching -and !$running) {
+        if (!$running) {
             Invoke-Compose rm --stop --force talon
-        } elseif ($running -and ($stopped -or $switching)) {
+        } else {
             Write-Warning "Restoring talon-local:$oldTag with $directory"
             $env:TALON_VERSION = $oldTag
             $env:TALON_DATA_DIR_NAME = $directory

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	parquet "github.com/parquet-go/parquet-go"
@@ -243,11 +244,17 @@ func (store *Store) publishArchive(ctx context.Context, step int64, p partition,
 		if err := insertPartition(ctx, tx, step, p, rows); err != nil {
 			return err
 		}
-		for _, row := range rows {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM bar_revision WHERE instrument_id=? AND interval_ms=? AND open_at=? AND available_at=?`, row.InstrumentID, step, row.OpenAt, row.AvailableAt); err != nil {
+		for batch := range slices.Chunk(rows, 200) {
+			args := make([]any, 1, 1+3*len(batch))
+			args[0] = step
+			for _, row := range batch {
+				args = append(args, row.InstrumentID, row.OpenAt, row.AvailableAt)
+			}
+			keys := `interval_ms=? AND (instrument_id,open_at,available_at) IN (VALUES ` + strings.Repeat(`(?,?,?),`, len(batch)-1) + `(?,?,?))`
+			if _, err := tx.ExecContext(ctx, `DELETE FROM bar_revision WHERE `+keys, args...); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM bar_stage WHERE instrument_id=? AND interval_ms=? AND open_at=? AND available_at=? AND closed=1`, row.InstrumentID, step, row.OpenAt, row.AvailableAt); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM bar_stage WHERE closed=1 AND `+keys, args...); err != nil {
 				return err
 			}
 		}

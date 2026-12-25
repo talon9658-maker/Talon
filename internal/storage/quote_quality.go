@@ -91,7 +91,7 @@ func (store *Store) CloseUnsubscribedMarketQuality(ctx context.Context, kind mar
 	if err != nil {
 		return err
 	}
-	_, err = store.db.ExecContext(ctx, `UPDATE quote_quality_incident SET ended_at=max(started_at,?1),end_state='unsubscribed'
+	_, err = store.db.ExecContext(ctx, `UPDATE quote_quality_incident SET ended_at=CASE WHEN started_at>?1 THEN started_at ELSE ?1 END,end_state='unsubscribed'
 		WHERE market=?2 AND component=?3 AND ended_at IS NULL AND (
 			(symbol='' AND ?4=0) OR (symbol<>'' AND NOT EXISTS(SELECT 1 FROM json_each(?5) WHERE value=symbol)))`, now.UnixMilli(), kind, component, len(symbols), string(active))
 	return err
@@ -99,7 +99,7 @@ func (store *Store) CloseUnsubscribedMarketQuality(ctx context.Context, kind mar
 
 func (store *Store) PruneQuoteQuality(ctx context.Context, now time.Time) error {
 	_, err := store.db.ExecContext(ctx, `DELETE FROM quote_quality_incident WHERE ended_at<? OR id IN (
-		SELECT id FROM quote_quality_incident WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT -1 OFFSET 3000)`, now.Add(-30*24*time.Hour).UnixMilli())
+		SELECT id FROM quote_quality_incident WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT 9223372036854775807 OFFSET 3000)`, now.Add(-30*24*time.Hour).UnixMilli())
 	return err
 }
 

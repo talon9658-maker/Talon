@@ -12,6 +12,15 @@ import (
 	"talon/internal/storage"
 )
 
+func SnapshotSQLite(ctx context.Context, directory, destination string) (err error) {
+	lock, err := lockDataDirectory(directory)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	return storage.SnapshotSQLite(ctx, directory, destination)
+}
+
 func UpgradeData(ctx context.Context, source, destination string) (backup string, err error) {
 	source, err = filepath.Abs(source)
 	if err != nil {

@@ -171,7 +171,7 @@ func recordSectorBreadth(ctx context.Context, tx *sql.Tx, total MarketBreadthSam
 	})
 	if total.ObservedAt%int64(breadthWindow) == 0 {
 		_, err = tx.ExecContext(ctx, `DELETE FROM sector_breadth_report WHERE window_at<? OR (window_at,sector_code,direction) IN (
-			SELECT window_at,sector_code,direction FROM sector_breadth_report ORDER BY window_at DESC,sector_code DESC,direction DESC LIMIT -1 OFFSET 3000)`, total.WindowAt-(30*24*time.Hour).Milliseconds())
+			SELECT window_at,sector_code,direction FROM sector_breadth_report ORDER BY window_at DESC,sector_code DESC,direction DESC LIMIT 9223372036854775807 OFFSET 3000)`, total.WindowAt-(30*24*time.Hour).Milliseconds())
 	}
 	return reports, err
 }
@@ -220,7 +220,7 @@ func readSectorVolumes(ctx context.Context, tx *sql.Tx, ids map[int64]bool, end,
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `WITH points AS (SELECT b.instrument_id,b.open_at,max(b.available_at) AS visible
-		FROM json_each(?1) i CROSS JOIN bar_revision b ON b.instrument_id=i.value WHERE b.interval_ms=60000
+		FROM json_each(?1) i JOIN bar_revision b ON b.instrument_id=CAST(i.value AS BIGINT) WHERE b.interval_ms=60000
 		AND b.open_at>=?2 AND b.open_at<?3 AND b.available_at<=?4 GROUP BY b.instrument_id,b.open_at)
 		SELECT p.instrument_id,p.open_at,b.quote_volume FROM points p JOIN bar_revision b
 		ON b.instrument_id=p.instrument_id AND b.interval_ms=60000 AND b.open_at=p.open_at AND b.available_at=p.visible ORDER BY p.instrument_id,p.open_at`, string(keys), end-10*sectorMinute, end, asOf)

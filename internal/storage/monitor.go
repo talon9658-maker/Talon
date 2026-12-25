@@ -161,7 +161,7 @@ func (store *Store) SetMonitorLock(ctx context.Context, id int64, level int, now
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO monitor_demand VALUES(?,'manual',?,?,0) ON CONFLICT(asset_id,source) DO UPDATE SET level=excluded.level
-			WHERE level<>excluded.level`, id, level, now)
+			WHERE monitor_demand.level<>excluded.level`, id, level, now)
 		return err
 	})
 }

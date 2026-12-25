@@ -90,11 +90,12 @@ func (store *Store) strategyReviewByOrigin(ctx context.Context, asOf int64, grou
 		JOIN strategy_version v ON (v.rule_id,v.version)=(s.rule_id,s.version)
 		`+joinOutcome+`(`+outcomes+`) outcome ON (outcome.signal_id,outcome.horizon_ms)=(t.signal_id,t.horizon_ms)
 		WHERE s.evaluated_at<=?1
-	), grouped AS (SELECT *,previous_due IS NOT NULL AND previous_due>cutoff_at AS overlaps FROM samples)
+	), grouped AS (SELECT *,previous_due IS NOT NULL AND previous_due>cutoff_at AS overlapping_window FROM samples)
 	SELECT id,name,version,mode,sample_group,horizon_ms,COUNT(*),
-		SUM(status='pending' AND due_at>?1),SUM(status='pending' AND due_at<=?1),SUM(status='missing'),COUNT(delisted_at),SUM(status='partial'),SUM(status='covered'),
-		SUM(overlaps),SUM(verdict='false_positive'),COUNT(CASE WHEN NOT overlaps THEN period_return END),COUNT(CASE WHEN NOT overlaps THEN excess END),
-		AVG(CASE WHEN NOT overlaps THEN CAST(period_return AS REAL) END),AVG(CASE WHEN NOT overlaps THEN CAST(excess AS REAL) END)
+		COUNT(CASE WHEN status='pending' AND due_at>?1 THEN 1 END),COUNT(CASE WHEN status='pending' AND due_at<=?1 THEN 1 END),
+		COUNT(CASE WHEN status='missing' THEN 1 END),COUNT(delisted_at),COUNT(CASE WHEN status='partial' THEN 1 END),COUNT(CASE WHEN status='covered' THEN 1 END),
+		COUNT(CASE WHEN overlapping_window THEN 1 END),COUNT(CASE WHEN verdict='false_positive' THEN 1 END),COUNT(CASE WHEN NOT overlapping_window THEN period_return END),COUNT(CASE WHEN NOT overlapping_window THEN excess END),
+		AVG(CASE WHEN NOT overlapping_window THEN CAST(period_return AS DOUBLE PRECISION) END),AVG(CASE WHEN NOT overlapping_window THEN CAST(excess AS DOUBLE PRECISION) END)
 		FROM grouped WHERE (?2='' OR sample_group=?2) GROUP BY id,name,version,mode,sample_group,horizon_ms
 		ORDER BY id DESC,version DESC,mode,horizon_ms LIMIT 300`, asOf, group)
 	if err != nil {

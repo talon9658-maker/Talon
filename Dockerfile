@@ -1,5 +1,6 @@
 ARG NODE_IMAGE=node:24-trixie-slim
 ARG GO_IMAGE=golang:1.27.5-alpine
+ARG POSTGRES_IMAGE=postgres:17-alpine
 
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web-build
 ARG NPM_REGISTRY=https://registry.npmjs.org
@@ -32,7 +33,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     sh /tmp/export-linux-go-licenses.sh /out/talon /out/licenses
 RUN test -s /etc/ssl/certs/ca-certificates.crt && mkdir -p /out/volume && touch /out/volume/.talon-volume
 
-FROM scratch
+FROM ${POSTGRES_IMAGE}
 COPY --from=go-build /out/talon /usr/local/bin/talon
 COPY --from=go-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=go-build --chown=10001:10001 /out/volume/ /data/
@@ -43,3 +44,5 @@ USER 10001:10001
 WORKDIR /data
 EXPOSE 18760
 ENTRYPOINT ["/usr/local/bin/talon"]
+CMD []
+STOPSIGNAL SIGTERM
